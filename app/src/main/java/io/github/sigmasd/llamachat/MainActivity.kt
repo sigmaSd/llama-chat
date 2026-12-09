@@ -1,6 +1,8 @@
 package io.github.sigmasd.llamachat
 
+import android.Manifest
 import android.app.role.RoleManager
+import android.content.pm.PackageManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
@@ -283,6 +285,46 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     LaunchedEffect(Unit) { isAssistant = roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) }
     fun save() = Prefs.update { it.copy(baseUrl = url.trim(), apiKey = key.trim(), translateTo = lang.trim().ifEmpty { "English" }, translateElse = langElse.trim()) }
 
+    // Setting up by scanning llamatop's QR codes (Settings → Gateway → Show QR codes): one for the address,
+    // one for the key. A code starting with http(s):// is the address, anything else the key.
+    var scanning by remember { mutableStateOf(false) }
+    var scannedUrl by rememberSaveable { mutableStateOf(false) }
+    var scannedKey by rememberSaveable { mutableStateOf(false) }
+    var scanNote by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameraDenied by remember { mutableStateOf(false) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraDenied = !granted
+        scanning = granted
+    }
+    fun scan() {
+        cameraDenied = false
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scanning = true
+        else camera.launch(Manifest.permission.CAMERA)
+    }
+    fun scanned(value: String) {
+        scanning = false
+        val isUrl = value.startsWith("http://", ignoreCase = true) || value.startsWith("https://", ignoreCase = true)
+        if (isUrl) {
+            url = value
+            scannedUrl = true
+        } else {
+            key = value
+            scannedKey = true
+        }
+        save()
+        scanNote = if (isUrl) "Address filled from the QR code." else "API key filled from the QR code."
+        if (url.isNotBlank() && key.isNotBlank()) vm.loadModels()
+    }
+    BackHandler(scanning) { scanning = false }
+    if (scanning) {
+        QrScanner(
+            hint = "Point at a QR code in llamatop → Settings → Gateway → Show QR codes",
+            onResult = ::scanned,
+            onClose = { scanning = false },
+        )
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -307,6 +349,17 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                 trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
                 supportingText = { Text("llamatop → Settings → Gateway, with “Reachable from your tailnet” on") },
             )
+            OutlinedButton(onClick = ::scan) { Text("Scan QR code") }
+            scanNote?.let { note ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(note, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                    when {
+                        scannedUrl && !scannedKey -> TextButton(onClick = ::scan) { Text("Scan the key") }
+                        scannedKey && !scannedUrl -> TextButton(onClick = ::scan) { Text("Scan the address") }
+                    }
+                }
+            }
+            if (cameraDenied) Text("Scanning needs the camera: allow it in the app's settings, or type the values.", color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = { save(); vm.loadModels() }) { Text("Save and connect") }
                 if (vm.loading) Text("Connecting…")

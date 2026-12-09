@@ -23,8 +23,11 @@ turn on **Think** (`chat_template_kwargs: {"enable_thinking": false}`).
 ## Set up llamatop
 
 In llamatop, Settings → Gateway: turn on **Reachable from your tailnet** and copy the key. The phone must be on
-the same tailnet. In the app's Settings, the address defaults to `http://my-pc.tailnet-name.ts.net:9931/v1`;
-paste the key and press **Save and connect**. The address and key are stored encrypted with a key kept in the
+the same tailnet. In the app's Settings, press **Scan QR code** and scan the two codes llamatop shows under
+Settings → Gateway → **Show QR codes** (a code starting with `http://` or `https://` fills the address,
+anything else the key; it connects once both are set). Or type them: the address defaults to
+`http://my-pc.tailnet-name.ts.net:9931/v1`; paste the key and press **Save and connect**. Scanning uses
+CameraX and ZXing, so it needs no Google Play Services; the camera is asked for only when you press Scan. The address and key are stored encrypted with a key kept in the
 Android Keystore.
 
 The gateway refuses requests that carry an `Origin` header (web pages), which is one reason this is a native app.
