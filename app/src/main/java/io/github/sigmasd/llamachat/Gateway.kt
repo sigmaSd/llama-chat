@@ -30,7 +30,10 @@ sealed interface Event {
     /** A piece of a tool call: its name and id come first, its arguments (JSON text) in pieces. */
     data class ToolDelta(val index: Int, val id: String?, val name: String?, val arguments: String?) : Event
     /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
-    data class Stats(val perSecond: Double, val cached: Int, val prompt: Int, val predicted: Int) : Event
+    data class Stats(val perSecond: Double, val cached: Int, val prompt: Int, val predicted: Int) : Event {
+        /** Tokens in the context after this answer. */
+        val total get() = cached + prompt + predicted
+    }
 }
 
 class GatewayError(message: String) : IOException(message)

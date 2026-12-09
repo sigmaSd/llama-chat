@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -411,6 +412,55 @@ fun ToolCard(call: ToolCall) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))
         } else if (call.state == ToolCall.State.Failed) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.error, modifier = Modifier.padding(start = 28.dp, top = 4.dp))
+        }
+    }
+}
+
+/**
+ * How much of the model's context the conversation fills, as a ring that fills up (like Claude's); a tap
+ * shows the numbers. Hidden until the first answer, or when llamatop doesn't say the context size.
+ */
+@Composable
+fun ContextRing(c: Conversation) {
+    val s by Prefs.state.collectAsState()
+    val size = Models.list.firstOrNull { it.id == s.model }?.context ?: 0
+    val used = c.tokens
+    if (size <= 0 || used <= 0) return
+    val colors = MaterialTheme.colorScheme
+    val share = (used.toFloat() / size).coerceIn(0f, 1f)
+    val color = when {
+        share >= 0.9f -> colors.error
+        share >= 0.7f -> Color(0xFFE0A030)
+        else -> colors.primary
+    }
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    progress = { share },
+                    modifier = Modifier.size(22.dp),
+                    color = color,
+                    trackColor = colors.outlineVariant,
+                    strokeWidth = 3.dp,
+                    gapSize = 0.dp,
+                )
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Context", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "%,d of %,d tokens (%d%%)".format(used, size, (share * 100).roundToInt()),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    if (share >= 0.7f) "Getting full: start a new chat soon, or the model will fail to answer."
+                    else "Everything in this chat (messages, pages read, images) the model reads each time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.outline,
+                )
+            }
         }
     }
 }

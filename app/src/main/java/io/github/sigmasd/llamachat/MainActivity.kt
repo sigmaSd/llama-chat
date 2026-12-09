@@ -244,6 +244,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                 )
+                ContextRing(c)
                 IconButton(onClick = { vm.startNew() }) { Ic(R.drawable.ic_edit, "New chat") }
             }
             if (c.messages.isEmpty()) {

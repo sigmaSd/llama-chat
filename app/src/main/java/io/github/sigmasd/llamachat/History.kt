@@ -49,6 +49,7 @@ object History {
                             .put("reasoning", m.reasoning)
                             .put("shown", m.shown)
                             .put("error", m.error)
+                            .put("stats", m.stats?.let { JSONArray(listOf(it.perSecond, it.cached, it.prompt, it.predicted)) })
                             .put("images", JSONArray(m.images))
                             .put("toolCallId", m.toolCallId)
                             .put("toolCalls", JSONArray().apply {
@@ -101,6 +102,7 @@ object History {
                     }
                     reasoning = m.optString("reasoning")
                     error = m.optString("error").takeIf { m.has("error") && !m.isNull("error") }
+                    stats = m.optJSONArray("stats")?.let { a -> Event.Stats(a.optDouble(0), a.optInt(1), a.optInt(2), a.optInt(3)) }
                 }
             }
         }

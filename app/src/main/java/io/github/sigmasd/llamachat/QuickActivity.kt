@@ -342,6 +342,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                         style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
                         modifier = Modifier.weight(1f).padding(start = 4.dp),
                     )
+                    ContextRing(c)
                     IconButton(onClick = { activity.finish() }) { Ic(R.drawable.ic_close, "Close") }
                 }
                 Source(vm)

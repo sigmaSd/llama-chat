@@ -176,6 +176,9 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     fun close() = scope.cancel()
 
+    /** Tokens the conversation takes in the model's context, as of the last answer (0 before one). */
+    val tokens: Int get() = messages.lastOrNull { it.stats != null }?.stats?.total ?: 0
+
     val lastAnswer: Msg? get() = messages.lastOrNull()?.takeIf { it.role == Role.Assistant }
 
     /**
