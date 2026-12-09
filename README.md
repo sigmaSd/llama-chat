@@ -13,7 +13,7 @@ than a chat screen alone:
   depending on the phone) opens it over what you're doing, with the screen's text and a screenshot as context,
   listening at once (Android's own speech recognizer).
 - **Chat**: pick a run from the gateway's list, stream answers, see the model's thinking apart from the answer,
-  attach images.
+  take a photo with the camera or attach images (the run's vision projector reads them).
 
 Each task has its own small system prompt that never changes between requests (see `Task` in
 [Conversation.kt](app/src/main/java/io/github/sigmasd/llamachat/Conversation.kt)); what varies goes in the user's

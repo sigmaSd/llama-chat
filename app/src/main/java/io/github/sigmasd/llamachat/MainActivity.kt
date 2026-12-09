@@ -5,7 +5,13 @@ import android.app.role.RoleManager
 import android.content.pm.PackageManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.FileProvider
+import java.io.File
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -32,7 +38,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -159,8 +164,36 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
             }
         }
     }
+    // A photo from the phone's camera app, written to our cache and read back like a picked image.
+    var photo by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = photo ?: return@rememberLauncherForActivityResult
+        photo = null
+        scope.launch {
+            try {
+                if (ok) images += Attach.image(context, uri)
+            } catch (e: Exception) {
+                attachError = e.message
+            } finally {
+                context.contentResolver.delete(uri, null, null)
+            }
+        }
+    }
+    fun openCamera() {
+        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", File(dir, "photo-${System.currentTimeMillis()}.jpg"))
+        photo = uri
+        try {
+            takePhoto.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            attachError = "No camera app"
+        }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) openCamera() else attachError = "Taking photos needs the camera permission"
+    }
     fun send() {
-        if (text.isBlank()) return
+        if (text.isBlank() && images.isEmpty()) return
         c.send(Msg(Role.User, text.trim(), images.toList()))
         text = ""
         images.clear()
@@ -209,11 +242,16 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
             }
             if (images.isNotEmpty() || attachError != null) {
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (images.isNotEmpty()) {
-                        AssistChip(
-                            onClick = { images.clear() },
-                            label = { Text(if (images.size == 1) "1 image  ✕" else "${images.size} images  ✕") },
-                        )
+                    images.toList().forEach { url ->
+                        Box(Modifier.padding(end = 6.dp).clickable { images.remove(url) }) {
+                            Thumbnail(url, 64.dp)
+                            Text(
+                                "✕",
+                                Modifier.align(Alignment.TopEnd).background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f), CircleShape).padding(horizontal = 6.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                     attachError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
@@ -226,7 +264,13 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
                 onStop = c::stop,
                 voice = voice,
                 modifier = Modifier.padding(8.dp).navigationBarsPadding(),
+                canSendEmpty = images.isNotEmpty(),
                 leading = {
+                    IconButton(onClick = {
+                        attachError = null
+                        if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+                        else cameraPermission.launch(Manifest.permission.CAMERA)
+                    }) { Ic(R.drawable.ic_camera, "Take a photo") }
                     IconButton(onClick = {
                         attachError = null
                         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

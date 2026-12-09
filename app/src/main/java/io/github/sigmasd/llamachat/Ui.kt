@@ -46,6 +46,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
@@ -72,13 +78,9 @@ fun MessageView(msg: Msg, busy: Boolean) {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 if (msg.images.isNotEmpty()) {
-                    Text(
-                        if (msg.images.size == 1) "1 image" else "${msg.images.size} images",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { msg.images.take(4).forEach { Thumbnail(it, 96.dp) } }
                 }
-                SelectionContainer {
+                if ((msg.shown ?: msg.content).isNotEmpty()) SelectionContainer {
                     Text(
                         msg.shown ?: msg.content,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -148,6 +150,8 @@ fun InputBar(
     voice: Voice,
     modifier: Modifier = Modifier,
     placeholder: String = "Message",
+    /** Send is allowed with no text (an image says enough). */
+    canSendEmpty: Boolean = false,
     leading: @Composable (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -178,7 +182,7 @@ fun InputBar(
             }) {
                 Ic(if (voice.listening) R.drawable.ic_stop else R.drawable.ic_mic, if (voice.listening) "Stop listening" else "Speak")
             }
-            FilledIconButton(onClick = if (busy) onStop else onSend, enabled = busy || text.isNotBlank()) {
+            FilledIconButton(onClick = if (busy) onStop else onSend, enabled = busy || text.isNotBlank() || canSendEmpty) {
                 Ic(if (busy) R.drawable.ic_stop else R.drawable.ic_send, if (busy) "Stop" else "Send")
             }
         }
@@ -187,6 +191,21 @@ fun InputBar(
 
 @Composable
 fun Ic(id: Int, description: String?) = Icon(painterResource(id), description)
+
+/** A small preview of a data-URL image. */
+@Composable
+fun Thumbnail(dataUrl: String, size: Dp) {
+    val bitmap = remember(dataUrl) {
+        try {
+            val bytes = Base64.decode(dataUrl.substringAfter(","), Base64.DEFAULT)
+            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    } ?: return
+    Image(bitmap, null, Modifier.size(size).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+}
 
 @Composable
 fun rememberVoice(): Voice {
