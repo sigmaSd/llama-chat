@@ -395,7 +395,7 @@ fun ToolCard(call: ToolCall) {
         }
         if (call.state == ToolCall.State.Confirm) {
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill(Tools.verb(call.name), filled = true) {
+                Pill(Tools.verb(call), filled = true) {
                     val p = Tools.permission(call)
                     if (p != null) {
                         ask.launch(p.first)

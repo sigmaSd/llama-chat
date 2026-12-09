@@ -141,8 +141,11 @@ object Tools {
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
         call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions") ||
-            // The location is asked for once, with Android's own prompt; after that it's just read.
-            (call.name == "get_location" && !granted(Manifest.permission.ACCESS_COARSE_LOCATION))
+            // The location is asked for once, with Android's own prompt; after that it's just read (unless
+            // the phone's location switch is off: then the card offers to turn it on).
+            (call.name == "get_location" && (!granted(Manifest.permission.ACCESS_COARSE_LOCATION) || !locationOn()))
+
+    private fun locationOn() = app.getSystemService(LocationManager::class.java).isLocationEnabled
 
     private fun granted(permission: String) = app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -189,14 +192,14 @@ object Tools {
     }
 
     /** The confirm button's word. */
-    fun verb(name: String) = when (name) {
+    fun verb(call: ToolCall) = when (call.name) {
         "set_alarm" -> "Set alarm"
         "set_timer" -> "Start timer"
         "add_calendar_event" -> "Add to calendar"
         "draft_message" -> "Open draft"
         "call" -> "Open dialer"
         "directions" -> "Open maps"
-        "get_location" -> "Allow location"
+        "get_location" -> if (granted(Manifest.permission.ACCESS_COARSE_LOCATION)) "Turn on location" else "Allow location"
         else -> "Do it"
     }
 
@@ -312,7 +315,7 @@ object Tools {
                 start(pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: throw IllegalStateException("it can't be opened"))
                 "Opened ${match.loadLabel(pm)}."
             }
-            "get_location" -> location()
+            "get_location" -> location(context)
             "flashlight" -> {
                 val cm = context.getSystemService(CameraManager::class.java)
                 val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
@@ -332,10 +335,18 @@ object Tools {
 
     /** The last known location if recent, else a fresh network fix; then its place name (Android's geocoder). */
     @android.annotation.SuppressLint("MissingPermission")
-    private suspend fun location(): String {
+    private suspend fun location(context: Context): String {
         if (!granted(Manifest.permission.ACCESS_COARSE_LOCATION)) throw IllegalStateException("the user didn't allow the location")
         val lm = app.getSystemService(LocationManager::class.java)
-        if (!lm.isLocationEnabled) throw IllegalStateException("location is off on the phone")
+        if (!lm.isLocationEnabled) {
+            // The user tapped "Turn on location": open the switch, and go on once it's on and they're back
+            // (a location is only given to an app on screen).
+            if (context === app) throw IllegalStateException("location is off on the phone")
+            context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            withTimeoutOrNull(3 * 60_000) {
+                while (!(lm.isLocationEnabled && onScreen())) kotlinx.coroutines.delay(500)
+            } ?: throw IllegalStateException("location is still off on the phone")
+        }
         val providers = lm.getProviders(true)
         val recent = providers.mapNotNull { lm.getLastKnownLocation(it) }
             .filter { System.currentTimeMillis() - it.time < 15 * 60_000 }
@@ -371,6 +382,10 @@ object Tools {
             (place?.takeIf { it.isNotBlank() }?.let { ". Place: $it" } ?: "") +
             ". Time zone: ${java.util.TimeZone.getDefault().id}."
     }
+
+    private fun onScreen() = android.app.ActivityManager.RunningAppProcessInfo().also {
+        android.app.ActivityManager.getMyMemoryState(it)
+    }.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
     /** "2026-12-10T07:30" or "2026-12-10" → epoch millis, and whether it's a whole day. */
     private fun time(s: String): Pair<Long, Boolean> {
