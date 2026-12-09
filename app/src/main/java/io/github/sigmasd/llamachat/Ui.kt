@@ -358,14 +358,16 @@ fun Pill(label: String, filled: Boolean = false, enabled: Boolean = true, onClic
 
 /**
  * A tool the model called: what it does and how it went; phone actions wait here for the user's tap
- * (asking for the contacts permission first when the message or call names someone).
+ * (asking for a permission first when it needs one: contacts for a name, the location).
  */
 @Composable
 fun ToolCard(call: ToolCall) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
-    val contacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { call.confirm(context) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok || Tools.permission(call)?.second == false) call.confirm(context) else call.decline()
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -394,8 +396,9 @@ fun ToolCard(call: ToolCall) {
         if (call.state == ToolCall.State.Confirm) {
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill(Tools.verb(call.name), filled = true) {
-                    if (Tools.needsContacts(call) && context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-                        contacts.launch(Manifest.permission.READ_CONTACTS)
+                    val p = Tools.permission(call)
+                    if (p != null) {
+                        ask.launch(p.first)
                     } else {
                         call.confirm(context)
                     }

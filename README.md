@@ -4,9 +4,9 @@ A native Android app (Kotlin, Jetpack Compose) for the models on your own PC: it
 [llamatop](../llamatop)'s OpenAI-compatible gateway over Tailscale, and it is built around Android itself rather
 than a chat screen alone:
 
-- **Selected text, in any app**: the text-selection menu gets **Rewrite**, **Translate** and **Explain**.
-  Rewrite and Translate offer **Replace**, which puts the result in place of the selection when the field is
-  editable.
+- **Selected text, in any app**: the text-selection menu gets **Ask Llama Chat**. Its sheet offers **Explain**,
+  **Translate** and **Rewrite** (and **Summarize** for long text), or any question about the text. Rewrite and
+  Translate offer **Replace**, which puts the result in place of the selection when the field is editable.
 - **Share to it**: text, links (it reads the page for the model), images, and PDFs (their text on Android 15+,
   else the first pages as images).
 - **The assistant**: make it the default digital assistant app and a long-press (home, or the power button,
@@ -23,7 +23,8 @@ than a chat screen alone:
 - **Tools** (in the chat, the share sheet and the assistant): the model can search the web (DuckDuckGo's HTML
   results, no key) and read pages, and do things on the phone: alarm, timer, calendar event, message draft (SMS
   or WhatsApp, looking up a contact's number if you allow contacts), call (opens the dialer), directions, open
-  an app, flashlight, copy text. Anything that leaves the app or changes the phone shows a card and waits for
+  an app, flashlight, copy text, and your approximate location (for prayer times, weather, places nearby;
+  Android asks once). Anything that leaves the app or changes the phone shows a card and waits for
   your tap; searching, reading, the flashlight, opening an app and copying run at once. The tools are
   llama-server's OpenAI-style function calls; their list is fixed, so it stays in the prompt cache, and each
   message carries the date and time instead of the system prompt.

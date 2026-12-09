@@ -104,7 +104,7 @@ fun translateRequest(text: String): String {
 class QuickModel : ViewModel() {
     var task by mutableStateOf(Task.Share)
         private set
-    lateinit var conversation: Conversation
+    var conversation by mutableStateOf(Conversation(Task.Share))
         private set
 
     /** The selected text (the text-selection menu). */
@@ -125,27 +125,14 @@ class QuickModel : ViewModel() {
         started = true
         when (intent.action) {
             Intent.ACTION_PROCESS_TEXT -> {
-                val alias = intent.component?.className.orEmpty()
-                task = when {
-                    alias.endsWith(".Rewrite") -> Task.Rewrite
-                    alias.endsWith(".Translate") -> Task.Translate
-                    else -> Task.Explain
-                }
-                conversation = Conversation(task)
+                // "Ask Llama Chat": the sheet shows the text and offers what to do with it.
+                use(Task.Ask)
                 source = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
                 editable = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
-                if (source.isNotBlank()) {
-                    val content = if (task == Task.Translate) translateRequest(source) else source
-                    conversation.send(Msg(Role.User, content, shown = source))
-                }
             }
-            QuickActivity.ACTION_ASSIST -> {
-                task = Task.Assist
-                conversation = Conversation(task)
-            }
+            QuickActivity.ACTION_ASSIST -> use(Task.Assist)
             else -> {
-                task = Task.Share
-                conversation = Conversation(task)
+                use(Task.Share)
                 prepareShare(context.applicationContext, intent)
             }
         }
@@ -193,11 +180,33 @@ class QuickModel : ViewModel() {
         }
     }
 
+    private fun use(t: Task) {
+        if (t == task && started && conversation.task == t) return
+        conversation.close()
+        task = t
+        conversation = Conversation(t)
+    }
+
+    /**
+     * Explain, Translate or Rewrite the selected text: each has its own fixed prompt (so it's cached, and
+     * Rewrite and Translate answer with nothing but the text, ready to replace the selection).
+     */
+    fun runOnSelection(t: Task) {
+        if (conversation.messages.isNotEmpty() || source.isBlank()) return
+        use(t)
+        conversation.send(Msg(Role.User, if (t == Task.Translate) translateRequest(source) else source, shown = source))
+    }
+
     val onlyImages get() = shared.text == null && shared.docs.isEmpty() && shared.files.isEmpty() && shared.images.isNotEmpty()
 
     /** Sends a request: the first one carries what was shared (or the screen), later ones are plain. */
     fun ask(request: String) {
         val r = request.trim()
+        if (conversation.messages.isEmpty() && task == Task.Ask) {
+            val q = r.ifEmpty { "Explain it." }
+            conversation.send(Msg(Role.User, "<text>\n$source\n</text>\n\n$q", shown = q))
+            return
+        }
         if (conversation.messages.isNotEmpty() || task !in listOf(Task.Share, Task.Assist)) {
             if (r.isNotEmpty()) conversation.send(Msg(Role.User, r))
             return
@@ -243,7 +252,7 @@ class QuickModel : ViewModel() {
     }
 
     override fun onCleared() {
-        if (::conversation.isInitialized && !handedOff) conversation.close()
+        if (!handedOff) conversation.close()
     }
 }
 
@@ -385,7 +394,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
 private fun Source(vm: QuickModel) {
     val muted = MaterialTheme.colorScheme.outline
     when (vm.task) {
-        Task.Rewrite, Task.Translate, Task.Explain -> Row(Modifier.height(IntrinsicSize.Min).padding(horizontal = 4.dp)) {
+        Task.Ask, Task.Rewrite, Task.Translate, Task.Explain -> Row(Modifier.height(IntrinsicSize.Min).padding(horizontal = 4.dp)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outlineVariant))
             Text(
                 vm.source, Modifier.padding(start = 10.dp),
@@ -424,6 +433,15 @@ private fun Starters(vm: QuickModel, lang: String) {
             "Translate" to "Translate it into $lang.",
             "Key points" to "List the key points.",
         )
+        Task.Ask -> {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Explain") { vm.runOnSelection(Task.Explain) }
+                Pill("Translate") { vm.runOnSelection(Task.Translate) }
+                Pill("Rewrite") { vm.runOnSelection(Task.Rewrite) }
+                if (vm.source.length > 400) Pill("Summarize") { vm.ask("Summarize it.") }
+            }
+            return
+        }
         Task.Assist -> listOf(
             "What's this?" to "",
             "Summarize" to "Summarize what's on the screen.",

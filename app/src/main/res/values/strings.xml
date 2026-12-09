@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Llama Chat</string>
-    <string name="rewrite">Rewrite</string>
-    <string name="translate">Translate</string>
-    <string name="explain">Explain</string>
     <string name="ask">Ask Llama Chat</string>
 </resources>

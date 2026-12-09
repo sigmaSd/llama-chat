@@ -6,6 +6,7 @@
     <!-- Phone actions the model proposes and the user confirms. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Scanning llamatop's QR codes, and taking photos from the chat (Android requires it for the
          camera app too, once an app declares it). -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -64,33 +65,11 @@
             </intent-filter>
         </activity>
 
-        <!-- One entry per task in the text-selection menu; the alias's name says which task. -->
+        <!-- "Ask Llama Chat" in the text-selection menu: the sheet then offers explain, translate, rewrite. -->
         <activity-alias
-            android:name=".Rewrite"
+            android:name=".Ask"
             android:exported="true"
-            android:label="@string/rewrite"
-            android:targetActivity=".QuickActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.PROCESS_TEXT" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".Translate"
-            android:exported="true"
-            android:label="@string/translate"
-            android:targetActivity=".QuickActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.PROCESS_TEXT" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".Explain"
-            android:exported="true"
-            android:label="@string/explain"
+            android:label="@string/ask"
             android:targetActivity=".QuickActivity">
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />

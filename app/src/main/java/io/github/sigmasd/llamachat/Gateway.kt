@@ -162,7 +162,7 @@ object Gateway {
             val r = http.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android)").build()).execute()
             r.use {
                 val type = it.header("content-type").orEmpty()
-                if (!it.isSuccessful || !(type.contains("html") || type.startsWith("text/"))) return@withContext null
+                if (!it.isSuccessful || !(type.contains("html") || type.startsWith("text/") || type.contains("json"))) return@withContext null
                 val raw = it.body!!.string().take(2_000_000)
                 if (!type.contains("html")) return@withContext "" to raw.take(MAX_DOC)
                 val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(raw)?.groupValues?.get(1)?.let(::htmlToText).orEmpty()

@@ -9,6 +9,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
@@ -119,16 +127,35 @@ object Tools {
             ),
         )
         put(fn("open_app", "Open an app on the phone by its name.", JSONObject().put("name", p("string", "The app's name")), listOf("name")))
+        put(
+            fn(
+                "get_location",
+                "The phone's approximate location: coordinates, place name and time zone. Use it for anything that depends on where the user is (prayer times, weather, places nearby).",
+                JSONObject(), emptyList(),
+            ),
+        )
         put(fn("flashlight", "Turn the flashlight on or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
         put(fn("copy_text", "Copy text to the clipboard.", JSONObject().put("text", p("string", "The text")), listOf("text")))
     }
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
-    fun needsConfirm(name: String) = name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions")
+    private fun needsConfirm(call: ToolCall) =
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions") ||
+            // The location is asked for once, with Android's own prompt; after that it's just read.
+            (call.name == "get_location" && !granted(Manifest.permission.ACCESS_COARSE_LOCATION))
 
-    /** Whether confirming needs the contacts permission (a name rather than a number). */
-    fun needsContacts(call: ToolCall) =
-        call.name in setOf("draft_message", "call") && call.args.optString("to").let { it.isNotBlank() && it.none(Char::isDigit) }
+    private fun granted(permission: String) = app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * The permission to ask for when the user taps the card's button, if any: contacts for a message or call
+     * to a name (it still goes ahead without, with no number), the location for the location (it can't).
+     */
+    fun permission(call: ToolCall): Pair<String, Boolean>? = when {
+        call.name in setOf("draft_message", "call") && call.args.optString("to").let { it.isNotBlank() && it.none(Char::isDigit) } &&
+            !granted(Manifest.permission.READ_CONTACTS) -> Manifest.permission.READ_CONTACTS to false
+        call.name == "get_location" && !granted(Manifest.permission.ACCESS_COARSE_LOCATION) -> Manifest.permission.ACCESS_COARSE_LOCATION to true
+        else -> null
+    }
 
     /** One line for the card. */
     fun describe(call: ToolCall): String {
@@ -154,6 +181,7 @@ object Tools {
             "call" -> "Call ${a.optString("to")}"
             "directions" -> "Directions to ${a.optString("destination")}" + (a.optString("mode").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
             "open_app" -> "Open ${a.optString("name")}"
+            "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
             else -> call.name
@@ -168,13 +196,14 @@ object Tools {
         "draft_message" -> "Open draft"
         "call" -> "Open dialer"
         "directions" -> "Open maps"
+        "get_location" -> "Allow location"
         else -> "Do it"
     }
 
     /** Runs a call (asking first when [needsConfirm]) and returns what to tell the model. */
     suspend fun run(call: ToolCall): String {
         val context: Context
-        if (needsConfirm(call.name)) {
+        if (needsConfirm(call)) {
             call.state = ToolCall.State.Confirm
             context = call.awaitDecision() ?: run {
                 call.state = ToolCall.State.Declined
@@ -283,6 +312,7 @@ object Tools {
                 start(pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: throw IllegalStateException("it can't be opened"))
                 "Opened ${match.loadLabel(pm)}."
             }
+            "get_location" -> location()
             "flashlight" -> {
                 val cm = context.getSystemService(CameraManager::class.java)
                 val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
@@ -298,6 +328,48 @@ object Tools {
             }
             else -> throw IllegalStateException("unknown tool ${call.name}")
         }
+    }
+
+    /** The last known location if recent, else a fresh network fix; then its place name (Android's geocoder). */
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun location(): String {
+        if (!granted(Manifest.permission.ACCESS_COARSE_LOCATION)) throw IllegalStateException("the user didn't allow the location")
+        val lm = app.getSystemService(LocationManager::class.java)
+        if (!lm.isLocationEnabled) throw IllegalStateException("location is off on the phone")
+        val providers = lm.getProviders(true)
+        val recent = providers.mapNotNull { lm.getLastKnownLocation(it) }
+            .filter { System.currentTimeMillis() - it.time < 15 * 60_000 }
+            .minByOrNull { it.accuracy }
+        val loc = recent ?: run {
+            val provider = when {
+                Build.VERSION.SDK_INT >= 31 && LocationManager.FUSED_PROVIDER in providers -> LocationManager.FUSED_PROVIDER
+                LocationManager.NETWORK_PROVIDER in providers -> LocationManager.NETWORK_PROVIDER
+                else -> providers.firstOrNull() ?: throw IllegalStateException("no location provider")
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                withTimeoutOrNull(15_000) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        val cancel = CancellationSignal()
+                        cont.invokeOnCancellation { cancel.cancel() }
+                        lm.getCurrentLocation(provider, cancel, app.mainExecutor) { cont.resume(it) }
+                    }
+                }
+            } else {
+                null
+            } ?: providers.mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+                ?: throw IllegalStateException("couldn't get a location fix")
+        }
+        val place = withContext(Dispatchers.IO) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                Geocoder(app, java.util.Locale.ENGLISH).getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.let { a ->
+                    listOfNotNull(a.subLocality, a.locality ?: a.subAdminArea, a.adminArea, a.countryName).distinct().joinToString(", ")
+                }
+            }.getOrNull()
+        }
+        return "Latitude %.3f, longitude %.3f (within about %d m)".format(java.util.Locale.ROOT, loc.latitude, loc.longitude, loc.accuracy.toInt()) +
+            (place?.takeIf { it.isNotBlank() }?.let { ". Place: $it" } ?: "") +
+            ". Time zone: ${java.util.TimeZone.getDefault().id}."
     }
 
     /** "2026-12-10T07:30" or "2026-12-10" → epoch millis, and whether it's a whole day. */

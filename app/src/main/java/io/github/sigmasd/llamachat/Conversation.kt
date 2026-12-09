@@ -22,13 +22,23 @@ private const val TOOL_NOTE = """Each user message starts with the current date 
 You have tools. Search the web when the answer depends on current events or facts you are not sure of, read
 a result's page when its snippet is not enough, and give the links you used. For things to do on the phone
 (alarm, timer, calendar event, message, call, directions, opening an app, the flashlight), call the tool:
-the user confirms on screen before it happens. Call tools only when the request needs them."""
+the user confirms on screen before it happens. When the answer depends on where the user is, get the
+location rather than asking. Call tools only when the request needs them."""
 
 enum class Task(val title: String, val system: String, val tools: Boolean = false) {
     Chat(
         "Chat",
         """You are a helpful assistant the user talks to from their Android phone. Answer directly and
 concisely; give detail when asked for it. Use Markdown only where it helps (lists, code).
+
+$TOOL_NOTE""",
+        tools = true,
+    ),
+    Ask(
+        "Ask Llama Chat",
+        """The user selected text in an app on their phone and asks about it. Their message gives the
+text between <text> tags, then their request. Answer the request; be concise. Answer in the language of the
+request.
 
 $TOOL_NOTE""",
         tools = true,
