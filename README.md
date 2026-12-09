@@ -1,0 +1,75 @@
+# Llama Chat
+
+A native Android app (Kotlin, Jetpack Compose) for the models on your own PC: it talks to
+[llamatop](../llamatop)'s OpenAI-compatible gateway over Tailscale, and it is built around Android itself rather
+than a chat screen alone:
+
+- **Selected text, in any app**: the text-selection menu gets **Rewrite**, **Translate** and **Explain**.
+  Rewrite and Translate offer **Replace**, which puts the result in place of the selection when the field is
+  editable.
+- **Share to it**: text, links (it reads the page for the model), images, and PDFs (their text on Android 15+,
+  else the first pages as images).
+- **The assistant**: make it the default digital assistant app and a long-press (home, or the power button,
+  depending on the phone) opens it over what you're doing, with the screen's text and a screenshot as context,
+  listening at once (Android's own speech recognizer).
+- **Chat**: pick a run from the gateway's list, stream answers, see the model's thinking apart from the answer,
+  attach images.
+
+Each task has its own small system prompt that never changes between requests (see `Task` in
+[Conversation.kt](app/src/main/java/io/github/sigmasd/llamachat/Conversation.kt)); what varies goes in the user's
+message. llama-server keeps that prompt in its cache, so the answer starts at once. Thinking is off unless you
+turn on **Think** (`chat_template_kwargs: {"enable_thinking": false}`).
+
+## Set up llamatop
+
+In llamatop, Settings → Gateway: turn on **Reachable from your tailnet** and copy the key. The phone must be on
+the same tailnet. In the app's Settings, the address defaults to `http://my-pc.tailnet-name.ts.net:9931/v1`;
+paste the key and press **Save and connect**. The address and key are stored encrypted with a key kept in the
+Android Keystore.
+
+The gateway refuses requests that carry an `Origin` header (web pages), which is one reason this is a native app.
+
+## Make it the assistant
+
+Settings → **Choose the assistant app** (Android: Settings → Apps → Default apps → Digital assistant app), pick
+Llama Chat, and turn on **Use text from screen** and **Use screenshot**. Allow the microphone the first time you
+tap the mic.
+
+An assistant app becomes the phone's default speech recognizer too; Llama Chat's only passes requests on to the
+phone's own (Google's, or whichever is installed), so voice typing in other apps keeps working.
+
+## Build
+
+Needs a JDK (17+) and an Android SDK with platform 37 and build-tools 36. Point `local.properties` at the SDK
+(it is not committed):
+
+```properties
+sdk.dir=/path/to/android-sdk
+```
+
+Build (memory-capped, since Gradle and Kotlin are hungry):
+
+```bash
+systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 ./gradlew assembleDebug
+```
+
+Install on a phone with USB debugging:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Layout
+
+| File | What |
+| --- | --- |
+| `Settings.kt` | settings, encrypted with an Android Keystore key |
+| `Gateway.kt` | `/v1/models`, streaming `/v1/chat/completions` (SSE), page text for shared links |
+| `Conversation.kt` | the tasks and their fixed system prompts, messages, streaming state |
+| `MainActivity.kt` | chat and settings |
+| `QuickActivity.kt` | the sheet over other apps: text selection, share, assistant |
+| `Assistant.kt` | `VoiceInteractionService` and its session: screen text and screenshot |
+| `Voice.kt` | dictation, and the recognizer that passes requests on to the phone's |
+| `Attach.kt` | images to data URLs, PDFs to text or page images |
+
+Icons are Material icons (Apache 2.0). Later work is in [TODO.md](TODO.md).

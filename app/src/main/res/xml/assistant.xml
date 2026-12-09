@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Makes the app selectable as the default digital assistant (Settings → Apps → Default apps). -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="io.github.sigmasd.llamachat.AssistantSessionService"
+    android:recognitionService="io.github.sigmasd.llamachat.ProxyRecognitionService"
+    android:settingsActivity="io.github.sigmasd.llamachat.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false"
+    android:supportsLocalInteraction="false" />

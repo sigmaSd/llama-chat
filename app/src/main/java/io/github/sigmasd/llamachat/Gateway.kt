@@ -1,0 +1,154 @@
+package io.github.sigmasd.llamachat
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class Model(val id: String, val ready: Boolean, val context: Int)
+
+sealed interface Event {
+    data class Text(val reasoning: String?, val content: String?) : Event
+    /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
+    data class Stats(val perSecond: Double, val cached: Int, val prompt: Int, val predicted: Int) : Event
+}
+
+class GatewayError(message: String) : IOException(message)
+
+/** llamatop's OpenAI-compatible gateway. */
+object Gateway {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        // Picking a run that isn't up starts it: the first bytes can take a while.
+        .readTimeout(180, TimeUnit.SECONDS)
+        .build()
+
+    private fun request(s: Settings, path: String): Request.Builder {
+        val b = Request.Builder().url(s.baseUrl.trim().trimEnd('/') + path)
+        if (s.apiKey.isNotBlank()) b.header("Authorization", "Bearer ${s.apiKey.trim()}")
+        return b
+    }
+
+    suspend fun models(s: Settings = Prefs.current): List<Model> = withContext(Dispatchers.IO) {
+        http.newCall(request(s, "/models").build()).execute().use { r ->
+            if (!r.isSuccessful) throw failure(r)
+            val data = JSONObject(r.body!!.string()).getJSONArray("data")
+            (0 until data.length()).map {
+                val m = data.getJSONObject(it)
+                val meta = m.optJSONObject("meta")
+                Model(m.getString("id"), meta?.optBoolean("ready", true) ?: true, meta?.optInt("n_ctx") ?: 0)
+            }
+        }
+    }
+
+    /** The model to use: the one picked in Settings, else the first running one (and remember it). */
+    suspend fun model(): String {
+        Prefs.current.model.takeIf { it.isNotBlank() }?.let { return it }
+        val list = models()
+        val m = (list.firstOrNull { it.ready } ?: list.firstOrNull())?.id
+            ?: throw GatewayError("llamatop lists no runs")
+        Prefs.update { it.copy(model = m) }
+        return m
+    }
+
+    /** Streams a chat completion (server-sent events). Cancelling the collector cancels the request. */
+    fun stream(system: String, messages: List<Msg>, thinking: Boolean): Flow<Event> = flow {
+        val s = Prefs.current
+        val body = JSONObject()
+            .put("model", model())
+            .put("stream", true)
+            .put("messages", JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", system))
+                messages.forEach { put(it.toJson()) }
+            })
+            .put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
+        val call = http.newCall(
+            request(s, "/chat/completions")
+                .post(body.toString().toRequestBody("application/json".toMediaType()))
+                .build(),
+        )
+        currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+        call.execute().use { r ->
+            if (!r.isSuccessful) throw failure(r)
+            val source = r.body!!.source()
+            while (true) {
+                val line = source.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = line.removePrefix("data:").trim()
+                if (data == "[DONE]") break
+                val j = JSONObject(data)
+                j.optJSONObject("error")?.let { throw GatewayError(it.optString("message", data)) }
+                val delta = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                if (delta != null) {
+                    val reasoning = delta.optStringOrNull("reasoning_content")
+                    val content = delta.optStringOrNull("content")
+                    if (reasoning != null || content != null) emit(Event.Text(reasoning, content))
+                }
+                j.optJSONObject("timings")?.let {
+                    emit(
+                        Event.Stats(
+                            it.optDouble("predicted_per_second", 0.0),
+                            it.optInt("cache_n"),
+                            it.optInt("prompt_n"),
+                            it.optInt("predicted_n"),
+                        ),
+                    )
+                }
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun failure(r: Response): GatewayError {
+        val text = r.body?.string().orEmpty()
+        val message = try {
+            val e = JSONObject(text).opt("error")
+            if (e is JSONObject) e.optString("message") else e?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        return GatewayError("${r.code}: ${message?.takeIf { it.isNotBlank() } ?: text.take(300)}")
+    }
+
+    /** Fetches a web page's text, for a shared link. */
+    suspend fun pageText(url: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+        try {
+            val r = http.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android)").build()).execute()
+            r.use {
+                val type = it.header("content-type").orEmpty()
+                if (!it.isSuccessful || !(type.contains("html") || type.startsWith("text/"))) return@withContext null
+                val raw = it.body!!.string().take(2_000_000)
+                if (!type.contains("html")) return@withContext "" to raw.take(MAX_DOC)
+                val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(raw)?.groupValues?.get(1)?.let(::htmlToText).orEmpty()
+                val body = raw.replace(Regex("(?is)<(script|style|noscript|svg|head|nav|footer|form)\\b.*?</\\1>"), " ")
+                title to htmlToText(body).take(MAX_DOC)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun htmlToText(html: String): String =
+        android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_COMPACT).toString()
+            .replace('￼', ' ')
+            .replace(Regex("[ \\t\\u00A0]+"), " ")
+            .replace(Regex("\\n\\s*\\n+"), "\n\n")
+            .trim()
+}
+
+/** The most text a document or page adds to a prompt. */
+const val MAX_DOC = 60_000
+
+private fun JSONObject.optStringOrNull(key: String): String? =
+    if (has(key) && !isNull(key)) getString(key).takeIf { it.isNotEmpty() } else null

@@ -1,0 +1,417 @@
+package io.github.sigmasd.llamachat
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Patterns
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What the sheet was opened with. */
+class Shared {
+    var subject: String? = null
+    var text: String? = null
+    var url: String? = null
+    var page: Pair<String, String>? = null
+    val images = mutableListOf<String>()
+    val docs = mutableListOf<Doc>()
+    val files = mutableListOf<Pair<String, String>>()
+
+    val label: String
+        get() = buildList {
+            subject?.let { add(it) } ?: page?.first?.takeIf { it.isNotBlank() }?.let { add(it) } ?: url?.let { add(it) }
+            if (url == null || text?.trim() != url) text?.let { add(it.take(200)) }
+            if (images.isNotEmpty()) add(if (images.size == 1) "1 image" else "${images.size} images")
+            docs.forEach { add("${it.name} (${it.pageCount} pages${if (it.text.isEmpty()) ", read as images" else ""})") }
+            files.forEach { add(it.first) }
+        }.joinToString(" · ")
+}
+
+class QuickModel : ViewModel() {
+    var task by mutableStateOf(Task.Share)
+        private set
+    lateinit var conversation: Conversation
+        private set
+
+    /** The selected text (the text-selection menu). */
+    var source by mutableStateOf("")
+        private set
+    var editable by mutableStateOf(false)
+        private set
+    val shared = Shared()
+    var preparing by mutableStateOf(false)
+        private set
+    var prepareError by mutableStateOf<String?>(null)
+        private set
+    private var handedOff = false
+    private var started = false
+
+    fun start(context: Context, intent: Intent) {
+        if (started) return
+        started = true
+        when (intent.action) {
+            Intent.ACTION_PROCESS_TEXT -> {
+                val alias = intent.component?.className.orEmpty()
+                task = when {
+                    alias.endsWith(".Rewrite") -> Task.Rewrite
+                    alias.endsWith(".Translate") -> Task.Translate
+                    else -> Task.Explain
+                }
+                conversation = Conversation(task)
+                source = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+                editable = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
+                if (source.isNotBlank()) {
+                    val content = if (task == Task.Translate) "Into: ${Prefs.current.translateTo}\n\n$source" else source
+                    conversation.send(Msg(Role.User, content, shown = source))
+                }
+            }
+            QuickActivity.ACTION_ASSIST -> {
+                task = Task.Assist
+                conversation = Conversation(task)
+            }
+            else -> {
+                task = Task.Share
+                conversation = Conversation(task)
+                prepareShare(context.applicationContext, intent)
+            }
+        }
+    }
+
+    private fun prepareShare(context: Context, intent: Intent) {
+        shared.subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() }
+        shared.text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+        val streams = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        }
+        preparing = true
+        viewModelScope.launch {
+            try {
+                // A shared link: read the page, since the model can't.
+                shared.text?.let { t ->
+                    val m = Patterns.WEB_URL.matcher(t)
+                    if (m.find()) {
+                        val url = m.group()
+                        if (url.startsWith("http") && t.length - url.length < 300) {
+                            shared.url = url
+                            shared.page = Gateway.pageText(url)
+                        }
+                    }
+                }
+                for (uri in streams) {
+                    val type = context.contentResolver.getType(uri) ?: intent.type.orEmpty()
+                    when {
+                        type == "application/pdf" -> shared.docs += Attach.pdf(context, uri)
+                        type.startsWith("image/") -> shared.images += Attach.image(context, uri)
+                        type.startsWith("text/") -> withContext(Dispatchers.IO) {
+                            context.contentResolver.openInputStream(uri)?.use {
+                                shared.files += Attach.name(context, uri) to it.readBytes().decodeToString().take(MAX_DOC)
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                prepareError = e.message ?: e.toString()
+            } finally {
+                preparing = false
+            }
+        }
+    }
+
+    val onlyImages get() = shared.text == null && shared.docs.isEmpty() && shared.files.isEmpty() && shared.images.isNotEmpty()
+
+    /** Sends a request: the first one carries what was shared (or the screen), later ones are plain. */
+    fun ask(request: String) {
+        val r = request.trim()
+        if (conversation.messages.isNotEmpty() || task !in listOf(Task.Share, Task.Assist)) {
+            if (r.isNotEmpty()) conversation.send(Msg(Role.User, r))
+            return
+        }
+        viewModelScope.launch {
+            conversation.send(if (task == Task.Share) shareMessage(r) else assistMessage(r))
+        }
+    }
+
+    private fun shareMessage(request: String): Msg {
+        val s = shared
+        val b = StringBuilder()
+        s.subject?.let { b.append("Title: ").append(it).append('\n') }
+        s.url?.let { b.append("Link: ").append(it).append('\n') }
+        s.page?.let { (title, body) ->
+            if (title.isNotBlank() && title != s.subject) b.append("Page title: ").append(title).append('\n')
+            if (body.isNotBlank()) b.append("\n<page>\n").append(body).append("\n</page>\n")
+        }
+        s.text?.takeIf { it.trim() != s.url }?.let { b.append("\n<text>\n").append(it).append("\n</text>\n") }
+        s.files.forEach { (name, text) -> b.append("\n<file name=\"").append(name).append("\">\n").append(text).append("\n</file>\n") }
+        s.docs.forEach { d ->
+            b.append("\n<document name=\"").append(d.name).append("\" pages=\"").append(d.pageCount).append("\">\n")
+            b.append(d.text.ifEmpty { "(its first ${d.pages.size} pages are attached as images)" }).append("\n</document>\n")
+        }
+        b.append('\n').append(request.ifEmpty { "Summarize it." })
+        return Msg(Role.User, b.toString().trim(), s.images + s.docs.flatMap { it.pages }, shown = request.ifEmpty { "Summarize it." })
+    }
+
+    private suspend fun assistMessage(request: String): Msg {
+        val sc = ScreenContext.state.value
+        val image = sc.screenshot?.let { withContext(Dispatchers.Default) { Attach.dataUrl(it) } }
+        val b = StringBuilder("Screen")
+        if (sc.app.isNotEmpty()) b.append(" (app: ").append(sc.app).append(')')
+        if (sc.url.isNotEmpty()) b.append(" (page: ").append(sc.url).append(')')
+        b.append(":\n").append(sc.text.ifEmpty { if (image != null) "(see the screenshot)" else "(nothing shared: screen context is off)" })
+        b.append("\n\nRequest: ").append(request.ifEmpty { "(none)" })
+        return Msg(Role.User, b.toString(), listOfNotNull(image), shown = request.ifEmpty { "What's on my screen?" })
+    }
+
+    fun handOff() {
+        handedOff = true
+        Handoff.conversation = conversation
+    }
+
+    override fun onCleared() {
+        if (::conversation.isInitialized && !handedOff) conversation.close()
+    }
+}
+
+class QuickActivity : ComponentActivity() {
+    companion object {
+        const val ACTION_ASSIST = "io.github.sigmasd.llamachat.ASSIST"
+    }
+
+    private val vm: QuickModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+        vm.start(this, intent)
+        setContent { AppTheme { Sheet(vm, this) } }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing && vm.task == Task.Assist) ScreenContext.session?.hide()
+    }
+
+    fun replace(text: String) {
+        setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, text))
+        finish()
+    }
+
+    fun copy(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(vm.task.title, text))
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    fun openInChat() {
+        vm.handOff()
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        finish()
+    }
+}
+
+@Composable
+private fun Sheet(vm: QuickModel, activity: QuickActivity) {
+    val c = vm.conversation
+    val s by Prefs.state.collectAsState()
+    val voice = rememberVoice()
+    var text by rememberSaveable { mutableStateOf("") }
+    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.85f
+
+    if (vm.task == Task.Assist) {
+        LaunchedEffect(Unit) {
+            if (s.listenOnAssist && activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                voice.start { vm.ask(it) }
+            }
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { activity.finish() }
+            .statusBarsPadding(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Surface(
+            Modifier.fillMaxWidth().heightIn(max = maxHeight),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            tonalElevation = 2.dp,
+        ) {
+            Column(Modifier.navigationBarsPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(vm.task.title, style = MaterialTheme.typography.titleMedium)
+                        Text(s.model.ifBlank { "llamatop" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                    }
+                    FilterChip(selected = c.thinking, onClick = { c.thinking = !c.thinking }, label = { Text("Think") })
+                    IconButton(onClick = { activity.finish() }) { Ic(R.drawable.ic_close, "Close") }
+                }
+                Source(vm)
+
+                val list = c.messages.toList()
+                // The selected text is shown above; its message would only repeat it.
+                val shown = if (vm.task in listOf(Task.Rewrite, Task.Translate, Task.Explain)) list.drop(1) else list
+                if (shown.isNotEmpty()) {
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(list.size, list.lastOrNull()?.content?.length, list.lastOrNull()?.reasoning?.length) {
+                        listState.scrollToItem(maxOf(0, shown.size - 1), Int.MAX_VALUE)
+                    }
+                    LazyColumn(Modifier.weight(1f, fill = false), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(shown) { m -> MessageView(m, c.busy && m === list.last()) }
+                    }
+                }
+
+                if (c.messages.isEmpty()) Starters(vm, s.translateTo)
+                Actions(vm, activity)
+                InputBar(
+                    text = text,
+                    onText = { text = it },
+                    busy = c.busy,
+                    onSend = { vm.ask(text); text = "" },
+                    onStop = c::stop,
+                    voice = voice,
+                    placeholder = when {
+                        c.messages.isNotEmpty() -> "Ask a follow-up"
+                        vm.task == Task.Assist -> "Ask about the screen"
+                        else -> "Ask about it"
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Source(vm: QuickModel) {
+    val muted = MaterialTheme.colorScheme.outline
+    when (vm.task) {
+        Task.Rewrite, Task.Translate, Task.Explain ->
+            Text(vm.source, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = muted)
+        Task.Assist -> {
+            val sc by ScreenContext.state.collectAsState()
+            val parts = buildList {
+                if (sc.app.isNotEmpty()) add(sc.app)
+                if (sc.text.isNotEmpty()) add("screen text")
+                if (sc.screenshot != null) add("screenshot")
+                if (!sc.complete) add("reading the screen…")
+                if (sc.complete && sc.text.isEmpty() && sc.screenshot == null) add("no screen context (turn it on in the assistant settings)")
+            }
+            Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2)
+        }
+        else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vm.preparing) CircularProgressIndicator(Modifier.heightIn(max = 16.dp), strokeWidth = 2.dp)
+            Text(
+                if (vm.preparing) "Reading…" else vm.shared.label,
+                maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+            vm.prepareError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+/** One-tap requests before anything is asked. */
+@Composable
+private fun Starters(vm: QuickModel, lang: String) {
+    val starters = when (vm.task) {
+        Task.Share -> listOf(
+            (if (vm.onlyImages) "Describe" else "Summarize") to "",
+            "Explain" to "Explain it.",
+            "Translate" to "Translate it into $lang.",
+            "Key points" to "List the key points.",
+        )
+        Task.Assist -> listOf(
+            "What's this?" to "",
+            "Summarize" to "Summarize what's on the screen.",
+            "Translate" to "Translate what's on the screen into $lang.",
+            "Draft a reply" to "Draft a reply to the latest message on the screen.",
+        )
+        else -> return
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        starters.forEach { (label, request) ->
+            AssistChip(onClick = { vm.ask(request) }, enabled = !vm.preparing, label = { Text(label) })
+        }
+    }
+}
+
+@Composable
+private fun Actions(vm: QuickModel, activity: QuickActivity) {
+    val c = vm.conversation
+    val answer = c.lastAnswer ?: return
+    if (c.busy || answer.content.isEmpty()) {
+        if (!c.busy && answer.error != null) TextButton(onClick = c::retry) { Text("Try again") }
+        return
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val canReplace = vm.editable && vm.task in listOf(Task.Rewrite, Task.Translate)
+        if (canReplace) Button(onClick = { activity.replace(answer.content) }) { Text("Replace") }
+        if (canReplace) OutlinedButton(onClick = { activity.copy(answer.content) }) { Text("Copy") }
+        else Button(onClick = { activity.copy(answer.content) }) { Text("Copy") }
+        TextButton(onClick = c::retry) { Text("Again") }
+        TextButton(onClick = activity::openInChat) { Text("Open in chat") }
+    }
+}

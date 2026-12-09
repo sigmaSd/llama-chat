@@ -1,0 +1,105 @@
+package io.github.sigmasd.llamachat
+
+import android.app.Application
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+const val DEFAULT_URL = "http://my-pc.tailnet-name.ts.net:9931/v1"
+
+data class Settings(
+    val baseUrl: String = DEFAULT_URL,
+    val apiKey: String = "",
+    /** The llamatop run requests go to; empty until one is picked (or the first one listed is taken). */
+    val model: String = "",
+    /** Where Translate translates to. */
+    val translateTo: String = "English",
+    /** Start listening as soon as the assistant opens. */
+    val listenOnAssist: Boolean = true,
+)
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Prefs.init(this)
+    }
+}
+
+/** The settings, kept as one JSON blob encrypted with a key that never leaves the Android Keystore. */
+object Prefs {
+    private lateinit var app: Context
+    private val _state = MutableStateFlow(Settings())
+    val state: StateFlow<Settings> = _state
+    val current: Settings get() = _state.value
+
+    fun init(context: Context) {
+        app = context.applicationContext
+        val blob = prefs().getString("blob", null) ?: return
+        try {
+            val j = JSONObject(Crypt.decrypt(blob))
+            val d = Settings()
+            _state.value = Settings(
+                baseUrl = j.optString("baseUrl", d.baseUrl),
+                apiKey = j.optString("apiKey", d.apiKey),
+                model = j.optString("model", d.model),
+                translateTo = j.optString("translateTo", d.translateTo),
+                listenOnAssist = j.optBoolean("listenOnAssist", d.listenOnAssist),
+            )
+        } catch (_: Exception) {
+            // The key is gone (app data restored elsewhere, keystore reset): start over.
+        }
+    }
+
+    fun update(change: (Settings) -> Settings) {
+        val s = change(_state.value)
+        _state.value = s
+        val j = JSONObject()
+            .put("baseUrl", s.baseUrl)
+            .put("apiKey", s.apiKey)
+            .put("model", s.model)
+            .put("translateTo", s.translateTo)
+            .put("listenOnAssist", s.listenOnAssist)
+        prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
+    }
+
+    private fun prefs() = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+}
+
+private object Crypt {
+    private const val ALIAS = "settings"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as SecretKey?)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    fun encrypt(text: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        return Base64.encodeToString(c.iv + c.doFinal(text.toByteArray()), Base64.NO_WRAP)
+    }
+
+    fun decrypt(blob: String): String {
+        val bytes = Base64.decode(blob, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
+        return String(c.doFinal(bytes, 12, bytes.size - 12))
+    }
+}
