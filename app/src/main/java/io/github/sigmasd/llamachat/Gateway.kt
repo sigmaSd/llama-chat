@@ -42,6 +42,12 @@ object Gateway {
     }
 
     suspend fun models(s: Settings = Prefs.current): List<Model> = withContext(Dispatchers.IO) {
+        friendly(s) {
+            modelList(s)
+        }
+    }
+
+    private fun modelList(s: Settings): List<Model> =
         http.newCall(request(s, "/models").build()).execute().use { r ->
             if (!r.isSuccessful) throw failure(r)
             val data = JSONObject(r.body!!.string()).getJSONArray("data")
@@ -51,7 +57,20 @@ object Gateway {
                 Model(m.getString("id"), meta?.optBoolean("ready", true) ?: true, meta?.optInt("n_ctx") ?: 0)
             }
         }
-    }
+
+    /** Says what to check when the gateway can't be reached at all. */
+    private inline fun <T> friendly(s: Settings, f: () -> T): T =
+        try {
+            f()
+        } catch (e: java.net.UnknownHostException) {
+            throw GatewayError("Can't find ${host(s)}: is Tailscale on, on this phone?")
+        } catch (e: java.net.ConnectException) {
+            throw GatewayError("Can't reach llamatop at ${host(s)}: is it running, with “Reachable from your tailnet” on?")
+        } catch (e: java.net.SocketTimeoutException) {
+            throw GatewayError("llamatop at ${host(s)} didn't answer in time")
+        }
+
+    private fun host(s: Settings) = s.baseUrl.substringAfter("://").substringBefore('/')
 
     /** The model to use: the one picked in Settings, else the first running one (and remember it). */
     suspend fun model(): String {
@@ -80,7 +99,7 @@ object Gateway {
                 .build(),
         )
         currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
-        call.execute().use { r ->
+        friendly(s) { call.execute() }.use { r ->
             if (!r.isSuccessful) throw failure(r)
             val source = r.body!!.source()
             while (true) {

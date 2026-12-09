@@ -32,10 +32,11 @@ only: no quotes, no notes, no preamble.""",
     ),
     Translate(
         "Translate",
-        """You translate the text the user sends. Its first line says the target language, as
-"Into: <language>"; the text follows after a blank line. If the text is already in that language,
-translate it into English instead. Keep the meaning, tone and formatting. Reply with the translation only:
-no quotes, no notes, no preamble.""",
+        """You translate the text the user sends. Its first line names the target language, as
+"Into: <language>"; a second line "Else: <language>" may follow; the text comes after a blank line. If the
+text is already in the target language, translate it into the "Else" language instead (with no "Else" line,
+fix nothing and reply with the text as it is). Keep the meaning, tone and formatting. Reply with the
+translation only: no quotes, no notes, no preamble.""",
     ),
     Explain(
         "Explain",

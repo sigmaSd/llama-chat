@@ -87,6 +87,12 @@ class Shared {
         }.joinToString(" · ")
 }
 
+fun translateRequest(text: String): String {
+    val s = Prefs.current
+    val elseLine = if (s.translateElse.isNotBlank()) "\nElse: ${s.translateElse}" else ""
+    return "Into: ${s.translateTo}$elseLine\n\n$text"
+}
+
 class QuickModel : ViewModel() {
     var task by mutableStateOf(Task.Share)
         private set
@@ -121,7 +127,7 @@ class QuickModel : ViewModel() {
                 source = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
                 editable = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
                 if (source.isNotBlank()) {
-                    val content = if (task == Task.Translate) "Into: ${Prefs.current.translateTo}\n\n$source" else source
+                    val content = if (task == Task.Translate) translateRequest(source) else source
                     conversation.send(Msg(Role.User, content, shown = source))
                 }
             }

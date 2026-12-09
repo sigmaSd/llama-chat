@@ -277,10 +277,11 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     var key by rememberSaveable { mutableStateOf(s.apiKey) }
     var showKey by remember { mutableStateOf(false) }
     var lang by rememberSaveable { mutableStateOf(s.translateTo) }
+    var langElse by rememberSaveable { mutableStateOf(s.translateElse) }
     val roles = context.getSystemService(RoleManager::class.java)
     var isAssistant by remember { mutableStateOf(roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) }
     LaunchedEffect(Unit) { isAssistant = roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) }
-    fun save() = Prefs.update { it.copy(baseUrl = url.trim(), apiKey = key.trim(), translateTo = lang.trim().ifEmpty { "English" }) }
+    fun save() = Prefs.update { it.copy(baseUrl = url.trim(), apiKey = key.trim(), translateTo = lang.trim().ifEmpty { "English" }, translateElse = langElse.trim()) }
 
     Scaffold(
         topBar = {
@@ -343,7 +344,10 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             Text("Text tasks", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 lang, { lang = it; save() }, Modifier.fillMaxWidth(), label = { Text("Translate into") }, singleLine = true,
-                supportingText = { Text("Text already in this language goes to English instead") },
+            )
+            OutlinedTextField(
+                langElse, { langElse = it; save() }, Modifier.fillMaxWidth(), label = { Text("Text already in it goes into") }, singleLine = true,
+                placeholder = { Text("e.g. French (empty: leave it as it is)") },
             )
 
             HorizontalDivider()

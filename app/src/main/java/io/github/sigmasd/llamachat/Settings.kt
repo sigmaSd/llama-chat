@@ -23,6 +23,8 @@ data class Settings(
     val model: String = "",
     /** Where Translate translates to. */
     val translateTo: String = "English",
+    /** Where text already in [translateTo] goes instead (none: it comes back as it is). */
+    val translateElse: String = "",
     /** Start listening as soon as the assistant opens. */
     val listenOnAssist: Boolean = true,
 )
@@ -52,6 +54,7 @@ object Prefs {
                 apiKey = j.optString("apiKey", d.apiKey),
                 model = j.optString("model", d.model),
                 translateTo = j.optString("translateTo", d.translateTo),
+                translateElse = j.optString("translateElse", d.translateElse),
                 listenOnAssist = j.optBoolean("listenOnAssist", d.listenOnAssist),
             )
         } catch (_: Exception) {
@@ -67,6 +70,7 @@ object Prefs {
             .put("apiKey", s.apiKey)
             .put("model", s.model)
             .put("translateTo", s.translateTo)
+            .put("translateElse", s.translateElse)
             .put("listenOnAssist", s.listenOnAssist)
         prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
     }
