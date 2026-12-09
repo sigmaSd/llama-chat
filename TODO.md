@@ -8,11 +8,9 @@
 
 - **Camera in the assistant sheet** (the chat has it): take a photo and ask about it, without leaving the app
   you're in.
-- **Confirmed phone actions**: the model proposes, the user confirms with one tap, the app does it through
-  Android's own intents: calendar event (`ACTION_INSERT` on `CalendarContract.Events`), timer
-  (`AlarmClock.ACTION_SET_TIMER`), reminder / alarm (`AlarmClock.ACTION_SET_ALARM`), message draft
-  (`ACTION_SENDTO` `smsto:`, or share to the messaging app), directions (`geo:` / `google.navigation:`). Ask for
-  a small JSON block in a fixed tool prompt; never act without the tap.
+- **More tools**: reminders without a calendar (a notification at a time), music controls (media session),
+  Do Not Disturb (needs its own permission), reading the latest notifications; a private search backend
+  (SearXNG on the PC) if DuckDuckGo's HTML page starts refusing.
 - **Notification summaries**: a `NotificationListenerService` (the user grants notification access) that
   summarizes what came in, on demand or as one digest notification.
 

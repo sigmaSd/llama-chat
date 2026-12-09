@@ -34,6 +34,7 @@ class App : Application() {
         super.onCreate()
         Prefs.init(this)
         History.init(this)
+        Tools.init(this)
     }
 }
 

@@ -24,6 +24,8 @@ data class Model(val id: String, val ready: Boolean, val context: Int)
 
 sealed interface Event {
     data class Text(val reasoning: String?, val content: String?) : Event
+    /** A piece of a tool call: its name and id come first, its arguments (JSON text) in pieces. */
+    data class ToolDelta(val index: Int, val id: String?, val name: String?, val arguments: String?) : Event
     /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
     data class Stats(val perSecond: Double, val cached: Int, val prompt: Int, val predicted: Int) : Event
 }
@@ -86,7 +88,7 @@ object Gateway {
     }
 
     /** Streams a chat completion (server-sent events). Cancelling the collector cancels the request. */
-    fun stream(system: String, messages: List<Msg>, thinking: Boolean): Flow<Event> = flow {
+    fun stream(system: String, messages: List<Msg>, thinking: Boolean, tools: JSONArray? = null): Flow<Event> = flow {
         val s = Prefs.current
         val body = JSONObject()
             .put("model", model())
@@ -96,6 +98,7 @@ object Gateway {
                 messages.forEach { put(it.toJson()) }
             })
             .put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
+        if (tools != null) body.put("tools", tools)
         val call = http.newCall(
             request(s, "/chat/completions")
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
@@ -117,6 +120,13 @@ object Gateway {
                     val reasoning = delta.optStringOrNull("reasoning_content")
                     val content = delta.optStringOrNull("content")
                     if (reasoning != null || content != null) emit(Event.Text(reasoning, content))
+                    delta.optJSONArray("tool_calls")?.let { calls ->
+                        for (k in 0 until calls.length()) {
+                            val t = calls.getJSONObject(k)
+                            val f = t.optJSONObject("function")
+                            emit(Event.ToolDelta(t.optInt("index", k), t.optStringOrNull("id"), f?.optStringOrNull("name"), f?.optStringOrNull("arguments")))
+                        }
+                    }
                 }
                 j.optJSONObject("timings")?.let {
                     emit(
@@ -159,6 +169,34 @@ object Gateway {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * A web search through DuckDuckGo's plain HTML results (no key, nothing to run): the top results'
+     * titles, links and snippets, as text for the model.
+     */
+    suspend fun search(query: String): String = withContext(Dispatchers.IO) {
+        val r = http.newCall(
+            Request.Builder()
+                .url("https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(query, "UTF-8"))
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36")
+                .build(),
+        ).execute()
+        val html = r.use {
+            if (!it.isSuccessful) throw GatewayError("search failed (${it.code})")
+            it.body!!.string()
+        }
+        val links = Regex("(?s)<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>").findAll(html).toList()
+        val snippets = Regex("(?s)class=\"result__snippet\"[^>]*>(.*?)</a>").findAll(html).map { htmlToText(it.groupValues[1]) }.toList()
+        if (links.isEmpty()) {
+            throw GatewayError(if (html.contains("anomaly", true) || html.contains("captcha", true)) "the search engine asked for a captcha" else "no results")
+        }
+        links.take(6).mapIndexed { i, m ->
+            var url = android.text.Html.fromHtml(m.groupValues[1], 0).toString()
+            Regex("[?&]uddg=([^&]+)").find(url)?.let { url = java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }
+            if (url.startsWith("//")) url = "https:$url"
+            "${i + 1}. ${htmlToText(m.groupValues[2])}\n   $url\n   ${snippets.getOrElse(i) { "" }}"
+        }.joinToString("\n")
     }
 
     private fun htmlToText(html: String): String =

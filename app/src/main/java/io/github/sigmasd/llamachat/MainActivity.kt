@@ -267,7 +267,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
                     )
                 }
             } else {
-                val list = c.messages.toList()
+                val list = c.messages.filter { it.role != Role.Tool }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     reverseLayout = true,

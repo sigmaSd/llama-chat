@@ -49,7 +49,13 @@ object History {
                             .put("reasoning", m.reasoning)
                             .put("shown", m.shown)
                             .put("error", m.error)
-                            .put("images", JSONArray(m.images)),
+                            .put("images", JSONArray(m.images))
+                            .put("toolCallId", m.toolCallId)
+                            .put("toolCalls", JSONArray().apply {
+                                m.toolCalls.forEach {
+                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result))
+                                }
+                            }),
                     )
                 }
             })
@@ -80,7 +86,19 @@ object History {
                     m.optString("content"),
                     imgs,
                     m.optString("shown").takeIf { m.has("shown") && !m.isNull("shown") },
+                    m.optString("toolCallId").takeIf { m.has("toolCallId") && !m.isNull("toolCallId") },
                 ).apply {
+                    m.optJSONArray("toolCalls")?.let { calls ->
+                        for (k in 0 until calls.length()) {
+                            val t = calls.getJSONObject(k)
+                            toolCalls += ToolCall(t.getString("id"), t.getString("name"), t.optString("arguments")).apply {
+                                result = t.optString("result")
+                                // A call still waiting when the app closed was never done.
+                                state = runCatching { ToolCall.State.valueOf(t.getString("state")) }.getOrDefault(ToolCall.State.Done)
+                                    .let { s -> if (s == ToolCall.State.Done || s == ToolCall.State.Failed) s else ToolCall.State.Declined }
+                            }
+                        }
+                    }
                     reasoning = m.optString("reasoning")
                     error = m.optString("error").takeIf { m.has("error") && !m.isNull("error") }
                 }

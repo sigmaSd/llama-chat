@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Phone actions the model proposes and the user confirms. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Scanning llamatop's QR codes, and taking photos from the chat (Android requires it for the
          camera app too, once an app declares it). -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -12,6 +15,11 @@
         <!-- To find the phone's speech recognizer (ours only passes requests on to it). -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- "Open an app": find it by name among the launcher's apps. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 

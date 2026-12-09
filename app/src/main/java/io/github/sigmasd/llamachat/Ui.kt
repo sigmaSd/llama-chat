@@ -129,6 +129,8 @@ fun Ic(id: Int, description: String?, modifier: Modifier = Modifier, tint: Color
 @Composable
 fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
+    // A tool's result shows on its call's card, not on its own.
+    if (msg.role == Role.Tool) return
     if (msg.role == Role.User) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             if (msg.images.isNotEmpty()) {
@@ -159,7 +161,12 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
             ProvideTextStyle(answerStyle()) {
                 SelectionContainer { if (markdown) Markdown(msg.content) else Text(msg.content) }
             }
-        } else if (busy && msg.reasoning.isEmpty() && msg.error == null) {
+        }
+        if (msg.toolCalls.isNotEmpty()) {
+            Column(Modifier.padding(top = if (msg.content.isNotEmpty()) 8.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                msg.toolCalls.forEach { ToolCard(it) }
+            }
+        } else if (msg.content.isEmpty() && busy && msg.reasoning.isEmpty() && msg.error == null) {
             CircularProgressIndicator(Modifier.padding(vertical = 6.dp).size(18.dp), strokeWidth = 2.dp, color = colors.primary)
         }
         msg.error?.let {
@@ -170,7 +177,7 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
                 modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(colors.error.copy(alpha = 0.08f)).padding(12.dp),
             )
         }
-        if (!busy && (msg.content.isNotEmpty() || msg.error != null)) {
+        if (!busy && msg.toolCalls.isEmpty() && (msg.content.isNotEmpty() || msg.error != null)) {
             val clipboard = LocalClipboardManager.current
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (msg.content.isNotEmpty()) {
@@ -311,6 +318,82 @@ fun Composer(
                     if (enabled) colors.background else colors.outline,
                 )
             }
+        }
+    }
+}
+
+/** A rounded button: filled (dark on light, light on dark) for the main action, outlined for the rest. */
+@Composable
+fun Pill(label: String, filled: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = when {
+            !enabled -> colors.outline
+            filled -> colors.background
+            else -> colors.onSurface
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .then(if (filled) Modifier.background(colors.onBackground) else Modifier.border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp)))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+/**
+ * A tool the model called: what it does and how it went; phone actions wait here for the user's tap
+ * (asking for the contacts permission first when the message or call names someone).
+ */
+@Composable
+fun ToolCard(call: ToolCall) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val contacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { call.confirm(context) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
+            .clickable(enabled = call.result.isNotEmpty()) { open = !open }
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            when (call.state) {
+                ToolCall.State.Streaming, ToolCall.State.Running ->
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primary)
+                ToolCall.State.Done -> Ic(R.drawable.ic_check, "Done", Modifier.size(18.dp), colors.primary)
+                ToolCall.State.Confirm -> Ic(R.drawable.ic_expand, null, Modifier.size(18.dp).rotate(-90f), colors.primary)
+                ToolCall.State.Declined, ToolCall.State.Failed -> Ic(R.drawable.ic_close, "Not done", Modifier.size(18.dp), colors.outline)
+            }
+            Text(
+                Tools.describe(call),
+                Modifier.padding(start = 10.dp).weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (call.state == ToolCall.State.Declined) colors.outline else colors.onSurface,
+                maxLines = if (open) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (call.state == ToolCall.State.Confirm) {
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(Tools.verb(call.name), filled = true) {
+                    if (Tools.needsContacts(call) && context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                        contacts.launch(Manifest.permission.READ_CONTACTS)
+                    } else {
+                        call.confirm(context)
+                    }
+                }
+                Pill("Cancel") { call.decline() }
+            }
+        }
+        if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
+        if (open && call.result.isNotEmpty()) {
+            Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))
+        } else if (call.state == ToolCall.State.Failed) {
+            Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.error, modifier = Modifier.padding(start = 28.dp, top = 4.dp))
         }
     }
 }

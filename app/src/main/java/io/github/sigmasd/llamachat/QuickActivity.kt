@@ -337,7 +337,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                 }
                 Source(vm)
 
-                val list = c.messages.toList()
+                val list = c.messages.filter { it.role != Role.Tool }
                 // The selected text is shown above; its message would only repeat it.
                 val shown = if (vm.task in listOf(Task.Rewrite, Task.Translate, Task.Explain)) list.drop(1) else list
                 if (shown.isNotEmpty()) {
@@ -452,22 +452,3 @@ private fun Actions(vm: QuickModel, activity: QuickActivity) {
     }
 }
 
-/** A rounded button: filled (dark on light, light on dark) for the main action, outlined for the rest. */
-@Composable
-private fun Pill(label: String, filled: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Text(
-        label,
-        style = MaterialTheme.typography.labelLarge,
-        color = when {
-            !enabled -> colors.outline
-            filled -> colors.background
-            else -> colors.onSurface
-        },
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .then(if (filled) Modifier.background(colors.onBackground) else Modifier.border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp)))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    )
-}

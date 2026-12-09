@@ -15,6 +15,14 @@ than a chat screen alone:
 - **Chat**, kept in a history (the drawer; long-press a chat to delete it): pick a run from the gateway's list, stream answers, see the model's thinking apart from the answer,
   take a photo with the camera or attach images (the run's vision projector reads them).
 
+- **Tools** (in the chat, the share sheet and the assistant): the model can search the web (DuckDuckGo's HTML
+  results, no key) and read pages, and do things on the phone: alarm, timer, calendar event, message draft (SMS
+  or WhatsApp, looking up a contact's number if you allow contacts), call (opens the dialer), directions, open
+  an app, flashlight, copy text. Anything that leaves the app or changes the phone shows a card and waits for
+  your tap; searching, reading, the flashlight, opening an app and copying run at once. The tools are
+  llama-server's OpenAI-style function calls; their list is fixed, so it stays in the prompt cache, and each
+  message carries the date and time instead of the system prompt.
+
 Each task has its own small system prompt that never changes between requests (see `Task` in
 [Conversation.kt](app/src/main/java/io/github/sigmasd/llamachat/Conversation.kt)); what varies goes in the user's
 message. llama-server keeps that prompt in its cache, so the answer starts at once. Thinking is off unless you
@@ -73,6 +81,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | `QuickActivity.kt` | the sheet over other apps: text selection, share, assistant |
 | `Assistant.kt` | `VoiceInteractionService` and its session: screen text and screenshot |
 | `Voice.kt` | dictation, and the recognizer that passes requests on to the phone's |
+| `Tools.kt` | the tools: definitions, web search, phone actions |
 | `Attach.kt` | images to data URLs, PDFs to text or page images |
 | `History.kt` | saved chats (JSON files in the app's private storage) |
 | `Ui.kt`, `Markdown.kt` | theme, messages, the composer, the model picker; Markdown rendering |

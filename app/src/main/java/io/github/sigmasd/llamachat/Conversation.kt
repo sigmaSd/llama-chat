@@ -17,11 +17,21 @@ import org.json.JSONObject
  * llama-server keeps it in its prompt cache, so an answer starts at once instead of after re-reading it.
  * Anything that varies (the target language, the screen, the question) goes in the user's message.
  */
-enum class Task(val title: String, val system: String) {
+/** Added to the system prompt of every task that has tools: the same text each time. */
+private const val TOOL_NOTE = """Each user message starts with the current date and time in brackets.
+You have tools. Search the web when the answer depends on current events or facts you are not sure of, read
+a result's page when its snippet is not enough, and give the links you used. For things to do on the phone
+(alarm, timer, calendar event, message, call, directions, opening an app, the flashlight), call the tool:
+the user confirms on screen before it happens. Call tools only when the request needs them."""
+
+enum class Task(val title: String, val system: String, val tools: Boolean = false) {
     Chat(
         "Chat",
         """You are a helpful assistant the user talks to from their Android phone. Answer directly and
-concisely; give detail when asked for it. Use Markdown only where it helps (lists, code).""",
+concisely; give detail when asked for it. Use Markdown only where it helps (lists, code).
+
+$TOOL_NOTE""",
+        tools = true,
     ),
     Rewrite(
         "Rewrite",
@@ -48,18 +58,24 @@ Answer in the language the text is written in.""",
         "Shared",
         """The user shares something with you from another app on their phone: text, a web page, an
 image or a document, and may ask about it. Answer their request about it. If they ask nothing, summarize
-it: the gist in a sentence or two, then the key points. Be concise.""",
+it: the gist in a sentence or two, then the key points. Be concise.
+
+$TOOL_NOTE""",
+        tools = true,
     ),
     Assist(
         "Assistant",
         """You are the assistant on the user's Android phone. Their message starts with what is on their
 screen right now (its text, sometimes a screenshot), then their request. Answer the request, using the
 screen as context. If they ask nothing, say in a sentence what is on the screen and offer what you could do
-with it. Be concise.""",
+with it. Be concise.
+
+$TOOL_NOTE""",
+        tools = true,
     ),
 }
 
-enum class Role { User, Assistant }
+enum class Role { User, Assistant, Tool }
 
 class Msg(
     val role: Role,
@@ -68,14 +84,26 @@ class Msg(
     val images: List<String> = emptyList(),
     /** What to show instead of [content] (a user message carrying a whole page shows only the question). */
     val shown: String? = null,
+    /** For a tool's result: the call it answers. */
+    val toolCallId: String? = null,
 ) {
+    /** The tools an answer called. */
+    val toolCalls = mutableStateListOf<ToolCall>()
     var content by mutableStateOf(content)
     var reasoning by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var stats by mutableStateOf<Event.Stats?>(null)
 
     fun toJson(): JSONObject {
-        val j = JSONObject().put("role", if (role == Role.User) "user" else "assistant")
+        val j = JSONObject().put("role", role.name.lowercase())
+        if (role == Role.Tool) return j.put("tool_call_id", toolCallId).put("content", content)
+        if (toolCalls.isNotEmpty()) {
+            j.put("tool_calls", JSONArray().apply {
+                toolCalls.forEach {
+                    put(JSONObject().put("id", it.id).put("type", "function").put("function", JSONObject().put("name", it.name).put("arguments", it.arguments)))
+                }
+            })
+        }
         if (images.isEmpty()) return j.put("content", content)
         val parts = JSONArray()
         images.forEach { parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", it))) }
@@ -97,7 +125,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     fun send(message: Msg) {
         stop()
-        messages += message
+        // With tools, the model needs the date and time ("tomorrow at 7"): each request carries it, so the
+        // system prompt can stay the same.
+        messages += if (task.tools && message.role == Role.User) {
+            val now = java.text.SimpleDateFormat("EEE d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.util.Date())
+            Msg(Role.User, "[$now]\n${message.content}", message.images, message.shown ?: message.content)
+        } else {
+            message
+        }
         save()
         answer()
     }
@@ -115,7 +150,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     /** Asks again for the last answer. */
     fun retry() {
         stop()
-        if (messages.lastOrNull()?.role == Role.Assistant) messages.removeAt(messages.lastIndex)
+        while (messages.isNotEmpty() && messages.last().role != Role.User) messages.removeAt(messages.lastIndex)
         if (messages.isNotEmpty()) answer()
     }
 
@@ -133,29 +168,51 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     val lastAnswer: Msg? get() = messages.lastOrNull()?.takeIf { it.role == Role.Assistant }
 
+    /**
+     * Streams an answer; when it calls tools, runs them (phone actions once the user confirms) and streams
+     * the next answer with their results, until one calls none.
+     */
     private fun answer() {
-        val history = messages.toList()
-        val reply = Msg(Role.Assistant)
-        messages += reply
         busy = true
         job = scope.launch {
             val me = coroutineContext[Job]
+            var reply: Msg? = null
             try {
-                Gateway.stream(task.system, history, thinking).collect { e ->
-                    when (e) {
-                        is Event.Text -> {
-                            e.reasoning?.let { reply.reasoning += it }
-                            e.content?.let { reply.content += it }
+                for (round in 0 until 8) {
+                    val history = messages.toList()
+                    val r = Msg(Role.Assistant)
+                    reply = r
+                    messages += r
+                    Gateway.stream(task.system, history, thinking, if (task.tools) Tools.definitions else null).collect { e ->
+                        when (e) {
+                            is Event.Text -> {
+                                e.reasoning?.let { r.reasoning += it }
+                                e.content?.let { r.content += it }
+                            }
+                            is Event.ToolDelta -> {
+                                while (r.toolCalls.size <= e.index) r.toolCalls += ToolCall("call_${round}_${r.toolCalls.size}", "")
+                                val call = r.toolCalls[e.index]
+                                e.id?.let { call.id = it }
+                                e.name?.let { call.name += it }
+                                e.arguments?.let { call.arguments += it }
+                            }
+                            is Event.Stats -> r.stats = e
                         }
-                        is Event.Stats -> reply.stats = e
                     }
+                    // Qwen answers start with a blank line after thinking: drop it.
+                    r.content = r.content.trim()
+                    if (r.toolCalls.isEmpty()) break
+                    for (call in r.toolCalls) {
+                        call.result = Tools.run(call)
+                        messages += Msg(Role.Tool, call.result, toolCallId = call.id)
+                    }
+                    save()
                 }
-                // Qwen answers start with a blank line after thinking: drop it.
-                reply.content = reply.content.trim()
             } catch (e: CancellationException) {
+                reply?.toolCalls?.forEach { if (it.state == ToolCall.State.Confirm || it.state == ToolCall.State.Running) it.state = ToolCall.State.Declined }
                 throw e
             } catch (e: Exception) {
-                reply.error = e.message ?: e.toString()
+                reply?.error = e.message ?: e.toString()
             } finally {
                 // A newer answer may already be running: it owns `busy` now.
                 if (job === me || job == null) busy = false
