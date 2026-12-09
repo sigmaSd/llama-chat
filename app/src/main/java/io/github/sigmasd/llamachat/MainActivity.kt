@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,42 +74,47 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 class ChatModel : ViewModel() {
-    var conversation by mutableStateOf(Conversation(Task.Chat))
-    var models by mutableStateOf<List<Model>>(emptyList())
-    var modelsError by mutableStateOf<String?>(null)
-    var loading by mutableStateOf(false)
-
-    fun loadModels() {
-        loading = true
-        modelsError = null
-        viewModelScope.launch {
-            try {
-                models = Gateway.models()
-                if (Prefs.current.model.isBlank() || models.none { it.id == Prefs.current.model }) {
-                    (models.firstOrNull { it.ready } ?: models.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id) } }
-                }
-            } catch (e: Exception) {
-                modelsError = e.message ?: e.toString()
-            } finally {
-                loading = false
-            }
-        }
-    }
+    var conversation by mutableStateOf(newChat())
+        private set
 
     fun take(c: Conversation) {
+        if (c === conversation) return
         conversation.close()
         conversation = c
     }
 
-    fun newChat() = take(Conversation(Task.Chat))
+    fun startNew() = take(newChat())
+
+    fun open(id: String) {
+        if (id != conversation.id) History.load(id)?.let(::take)
+    }
+
+    fun delete(id: String) {
+        History.delete(id)
+        if (conversation.id == id) startNew()
+    }
 
     override fun onCleared() = conversation.close()
 }
+
+private fun newChat() = Conversation(Task.Chat).apply { persist = true }
 
 class MainActivity : ComponentActivity() {
     private val vm: ChatModel by viewModels()
@@ -117,7 +123,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         takeHandoff()
-        vm.loadModels()
+        Models.load()
         setContent { AppTheme { Main(vm) } }
     }
 
@@ -130,6 +136,8 @@ class MainActivity : ComponentActivity() {
     private fun takeHandoff() {
         Handoff.conversation?.let {
             Handoff.conversation = null
+            it.persist = true
+            it.save()
             vm.take(it)
         }
     }
@@ -139,19 +147,32 @@ class MainActivity : ComponentActivity() {
 private fun Main(vm: ChatModel) {
     var settings by rememberSaveable { mutableStateOf(Prefs.current.apiKey.isBlank()) }
     BackHandler(settings) { settings = false }
-    if (settings) SettingsScreen(vm) { settings = false } else ChatScreen(vm) { settings = true }
+    Surface(color = MaterialTheme.colorScheme.background) {
+        if (settings) SettingsScreen(vm) { settings = false } else ChatScreen(vm) { settings = true }
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun greeting(): String {
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    return when {
+        hour < 5 -> "Up late? How can I help?"
+        hour < 12 -> "How can I help this morning?"
+        hour < 18 -> "How can I help this afternoon?"
+        else -> "How can I help this evening?"
+    }
+}
+
 @Composable
 private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
     val c = vm.conversation
-    val s by Prefs.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    val drawer = rememberDrawerState(DrawerValue.Closed)
     var text by rememberSaveable { mutableStateOf("") }
     val images = remember { mutableStateListOf<String>() }
     var attachError by remember { mutableStateOf<String?>(null) }
+    var addMenu by remember { mutableStateOf(false) }
     val voice = rememberVoice()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
         scope.launch {
@@ -198,118 +219,186 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
         text = ""
         images.clear()
     }
+    fun closeDrawer() = scope.launch { drawer.close() }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { ModelPicker(vm, s.model) },
-                actions = {
-                    FilterChip(selected = c.thinking, onClick = { c.thinking = !c.thinking }, label = { Text("Think") })
-                    IconButton(onClick = { vm.newChat() }) { Ic(R.drawable.ic_add, "New chat") }
-                    IconButton(onClick = openSettings) { Ic(R.drawable.ic_settings, "Settings") }
-                },
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            HistoryDrawer(
+                current = c.id,
+                onNew = { vm.startNew(); closeDrawer() },
+                onOpen = { vm.open(it); closeDrawer() },
+                onDelete = vm::delete,
+                onSettings = { closeDrawer(); openSettings() },
             )
         },
-    ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).imePadding()) {
+    ) {
+        Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { scope.launch { drawer.open() } }) { Ic(R.drawable.ic_menu, "Chats") }
+                Text(
+                    if (c.messages.isEmpty()) "" else c.title,
+                    Modifier.weight(1f).padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                IconButton(onClick = { vm.startNew() }) { Ic(R.drawable.ic_edit, "New chat") }
+            }
             if (c.messages.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(
-                        "Ask anything.\n\nIn any app, select text for Rewrite, Translate or Explain; share text, " +
-                            "links, images and PDFs to Llama Chat; or make it your assistant (Settings) and " +
-                            "long-press to ask about what's on screen.",
-                        color = MaterialTheme.colorScheme.outline,
+                        greeting(),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif),
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        "Select text in any app for Rewrite, Translate or Explain, share things here, or make " +
+                            "Llama Chat your assistant in Settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.outline,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 16.dp),
                     )
                 }
             } else {
-                if (c.task != Task.Chat) {
-                    Text(
-                        "Continued from ${c.task.title}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
+                val list = c.messages.toList()
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     reverseLayout = true,
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    val list = c.messages.toList()
-                    items(list.asReversed()) { m -> MessageView(m, c.busy && m === list.last()) }
-                }
-            }
-            if (images.isNotEmpty() || attachError != null) {
-                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    images.toList().forEach { url ->
-                        Box(Modifier.padding(end = 6.dp).clickable { images.remove(url) }) {
-                            Thumbnail(url, 64.dp)
-                            Text(
-                                "✕",
-                                Modifier.align(Alignment.TopEnd).background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f), CircleShape).padding(horizontal = 6.dp),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
+                    items(list.asReversed()) { m ->
+                        val last = m === list.last()
+                        MessageView(m, c.busy && last, onRetry = if (last && m.role == Role.Assistant) c::retry else null)
                     }
-                    attachError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
-            InputBar(
+            Composer(
                 text = text,
                 onText = { text = it },
                 busy = c.busy,
                 onSend = ::send,
                 onStop = c::stop,
                 voice = voice,
-                modifier = Modifier.padding(8.dp).navigationBarsPadding(),
+                modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).navigationBarsPadding(),
+                placeholder = if (c.messages.isEmpty()) "Chat with Llama Chat" else "Reply to Llama Chat",
                 canSendEmpty = images.isNotEmpty(),
-                leading = {
-                    IconButton(onClick = {
-                        attachError = null
-                        if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
-                        else cameraPermission.launch(Manifest.permission.CAMERA)
-                    }) { Ic(R.drawable.ic_camera, "Take a photo") }
-                    IconButton(onClick = {
-                        attachError = null
-                        pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) { Ic(R.drawable.ic_image, "Add images") }
+                attachments = {
+                    if (images.isNotEmpty() || attachError != null) {
+                        Row(Modifier.padding(start = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            images.toList().forEach { url ->
+                                Box(Modifier.padding(end = 6.dp).clickable { images.remove(url) }) {
+                                    Thumbnail(url, 64.dp)
+                                    Text(
+                                        "✕",
+                                        Modifier.align(Alignment.TopEnd).padding(3.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                            attachError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                },
+                tools = {
+                    Box {
+                        ToolButton(R.drawable.ic_add, "Add") { attachError = null; addMenu = true }
+                        DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Camera") },
+                                leadingIcon = { Ic(R.drawable.ic_camera, null) },
+                                onClick = {
+                                    addMenu = false
+                                    if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+                                    else cameraPermission.launch(Manifest.permission.CAMERA)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Photos") },
+                                leadingIcon = { Ic(R.drawable.ic_image, null) },
+                                onClick = {
+                                    addMenu = false
+                                    pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                            )
+                        }
+                    }
+                    ModelChip(c.thinking) { c.thinking = it }
                 },
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ModelPicker(vm: ChatModel, current: String) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Column(Modifier.clickable { open = true; vm.loadModels() }) {
-            Text(current.ifBlank { "Pick a model" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            val m = vm.models.firstOrNull { it.id == current }
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Text(
-                when {
-                    vm.modelsError != null -> "can't reach llamatop"
-                    m == null -> "llamatop"
-                    m.ready -> "running"
-                    else -> "starts on first message"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (vm.modelsError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                "Llama Chat",
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
+                modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 12.dp),
             )
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            vm.modelsError?.let { DropdownMenuItem(text = { Text(it, color = MaterialTheme.colorScheme.error) }, onClick = { vm.loadModels() }) }
-            vm.models.forEach { m ->
-                DropdownMenuItem(
-                    text = { Text((if (m.ready) "● " else "○ ") + m.id) },
-                    onClick = {
-                        Prefs.update { it.copy(model = m.id) }
-                        open = false
-                    },
-                )
+            NavigationDrawerItem(
+                label = { Text("New chat") },
+                icon = { Ic(R.drawable.ic_edit, null, tint = colors.primary) },
+                selected = false,
+                onClick = onNew,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            Text(
+                "Recents",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.outline,
+                modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 6.dp),
+            )
+            if (History.chats.isEmpty()) {
+                Text("No chats yet", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp))
             }
+            LazyColumn(Modifier.weight(1f)) {
+                items(History.chats, key = { it.id }) { chat ->
+                    var menu by remember { mutableStateOf(false) }
+                    Box(Modifier.padding(horizontal = 12.dp)) {
+                        Text(
+                            chat.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (chat.id == current) colors.surfaceContainerHighest else Color.Transparent)
+                                .combinedClickable(onClick = { onOpen(chat.id) }, onLongClick = { menu = true })
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                leadingIcon = { Ic(R.drawable.ic_delete, null) },
+                                onClick = { menu = false; onDelete(chat.id) },
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            NavigationDrawerItem(
+                label = { Text("Settings") },
+                icon = { Ic(R.drawable.ic_settings, null) },
+                selected = false,
+                onClick = onSettings,
+                modifier = Modifier.padding(12.dp),
+            )
         }
     }
 }
@@ -357,7 +446,7 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
         }
         save()
         scanNote = if (isUrl) "Address filled from the QR code." else "API key filled from the QR code."
-        if (url.isNotBlank() && key.isNotBlank()) vm.loadModels()
+        if (url.isNotBlank() && key.isNotBlank()) Models.load()
     }
     BackHandler(scanning) { scanning = false }
     if (scanning) {
@@ -405,13 +494,13 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             }
             if (cameraDenied) Text("Scanning needs the camera: allow it in the app's settings, or type the values.", color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { save(); vm.loadModels() }) { Text("Save and connect") }
-                if (vm.loading) Text("Connecting…")
-                else if (vm.modelsError == null && vm.models.isNotEmpty()) Text("Connected", color = MaterialTheme.colorScheme.primary)
+                Button(onClick = { save(); Models.load() }) { Text("Save and connect") }
+                if (Models.loading) Text("Connecting…")
+                else if (Models.error == null && Models.list.isNotEmpty()) Text("Connected", color = MaterialTheme.colorScheme.primary)
             }
-            vm.modelsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Models.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
-            if (vm.models.isNotEmpty()) {
+            if (Models.list.isNotEmpty()) {
                 HorizontalDivider()
                 Text("Model", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -419,7 +508,7 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
-                vm.models.forEach { m ->
+                Models.list.forEach { m ->
                     Row(
                         Modifier.fillMaxWidth().clickable { Prefs.update { it.copy(model = m.id) } },
                         verticalAlignment = Alignment.CenterVertically,

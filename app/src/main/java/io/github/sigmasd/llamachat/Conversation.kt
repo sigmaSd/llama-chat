@@ -85,8 +85,10 @@ class Msg(
 }
 
 /** One conversation, streaming its answers on its own scope (so it can move from the sheet to the chat). */
-class Conversation(val task: Task) {
+class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().toString()) {
     val messages = mutableStateListOf<Msg>()
+    /** Kept in the chat history (chats, and sheets moved to the chat). */
+    var persist = false
     var busy by mutableStateOf(false)
         private set
     var thinking by mutableStateOf(false)
@@ -96,8 +98,19 @@ class Conversation(val task: Task) {
     fun send(message: Msg) {
         stop()
         messages += message
+        save()
         answer()
     }
+
+    fun save() {
+        if (persist) History.save(this)
+    }
+
+    /** The history's name for it: the start of the first request. */
+    val title: String
+        get() = messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content }
+            ?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()?.take(80)
+            ?: task.title
 
     /** Asks again for the last answer. */
     fun retry() {
@@ -146,6 +159,7 @@ class Conversation(val task: Task) {
             } finally {
                 // A newer answer may already be running: it owns `busy` now.
                 if (job === me || job == null) busy = false
+                save()
             }
         }
     }

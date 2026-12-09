@@ -12,7 +12,7 @@ than a chat screen alone:
 - **The assistant**: make it the default digital assistant app and a long-press (home, or the power button,
   depending on the phone) opens it over what you're doing, with the screen's text and a screenshot as context,
   listening at once (Android's own speech recognizer).
-- **Chat**: pick a run from the gateway's list, stream answers, see the model's thinking apart from the answer,
+- **Chat**, kept in a history (the drawer; long-press a chat to delete it): pick a run from the gateway's list, stream answers, see the model's thinking apart from the answer,
   take a photo with the camera or attach images (the run's vision projector reads them).
 
 Each task has its own small system prompt that never changes between requests (see `Task` in
@@ -74,5 +74,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | `Assistant.kt` | `VoiceInteractionService` and its session: screen text and screenshot |
 | `Voice.kt` | dictation, and the recognizer that passes requests on to the phone's |
 | `Attach.kt` | images to data URLs, PDFs to text or page images |
+| `History.kt` | saved chats (JSON files in the app's private storage) |
+| `Ui.kt`, `Markdown.kt` | theme, messages, the composer, the model picker; Markdown rendering |
+| `Scanner.kt` | the QR scanner for setup |
 
 Icons are Material icons (Apache 2.0). Later work is in [TODO.md](TODO.md).

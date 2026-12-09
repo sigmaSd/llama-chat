@@ -60,6 +60,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -304,16 +312,27 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
     ) {
         Surface(
             Modifier.fillMaxWidth().heightIn(max = maxHeight),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            tonalElevation = 2.dp,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = MaterialTheme.colorScheme.background,
         ) {
-            Column(Modifier.navigationBarsPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier
+                        .padding(top = 10.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.outlineVariant),
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(vm.task.title, style = MaterialTheme.typography.titleMedium)
-                        Text(s.model.ifBlank { "llamatop" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
-                    }
-                    FilterChip(selected = c.thinking, onClick = { c.thinking = !c.thinking }, label = { Text("Think") })
+                    Text(
+                        vm.task.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
+                        modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    )
                     IconButton(onClick = { activity.finish() }) { Ic(R.drawable.ic_close, "Close") }
                 }
                 Source(vm)
@@ -329,13 +348,21 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     LazyColumn(Modifier.weight(1f, fill = false), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         // Rewrite and Translate show exactly what Replace and Copy will give.
                         val plain = vm.task == Task.Rewrite || vm.task == Task.Translate
-                        items(shown) { m -> MessageView(m, c.busy && m === list.last(), markdown = !plain || m !== shown.firstOrNull()) }
+                        items(shown) { m ->
+                            val last = m === list.last()
+                            MessageView(
+                                m,
+                                c.busy && last,
+                                markdown = !plain || m !== shown.firstOrNull(),
+                                onRetry = if (last && m.role == Role.Assistant) c::retry else null,
+                            )
+                        }
                     }
                 }
 
                 if (c.messages.isEmpty()) Starters(vm, s.translateTo)
                 Actions(vm, activity)
-                InputBar(
+                Composer(
                     text = text,
                     onText = { text = it },
                     busy = c.busy,
@@ -347,6 +374,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                         vm.task == Task.Assist -> "Ask about the screen"
                         else -> "Ask about it"
                     },
+                    tools = { ModelChip(c.thinking) { c.thinking = it } },
                 )
             }
         }
@@ -357,8 +385,13 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
 private fun Source(vm: QuickModel) {
     val muted = MaterialTheme.colorScheme.outline
     when (vm.task) {
-        Task.Rewrite, Task.Translate, Task.Explain ->
-            Text(vm.source, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = muted)
+        Task.Rewrite, Task.Translate, Task.Explain -> Row(Modifier.height(IntrinsicSize.Min).padding(horizontal = 4.dp)) {
+            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outlineVariant))
+            Text(
+                vm.source, Modifier.padding(start = 10.dp),
+                maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = muted,
+            )
+        }
         Task.Assist -> {
             val sc by ScreenContext.state.collectAsState()
             val parts = buildList {
@@ -401,7 +434,7 @@ private fun Starters(vm: QuickModel, lang: String) {
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         starters.forEach { (label, request) ->
-            AssistChip(onClick = { vm.ask(request) }, enabled = !vm.preparing, label = { Text(label) })
+            Pill(label, enabled = !vm.preparing) { vm.ask(request) }
         }
     }
 }
@@ -410,16 +443,31 @@ private fun Starters(vm: QuickModel, lang: String) {
 private fun Actions(vm: QuickModel, activity: QuickActivity) {
     val c = vm.conversation
     val answer = c.lastAnswer ?: return
-    if (c.busy || answer.content.isEmpty()) {
-        if (!c.busy && answer.error != null) TextButton(onClick = c::retry) { Text("Try again") }
-        return
-    }
+    if (c.busy || answer.content.isEmpty()) return
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val canReplace = vm.editable && vm.task in listOf(Task.Rewrite, Task.Translate)
-        if (canReplace) Button(onClick = { activity.replace(answer.content) }) { Text("Replace") }
-        if (canReplace) OutlinedButton(onClick = { activity.copy(answer.content) }) { Text("Copy") }
-        else Button(onClick = { activity.copy(answer.content) }) { Text("Copy") }
-        TextButton(onClick = c::retry) { Text("Again") }
-        TextButton(onClick = activity::openInChat) { Text("Open in chat") }
+        if (canReplace) Pill("Replace", filled = true) { activity.replace(answer.content) }
+        Pill("Copy", filled = !canReplace) { activity.copy(answer.content) }
+        Pill("Open in chat") { activity.openInChat() }
     }
+}
+
+/** A rounded button: filled (dark on light, light on dark) for the main action, outlined for the rest. */
+@Composable
+private fun Pill(label: String, filled: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = when {
+            !enabled -> colors.outline
+            filled -> colors.background
+            else -> colors.onSurface
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .then(if (filled) Modifier.background(colors.onBackground) else Modifier.border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp)))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    )
 }

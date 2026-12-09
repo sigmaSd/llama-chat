@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.LlamaChat" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/window</item>
     </style>
     <!-- The sheet over another app: see-through window, Compose draws the scrim and the card. -->
     <style name="Theme.LlamaChat.Sheet" parent="android:Theme.Material.Light.NoActionBar">

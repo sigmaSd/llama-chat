@@ -1,0 +1,113 @@
+package io.github.sigmasd.llamachat
+
+import android.content.Context
+import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+data class ChatInfo(val id: String, val title: String, val updated: Long)
+
+/**
+ * The chats, one JSON file each in the app's private storage (images included, as the data URLs they were
+ * sent as), plus an index of titles for the drawer. Written off the main thread, one write at a time.
+ */
+object History {
+    private lateinit var dir: File
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Mutex()
+
+    /** Newest first. */
+    val chats = mutableStateListOf<ChatInfo>()
+
+    fun init(context: Context) {
+        dir = File(context.filesDir, "chats").apply { mkdirs() }
+        try {
+            val a = JSONArray(File(dir, "index.json").readText())
+            chats.addAll((0 until a.length()).map { a.getJSONObject(it) }.map { ChatInfo(it.getString("id"), it.getString("title"), it.getLong("updated")) })
+        } catch (_: Exception) {
+        }
+    }
+
+    fun save(c: Conversation) {
+        if (c.messages.none { it.role == Role.User }) return
+        val json = JSONObject()
+            .put("id", c.id)
+            .put("task", c.task.name)
+            .put("messages", JSONArray().apply {
+                c.messages.forEach { m ->
+                    put(
+                        JSONObject()
+                            .put("role", m.role.name)
+                            .put("content", m.content)
+                            .put("reasoning", m.reasoning)
+                            .put("shown", m.shown)
+                            .put("error", m.error)
+                            .put("images", JSONArray(m.images)),
+                    )
+                }
+            })
+            .toString()
+        val info = ChatInfo(c.id, c.title, System.currentTimeMillis())
+        chats.removeAll { it.id == c.id }
+        chats.add(0, info)
+        val index = indexJson()
+        io.launch {
+            lock.withLock {
+                write(File(dir, "${c.id}.json"), json)
+                write(File(dir, "index.json"), index)
+            }
+        }
+    }
+
+    fun load(id: String): Conversation? = try {
+        val j = JSONObject(File(dir, "$id.json").readText())
+        val task = runCatching { Task.valueOf(j.getString("task")) }.getOrDefault(Task.Chat)
+        Conversation(task, id).apply {
+            persist = true
+            val a = j.getJSONArray("messages")
+            for (i in 0 until a.length()) {
+                val m = a.getJSONObject(i)
+                val imgs = m.optJSONArray("images")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } }.orEmpty()
+                messages += Msg(
+                    Role.valueOf(m.getString("role")),
+                    m.optString("content"),
+                    imgs,
+                    m.optString("shown").takeIf { m.has("shown") && !m.isNull("shown") },
+                ).apply {
+                    reasoning = m.optString("reasoning")
+                    error = m.optString("error").takeIf { m.has("error") && !m.isNull("error") }
+                }
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    fun delete(id: String) {
+        chats.removeAll { it.id == id }
+        val index = indexJson()
+        io.launch {
+            lock.withLock {
+                File(dir, "$id.json").delete()
+                write(File(dir, "index.json"), index)
+            }
+        }
+    }
+
+    private fun indexJson() = JSONArray().apply {
+        chats.forEach { put(JSONObject().put("id", it.id).put("title", it.title).put("updated", it.updated)) }
+    }.toString()
+
+    private fun write(file: File, text: String) {
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(text)
+        tmp.renameTo(file)
+    }
+}

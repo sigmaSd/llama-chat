@@ -2,37 +2,47 @@ package io.github.sigmasd.llamachat
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,51 +51,103 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.unit.dp
-import java.util.Locale
-import android.graphics.BitmapFactory
-import android.util.Base64
-import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
+
+// Warm neutrals and a clay accent, light and dark.
+private val Dark = darkColorScheme(
+    primary = Color(0xFFD97757),
+    onPrimary = Color.White,
+    background = Color(0xFF262624),
+    onBackground = Color(0xFFF5F4EE),
+    surface = Color(0xFF262624),
+    onSurface = Color(0xFFF5F4EE),
+    surfaceVariant = Color(0xFF30302E),
+    onSurfaceVariant = Color(0xFFC2C0B6),
+    surfaceContainerLowest = Color(0xFF1F1E1D),
+    surfaceContainerLow = Color(0xFF1F1E1D),
+    surfaceContainer = Color(0xFF30302E),
+    surfaceContainerHigh = Color(0xFF393937),
+    surfaceContainerHighest = Color(0xFF42423F),
+    secondaryContainer = Color(0xFF141413),
+    onSecondaryContainer = Color(0xFFF5F4EE),
+    outline = Color(0xFF9C9A92),
+    outlineVariant = Color(0xFF45443F),
+    error = Color(0xFFFF8A7A),
+)
+private val Light = lightColorScheme(
+    primary = Color(0xFFC6613F),
+    onPrimary = Color.White,
+    background = Color(0xFFFAF9F5),
+    onBackground = Color(0xFF141413),
+    surface = Color(0xFFFAF9F5),
+    onSurface = Color(0xFF141413),
+    surfaceVariant = Color(0xFFF0EEE6),
+    onSurfaceVariant = Color(0xFF3D3D3A),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF5F4ED),
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color(0xFFF0EEE6),
+    surfaceContainerHighest = Color(0xFFE8E6DC),
+    secondaryContainer = Color(0xFFF0EEE6),
+    onSecondaryContainer = Color(0xFF141413),
+    outline = Color(0xFF73726C),
+    outlineVariant = Color(0xFFE5E3DA),
+    error = Color(0xFFB3261E),
+)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val scheme: ColorScheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
 }
 
-/** One message: the user's in a bubble on the right; the model's thinking (folded) above its answer. */
+/** Answers read like prose: a serif face with room between lines. */
 @Composable
-fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true) {
+fun answerStyle() = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, fontSize = 16.5.sp, lineHeight = 26.sp)
+
+@Composable
+fun Ic(id: Int, description: String?, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
+    Icon(painterResource(id), description, modifier, tint = tint)
+
+/**
+ * One message: the user's in a soft bubble on the right; the model's as plain prose, its thinking folded
+ * above it, and copy / again under it.
+ */
+@Composable
+fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
     if (msg.role == Role.User) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Column(
-                Modifier
-                    .widthIn(max = 320.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                if (msg.images.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { msg.images.take(4).forEach { Thumbnail(it, 96.dp) } }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            if (msg.images.isNotEmpty()) {
+                Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    msg.images.take(4).forEach { Thumbnail(it, 112.dp) }
                 }
-                if ((msg.shown ?: msg.content).isNotEmpty()) SelectionContainer {
-                    Text(
-                        msg.shown ?: msg.content,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 12,
-                    )
+            }
+            val text = msg.shown ?: msg.content
+            if (text.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .widthIn(max = 300.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(colors.secondaryContainer)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    SelectionContainer {
+                        Text(text, color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyLarge, maxLines = 14, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -93,18 +155,41 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true) {
     }
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         if (msg.reasoning.isNotEmpty()) Reasoning(msg.reasoning, thinking = busy && msg.content.isEmpty())
-        if (msg.content.isNotEmpty()) SelectionContainer { if (markdown) Markdown(msg.content) else Text(msg.content) }
-        else if (busy && msg.reasoning.isEmpty() && msg.error == null) {
-            CircularProgressIndicator(Modifier.padding(4.dp).size(18.dp), strokeWidth = 2.dp)
+        if (msg.content.isNotEmpty()) {
+            ProvideTextStyle(answerStyle()) {
+                SelectionContainer { if (markdown) Markdown(msg.content) else Text(msg.content) }
+            }
+        } else if (busy && msg.reasoning.isEmpty() && msg.error == null) {
+            CircularProgressIndicator(Modifier.padding(vertical = 6.dp).size(18.dp), strokeWidth = 2.dp, color = colors.primary)
         }
-        msg.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        msg.stats?.let {
+        msg.error?.let {
             Text(
-                String.format(Locale.ROOT, "%.0f t/s · %d tokens · prompt %d new, %d cached", it.perSecond, it.predicted, it.prompt, it.cached),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.padding(top = 4.dp),
+                it,
+                color = colors.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(colors.error.copy(alpha = 0.08f)).padding(12.dp),
             )
+        }
+        if (!busy && (msg.content.isNotEmpty() || msg.error != null)) {
+            val clipboard = LocalClipboardManager.current
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (msg.content.isNotEmpty()) {
+                    IconButton(onClick = { clipboard.setText(AnnotatedString(msg.content)) }, Modifier.size(36.dp)) {
+                        Ic(R.drawable.ic_copy, "Copy", Modifier.size(18.dp), colors.outline)
+                    }
+                }
+                if (onRetry != null) {
+                    IconButton(onClick = onRetry, Modifier.size(36.dp)) { Ic(R.drawable.ic_refresh, "Again", Modifier.size(18.dp), colors.outline) }
+                }
+                msg.stats?.let {
+                    Text(
+                        String.format(Locale.ROOT, "%.0f t/s · %d cached", it.perSecond, it.cached),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.outline.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -112,36 +197,45 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true) {
 @Composable
 private fun Reasoning(text: String, thinking: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(bottom = 6.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(bottom = 10.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp))
             .clickable { open = !open }
-            .padding(8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(
-            (if (thinking) "Thinking… " else "Thought ") + (if (open) "▾" else "▸"),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        val shown = if (open) text else text.trim().lines().lastOrNull().orEmpty().takeIf { thinking }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (thinking) "Thinking…" else "Thought process",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Ic(R.drawable.ic_expand, if (open) "Fold" else "Unfold", Modifier.size(18.dp).rotate(if (open) 180f else 0f), colors.outline)
+        }
+        val shown = if (open) text.trim() else text.trim().lines().lastOrNull().orEmpty().takeIf { thinking }
         if (!shown.isNullOrEmpty()) {
             Text(
                 shown,
                 style = MaterialTheme.typography.bodySmall,
-                fontStyle = FontStyle.Italic,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.outline,
                 maxLines = if (open) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp),
             )
         }
     }
 }
 
-/** The text field with the microphone and send / stop. */
+/**
+ * The message box: a rounded card with the text on top and a row of tools under it (attachments, model),
+ * the microphone and the send button on the right.
+ */
 @Composable
-fun InputBar(
+fun Composer(
     text: String,
     onText: (String) -> Unit,
     busy: Boolean,
@@ -152,25 +246,40 @@ fun InputBar(
     placeholder: String = "Message",
     /** Send is allowed with no text (an image says enough). */
     canSendEmpty: Boolean = false,
-    leading: @Composable (() -> Unit)? = null,
+    attachments: @Composable () -> Unit = {},
+    tools: @Composable RowScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) voice.start { onText(if (text.isBlank()) it else "$text $it") }
     }
     DisposableEffect(voice) { onDispose { voice.stop() } }
-    Column(modifier) {
-        voice.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            leading?.invoke()
-            OutlinedTextField(
-                value = if (voice.listening && voice.partial.isNotEmpty()) voice.partial else text,
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(24.dp))
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
+    ) {
+        attachments()
+        val shown = if (voice.listening && voice.partial.isNotEmpty()) voice.partial else text
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
+            if (shown.isEmpty()) {
+                Text(if (voice.listening) "Listening…" else placeholder, style = MaterialTheme.typography.bodyLarge, color = colors.outline)
+            }
+            BasicTextField(
+                value = shown,
                 onValueChange = onText,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(if (voice.listening) "Listening…" else placeholder) },
-                maxLines = 6,
-                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
             )
+        }
+        voice.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = tools)
             IconButton(onClick = {
                 if (voice.listening) {
                     voice.stop()
@@ -180,17 +289,111 @@ fun InputBar(
                     mic.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }) {
-                Ic(if (voice.listening) R.drawable.ic_stop else R.drawable.ic_mic, if (voice.listening) "Stop listening" else "Speak")
+                Ic(
+                    if (voice.listening) R.drawable.ic_stop else R.drawable.ic_mic,
+                    if (voice.listening) "Stop listening" else "Speak",
+                    tint = if (voice.listening) colors.primary else colors.onSurfaceVariant,
+                )
             }
-            FilledIconButton(onClick = if (busy) onStop else onSend, enabled = busy || text.isNotBlank() || canSendEmpty) {
-                Ic(if (busy) R.drawable.ic_stop else R.drawable.ic_send, if (busy) "Stop" else "Send")
+            val enabled = busy || text.isNotBlank() || canSendEmpty
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) colors.onBackground else colors.surfaceContainerHighest)
+                    .clickable(enabled = enabled, onClick = if (busy) onStop else onSend),
+                contentAlignment = Alignment.Center,
+            ) {
+                Ic(
+                    if (busy) R.drawable.ic_stop else R.drawable.ic_arrow_up,
+                    if (busy) "Stop" else "Send",
+                    Modifier.size(20.dp),
+                    if (enabled) colors.background else colors.outline,
+                )
             }
         }
     }
 }
 
+/** A round outlined icon button, for the composer's tools. */
 @Composable
-fun Ic(id: Int, description: String?) = Icon(painterResource(id), description)
+fun ToolButton(icon: Int, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(end = 6.dp)
+            .size(36.dp)
+            .clip(CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Ic(icon, description, Modifier.size(20.dp)) }
+}
+
+/** The model and thinking, as one chip that opens the list of llamatop's runs. */
+@Composable
+fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
+    val s by Prefs.state.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .clickable { open = true; Models.load() }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                shortModel(s.model) + if (thinking) " · Thinking" else "",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp),
+            )
+            Ic(R.drawable.ic_expand, null, Modifier.size(18.dp), colors.outline)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Models.error?.let {
+                DropdownMenuItem(text = { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }, onClick = { Models.load() })
+            }
+            if (Models.loading && Models.list.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
+            Models.list.forEach { m ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(m.id, style = MaterialTheme.typography.bodyMedium)
+                            Text(if (m.ready) "running" else "starts when used", style = MaterialTheme.typography.labelSmall, color = colors.outline)
+                        }
+                    },
+                    trailingIcon = { if (m.id == s.model) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
+                    onClick = {
+                        Prefs.update { it.copy(model = m.id) }
+                        open = false
+                    },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("Thinking", style = MaterialTheme.typography.bodyMedium)
+                        Text("Slower, for harder questions", style = MaterialTheme.typography.labelSmall, color = colors.outline)
+                    }
+                },
+                trailingIcon = { Switch(checked = thinking, onCheckedChange = { onThinking(it) }) },
+                onClick = { onThinking(!thinking) },
+            )
+        }
+    }
+}
+
+/** "Qwen4-35B-A3B-ISTA-IQ3_XXS-Q8BF-fork" → "Qwen4-35B-A3B": the family, not the file. */
+fun shortModel(id: String): String {
+    if (id.isBlank()) return "Model"
+    val parts = id.split('-')
+    return if (parts.size > 3) parts.take(3).joinToString("-") else id
+}
 
 /** A small preview of a data-URL image. */
 @Composable
@@ -204,7 +407,7 @@ fun Thumbnail(dataUrl: String, size: Dp) {
             null
         }
     } ?: return
-    Image(bitmap, null, Modifier.size(size).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+    Image(bitmap, null, Modifier.size(size).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
 }
 
 @Composable

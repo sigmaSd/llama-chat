@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -171,3 +174,33 @@ const val MAX_DOC = 60_000
 
 private fun JSONObject.optStringOrNull(key: String): String? =
     if (has(key) && !isNull(key)) getString(key).takeIf { it.isNotEmpty() } else null
+
+/** llamatop's runs, as last listed: shared by the chat, the sheet and Settings. */
+object Models {
+    var list by androidx.compose.runtime.mutableStateOf<List<Model>>(emptyList())
+        private set
+    var error by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+    var loading by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    private val scope = kotlinx.coroutines.MainScope()
+
+    fun load() {
+        if (loading) return
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                list = Gateway.models()
+                val current = Prefs.current.model
+                if (current.isBlank() || list.none { it.id == current }) {
+                    (list.firstOrNull { it.ready } ?: list.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id) } }
+                }
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                loading = false
+            }
+        }
+    }
+}
