@@ -2,6 +2,10 @@
 
 ## Next milestones
 
+- **Scheduled AI tasks** (0.2.0, after the F-Droid submission): prompts that run by themselves at set times
+  ("every morning: the weather and my calendar", "Friday evening: summarize the week's news on X"), with the
+  tools, the answer arriving as a notification that opens the chat. WorkManager for the schedule; phone
+  actions stay confirm-only, so a scheduled run can't do them unasked.
 - **Live dictation**: words appear only once you stop (the recording goes up whole); send it in pieces while
   you speak for text as you go.
 - **Camera in the assistant sheet** (the chat has it): take a photo and ask about it, without leaving the app
