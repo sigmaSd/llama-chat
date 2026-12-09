@@ -14,10 +14,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-const val DEFAULT_URL = "http://my-pc.tailnet-name.ts.net:9931/v1"
+/** What a llamatop gateway's address looks like (filled in by scanning its QR code). */
+const val EXAMPLE_URL = "http://my-pc.tailnet-name.ts.net:9931/v1"
+
+/** llamatop: runs the models on the PC; this app is its phone side. */
+const val LLAMATOP_URL = "https://github.com/sigmaSd/llamatop"
+const val SOURCE_URL = "https://github.com/sigmaSd/llama-chat"
 
 data class Settings(
-    val baseUrl: String = DEFAULT_URL,
+    val baseUrl: String = "",
     val apiKey: String = "",
     /** The llamatop run requests go to; empty until one is picked (or the first one listed is taken). */
     val model: String = "",
@@ -31,6 +36,8 @@ data class Settings(
     val voice: String = "pc",
     /** The language spoken, as an ISO code; empty: the model detects it (fine for English, less for short Arabic). */
     val dictationLanguage: String = defaultDictationLanguage(),
+    /** Web search: empty for DuckDuckGo, else a SearXNG instance's address (with its JSON format on). */
+    val searxng: String = "",
 )
 
 /** Cohere Transcribe's languages. */
@@ -69,6 +76,7 @@ object Prefs {
                 listenOnAssist = j.optBoolean("listenOnAssist", d.listenOnAssist),
                 voice = j.optString("voice", d.voice),
                 dictationLanguage = j.optString("dictationLanguage", d.dictationLanguage),
+                searxng = j.optString("searxng", d.searxng),
             )
         } catch (_: Exception) {
             // The key is gone (app data restored elsewhere, keystore reset): start over.
@@ -87,6 +95,7 @@ object Prefs {
             .put("listenOnAssist", s.listenOnAssist)
             .put("voice", s.voice)
             .put("dictationLanguage", s.dictationLanguage)
+            .put("searxng", s.searxng)
         prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
     }
 

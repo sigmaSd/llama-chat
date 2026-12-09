@@ -20,4 +20,3 @@
 - PDFs on Android 14 and older are read as images of their first 4 pages: extract text there too
   (`androidx.pdf`, or a small PDF text library).
 - A quick-settings tile and a home-screen widget that open the assistant sheet.
-- Release signing and a release build.

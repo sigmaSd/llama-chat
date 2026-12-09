@@ -194,6 +194,7 @@ object Gateway {
      * titles, links and snippets, as text for the model.
      */
     suspend fun search(query: String): String = withContext(Dispatchers.IO) {
+        Prefs.current.searxng.takeIf { it.isNotBlank() }?.let { return@withContext searxng(it, query) }
         val r = http.newCall(
             Request.Builder()
                 .url("https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(query, "UTF-8"))
@@ -215,6 +216,23 @@ object Gateway {
             if (url.startsWith("//")) url = "https:$url"
             "${i + 1}. ${htmlToText(m.groupValues[2])}\n   $url\n   ${snippets.getOrElse(i) { "" }}"
         }.joinToString("\n")
+    }
+
+    /** A search on the user's SearXNG instance, through its JSON format. */
+    private fun searxng(base: String, query: String): String {
+        val url = base.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" } +
+            "/search?format=json&q=" + java.net.URLEncoder.encode(query, "UTF-8")
+        val body = http.newCall(Request.Builder().url(url).build()).execute().use {
+            if (it.code == 403) throw GatewayError("SearXNG refused the JSON format: add “json” to search.formats in its settings.yml")
+            if (!it.isSuccessful) throw GatewayError("SearXNG search failed (${it.code})")
+            it.body!!.string()
+        }
+        val results = JSONObject(body).optJSONArray("results") ?: JSONArray()
+        if (results.length() == 0) throw GatewayError("no results")
+        return (0 until minOf(6, results.length())).joinToString("\n") { i ->
+            val r = results.getJSONObject(i)
+            "${i + 1}. ${r.optString("title")}\n   ${r.optString("url")}\n   ${r.optString("content")}"
+        }
     }
 
     private fun htmlToText(html: String): String =

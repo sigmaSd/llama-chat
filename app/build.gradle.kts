@@ -13,17 +13,44 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+        resValues = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // Release signing comes from the environment, so the key never touches the repository (F-Droid builds
+    // the same APK unsigned and checks it against the signed one).
+    signingConfigs {
+        val path = providers.environmentVariable("LLAMA_CHAT_KEYSTORE").orNull
+        if (path != null) create("production") {
+            storeFile = file(path)
+            storePassword = providers.environmentVariable("LLAMA_CHAT_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("LLAMA_CHAT_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("LLAMA_CHAT_KEY_PASSWORD").get()
+        }
+    }
     buildTypes {
+        debug {
+            // Debug builds install beside the release one.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-dev"
+            resValue("string", "app_name", "Llama Chat Dev")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfigs.findByName("production")?.let { signingConfig = it }
         }
+    }
+    dependenciesInfo {
+        // F-Droid can't read Google's encrypted dependency block, and it changes nothing for users.
+        includeInApk = false
+        includeInBundle = false
     }
 }
 

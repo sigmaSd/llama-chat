@@ -1,0 +1,1 @@
+First release: chat with history, Ask Llama Chat on selected text, share target, assistant with screen context, voice through llamatop's speech model, and tools (web search, alarms, timers, calendar, messages, maps, location) confirmed with a tap.

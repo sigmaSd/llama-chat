@@ -119,10 +119,8 @@ object Tools {
         put(fn("call", "Open the dialer with a number (the user presses call).", JSONObject().put("to", p("string", "A contact's name or a phone number")), listOf("to")))
         put(
             fn(
-                "directions", "Open directions in the maps app.",
-                JSONObject()
-                    .put("destination", p("string", "Place or address"))
-                    .put("mode", JSONObject().put("type", "string").put("enum", JSONArray(listOf("driving", "walking", "transit", "bicycling")))),
+                "directions", "Show a place in the maps app, to get directions there.",
+                JSONObject().put("destination", p("string", "Place or address")),
                 listOf("destination"),
             ),
         )
@@ -182,7 +180,7 @@ object Tools {
             "draft_message" -> (if (a.optString("app") == "whatsapp") "WhatsApp" else "Message") +
                 (a.optString("to").takeIf { it.isNotBlank() }?.let { " to $it" } ?: "") + ": “${a.optString("text")}”"
             "call" -> "Call ${a.optString("to")}"
-            "directions" -> "Directions to ${a.optString("destination")}" + (a.optString("mode").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+            "directions" -> "Directions to ${a.optString("destination")}"
             "open_app" -> "Open ${a.optString("name")}"
             "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
@@ -301,9 +299,9 @@ object Tools {
                 if (number != null) "Opened the dialer with ${who ?: number}; the user presses call." else "No number found for “${a.optString("to")}”; opened the dialer."
             }
             "directions" -> {
-                val mode = a.optString("mode").ifBlank { "driving" }
-                start(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${Uri.encode(a.optString("destination"))}&travelmode=$mode")))
-                "Opened directions to ${a.optString("destination")}."
+                // geo: opens whichever maps app the user has (OsmAnd, Organic Maps, Google Maps...).
+                start(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.optString("destination")))))
+                "Opened ${a.optString("destination")} in the maps app; the user starts directions there."
             }
             "open_app" -> {
                 val want = a.optString("name").trim().lowercase()

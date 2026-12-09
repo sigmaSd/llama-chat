@@ -1,0 +1,14 @@
+<p>Llama Chat is the phone side of <a href="https://github.com/sigmaSd/llamatop">llamatop</a>, which runs open models on your own PC with llama.cpp and serves them over your Tailscale network. Your conversations go from your phone to your PC and nowhere else.</p>
+
+<p><b>You need llamatop on a PC</b> (Linux), with its gateway turned on, and Tailscale on the PC and the phone. Setup is scanning llamatop's two QR codes. Other OpenAI-compatible servers, such as llama-server, also work for chat.</p>
+
+<ul>
+<li><b>Ask Llama Chat</b> in the text-selection menu of any app: explain, translate or rewrite the selection, or ask about it. Rewrite and Translate can replace the selected text.</li>
+<li><b>Share to it</b>: text, links (it reads the page), images and PDFs.</li>
+<li><b>Assistant</b>: make it your phone's digital assistant, and a long-press opens it over any app with the screen as context.</li>
+<li><b>Voice</b>: speech is written down on your PC by llamatop's speech model, not by an online service.</li>
+<li><b>Tools</b>: the model can search the web (DuckDuckGo, or your own SearXNG) and read pages, and set alarms and timers, add calendar events, draft messages, open the dialer or maps, open apps, use the flashlight and read your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
+<li><b>Chat</b> with history, Markdown, photos from the camera, the model's thinking shown apart, and a gauge of how full the context is.</li>
+</ul>
+
+<p>The address and key are stored encrypted with a key kept in the Android Keystore. No Google Play Services, no trackers.</p>

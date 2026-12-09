@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    var settings by rememberSaveable { mutableStateOf(Prefs.current.apiKey.isBlank()) }
+    var settings by rememberSaveable { mutableStateOf(Prefs.current.apiKey.isBlank() || Prefs.current.baseUrl.isBlank()) }
     BackHandler(settings) { settings = false }
     Surface(color = MaterialTheme.colorScheme.background) {
         if (settings) SettingsScreen(vm) { settings = false } else ChatScreen(vm) { settings = true }
@@ -259,7 +259,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        "Select text in any app for Rewrite, Translate or Explain, share things here, or make " +
+                        "Select text in any app and pick Ask Llama Chat, share things here, or make " +
                             "Llama Chat your assistant in Settings.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.outline,
@@ -472,8 +472,20 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("llamatop gateway", style = MaterialTheme.typography.titleMedium)
+            if (s.apiKey.isBlank()) {
+                Text(
+                    "Llama Chat is the phone side of llamatop, which runs open models on your own PC (llama.cpp) and " +
+                        "serves them over your Tailscale network. Install llamatop on the PC, turn on its gateway, " +
+                        "then scan its two QR codes here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LLAMATOP_URL))) }) {
+                    Text("Get llamatop")
+                }
+            }
             OutlinedTextField(
                 url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Address") }, singleLine = true,
+                placeholder = { Text(EXAMPLE_URL) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
             OutlinedTextField(
@@ -597,6 +609,25 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
+            }
+
+            HorizontalDivider()
+            Text("Web search", style = MaterialTheme.typography.titleMedium)
+            var searx by rememberSaveable { mutableStateOf(s.searxng) }
+            OutlinedTextField(
+                searx, { searx = it; Prefs.update { p -> p.copy(searxng = it.trim()) } }, Modifier.fillMaxWidth(),
+                label = { Text("SearXNG address (optional)") }, singleLine = true,
+                placeholder = { Text("https://searx.example.org") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                supportingText = { Text("Empty: DuckDuckGo. Your own SearXNG needs “json” in its search formats.") },
+            )
+
+            HorizontalDivider()
+            Text("About", style = MaterialTheme.typography.titleMedium)
+            Text("Llama Chat ${BuildConfig.VERSION_NAME} · GPL-3.0-or-later", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LLAMATOP_URL))) }) { Text("llamatop") }
+                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL))) }) { Text("Source code") }
             }
             Spacer(Modifier.height(24.dp))
         }
