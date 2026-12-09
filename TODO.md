@@ -14,7 +14,6 @@
 
 ## Smaller
 
-- Render Markdown in answers (lists, code, bold).
 - Keep chats across restarts (a list of past chats).
 - Warn before a prompt that won't fit the run's context (`meta.n_ctx` from `/v1/models`).
 - Better page text for shared links (readability-style extraction instead of stripping tags).

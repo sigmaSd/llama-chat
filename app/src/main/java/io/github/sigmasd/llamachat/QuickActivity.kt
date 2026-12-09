@@ -327,7 +327,9 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                         listState.scrollToItem(maxOf(0, shown.size - 1), Int.MAX_VALUE)
                     }
                     LazyColumn(Modifier.weight(1f, fill = false), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(shown) { m -> MessageView(m, c.busy && m === list.last()) }
+                        // Rewrite and Translate show exactly what Replace and Copy will give.
+                        val plain = vm.task == Task.Rewrite || vm.task == Task.Translate
+                        items(shown) { m -> MessageView(m, c.busy && m === list.last(), markdown = !plain || m !== shown.firstOrNull()) }
                     }
                 }
 

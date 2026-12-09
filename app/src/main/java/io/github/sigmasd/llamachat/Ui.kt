@@ -67,7 +67,7 @@ fun AppTheme(content: @Composable () -> Unit) {
 
 /** One message: the user's in a bubble on the right; the model's thinking (folded) above its answer. */
 @Composable
-fun MessageView(msg: Msg, busy: Boolean) {
+fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true) {
     if (msg.role == Role.User) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Column(
@@ -93,7 +93,7 @@ fun MessageView(msg: Msg, busy: Boolean) {
     }
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         if (msg.reasoning.isNotEmpty()) Reasoning(msg.reasoning, thinking = busy && msg.content.isEmpty())
-        if (msg.content.isNotEmpty()) SelectionContainer { Text(msg.content) }
+        if (msg.content.isNotEmpty()) SelectionContainer { if (markdown) Markdown(msg.content) else Text(msg.content) }
         else if (busy && msg.reasoning.isEmpty() && msg.error == null) {
             CircularProgressIndicator(Modifier.padding(4.dp).size(18.dp), strokeWidth = 2.dp)
         }
