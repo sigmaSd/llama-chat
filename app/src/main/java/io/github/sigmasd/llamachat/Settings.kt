@@ -27,7 +27,16 @@ data class Settings(
     val translateElse: String = "",
     /** Start listening as soon as the assistant opens. */
     val listenOnAssist: Boolean = true,
+    /** Speech to text: "pc" (llamatop's Cohere Transcribe) or "phone" (the phone's own recognizer). */
+    val voice: String = "pc",
+    /** The language spoken, as an ISO code; empty: the model detects it (fine for English, less for short Arabic). */
+    val dictationLanguage: String = defaultDictationLanguage(),
 )
+
+/** Cohere Transcribe's languages. */
+val DICTATION_LANGUAGES = listOf("en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar")
+
+private fun defaultDictationLanguage() = java.util.Locale.getDefault().language.takeIf { it in DICTATION_LANGUAGES }.orEmpty()
 
 class App : Application() {
     override fun onCreate() {
@@ -58,6 +67,8 @@ object Prefs {
                 translateTo = j.optString("translateTo", d.translateTo),
                 translateElse = j.optString("translateElse", d.translateElse),
                 listenOnAssist = j.optBoolean("listenOnAssist", d.listenOnAssist),
+                voice = j.optString("voice", d.voice),
+                dictationLanguage = j.optString("dictationLanguage", d.dictationLanguage),
             )
         } catch (_: Exception) {
             // The key is gone (app data restored elsewhere, keystore reset): start over.
@@ -74,6 +85,8 @@ object Prefs {
             .put("translateTo", s.translateTo)
             .put("translateElse", s.translateElse)
             .put("listenOnAssist", s.listenOnAssist)
+            .put("voice", s.voice)
+            .put("dictationLanguage", s.dictationLanguage)
         prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
     }
 

@@ -2,10 +2,8 @@
 
 ## Next milestones
 
-- **Speech to text on the PC** instead of Google's recognizer: Cohere Transcribe 2 through llamatop's gateway
-  (`POST /v1/audio/transcriptions`, asked of the llamatop session). The app then records 16 kHz WAV, uploads
-  it, and the assistant's recognizer passes requests there too.
-
+- **Live dictation**: words appear only once you stop (the recording goes up whole); send it in pieces while
+  you speak for text as you go.
 - **Camera in the assistant sheet** (the chat has it): take a photo and ask about it, without leaving the app
   you're in.
 - **More tools**: reminders without a calendar (a notification at a time), music controls (media session),

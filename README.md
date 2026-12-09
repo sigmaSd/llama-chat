@@ -11,7 +11,12 @@ than a chat screen alone:
   else the first pages as images).
 - **The assistant**: make it the default digital assistant app and a long-press (home, or the power button,
   depending on the phone) opens it over what you're doing, with the screen's text and a screenshot as context,
-  listening at once (Android's own speech recognizer).
+  listening at once.
+- **Voice**: the mic records on the phone and llamatop's speech model (Cohere Transcribe 2, on the PC's CPU)
+  writes it down: `POST /v1/audio/transcriptions` on the same gateway. A pause ends the recording. Pick the
+  language in Settings (detection is fine for English, less so for short clips in other languages), or switch
+  to the phone's own recognizer. As the assistant, the app is also the phone's default recognizer, so other
+  apps that ask Android for speech recognition get llamatop's too.
 - **Chat**, kept in a history (the drawer; long-press a chat to delete it): pick a run from the gateway's list, stream answers, see the model's thinking apart from the answer,
   take a photo with the camera or attach images (the run's vision projector reads them).
 
@@ -46,8 +51,8 @@ Settings → **Choose the assistant app** (Android: Settings → Apps → Defaul
 Llama Chat, and turn on **Use text from screen** and **Use screenshot**. Allow the microphone the first time you
 tap the mic.
 
-An assistant app becomes the phone's default speech recognizer too; Llama Chat's only passes requests on to the
-phone's own (Google's, or whichever is installed), so voice typing in other apps keeps working.
+An assistant app becomes the phone's default speech recognizer too: Llama Chat's records and has llamatop write
+it down (or passes requests to the phone's own recognizer, if Settings → Voice says so).
 
 ## Build
 
@@ -80,7 +85,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | `MainActivity.kt` | chat and settings |
 | `QuickActivity.kt` | the sheet over other apps: text selection, share, assistant |
 | `Assistant.kt` | `VoiceInteractionService` and its session: screen text and screenshot |
-| `Voice.kt` | dictation, and the recognizer that passes requests on to the phone's |
+| `Voice.kt`, `Recorder.kt` | dictation (recorded here, written down by llamatop), and the phone's default recognizer |
 | `Tools.kt` | the tools: definitions, web search, phone actions |
 | `Attach.kt` | images to data URLs, PDFs to text or page images |
 | `History.kt` | saved chats (JSON files in the app's private storage) |

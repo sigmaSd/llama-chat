@@ -261,7 +261,7 @@ fun Composer(
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) voice.start { onText(if (text.isBlank()) it else "$text $it") }
     }
-    DisposableEffect(voice) { onDispose { voice.stop() } }
+    DisposableEffect(voice) { onDispose { voice.cancel() } }
     Column(
         modifier
             .fillMaxWidth()
@@ -274,7 +274,15 @@ fun Composer(
         val shown = if (voice.listening && voice.partial.isNotEmpty()) voice.partial else text
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
             if (shown.isEmpty()) {
-                Text(if (voice.listening) "Listening…" else placeholder, style = MaterialTheme.typography.bodyLarge, color = colors.outline)
+                Text(
+                    when {
+                        voice.transcribing -> "Writing it down…"
+                        voice.listening -> "Listening…"
+                        else -> placeholder
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.outline,
+                )
             }
             BasicTextField(
                 value = shown,
@@ -287,7 +295,13 @@ fun Composer(
         voice.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = tools)
-            IconButton(onClick = {
+            // The mic, when something can write speech down: llamatop's speech model, or the phone's own.
+            val canListen = Prefs.current.voice == "phone" || !Models.loaded || Models.transcriber != null
+            if (voice.transcribing) {
+                CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp, color = colors.primary)
+            } else if (canListen) IconButton(
+                modifier = Modifier.background(colors.primary.copy(alpha = if (voice.listening) 0.15f + 0.45f * voice.level else 0f), CircleShape),
+                onClick = {
                 if (voice.listening) {
                     voice.stop()
                 } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -440,8 +454,8 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
             Models.error?.let {
                 DropdownMenuItem(text = { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }, onClick = { Models.load() })
             }
-            if (Models.loading && Models.list.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
-            Models.list.forEach { m ->
+            if (Models.loading && Models.chat.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
+            Models.chat.forEach { m ->
                 DropdownMenuItem(
                     text = {
                         Column {

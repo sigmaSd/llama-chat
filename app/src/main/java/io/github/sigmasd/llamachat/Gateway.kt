@@ -20,7 +20,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-data class Model(val id: String, val ready: Boolean, val context: Int)
+/** A llamatop entry: a chat run, or ("transcribe") its speech-to-text model. */
+data class Model(val id: String, val ready: Boolean, val context: Int, val kind: String = "chat") {
+    val isChat get() = kind != "transcribe"
+}
 
 sealed interface Event {
     data class Text(val reasoning: String?, val content: String?) : Event
@@ -59,7 +62,7 @@ object Gateway {
             (0 until data.length()).map {
                 val m = data.getJSONObject(it)
                 val meta = m.optJSONObject("meta")
-                Model(m.getString("id"), meta?.optBoolean("ready", true) ?: true, meta?.optInt("n_ctx") ?: 0)
+                Model(m.getString("id"), meta?.optBoolean("ready", true) ?: true, meta?.optInt("n_ctx") ?: 0, meta?.optString("kind")?.ifBlank { null } ?: "chat")
             }
         }
 
@@ -80,7 +83,7 @@ object Gateway {
     /** The model to use: the one picked in Settings, else the first running one (and remember it). */
     suspend fun model(): String {
         Prefs.current.model.takeIf { it.isNotBlank() }?.let { return it }
-        val list = models()
+        val list = models().filter { it.isChat }
         val m = (list.firstOrNull { it.ready } ?: list.firstOrNull())?.id
             ?: throw GatewayError("llamatop lists no runs")
         Prefs.update { it.copy(model = m) }
@@ -171,6 +174,18 @@ object Gateway {
         }
     }
 
+    /** Speech to text on the PC (llamatop runs Cohere Transcribe): a WAV recording in, its text out. */
+    suspend fun transcribe(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
+        val s = Prefs.current
+        val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("file", "speech.wav", wav.toRequestBody("audio/wav".toMediaType()))
+        if (!language.isNullOrBlank()) form.addFormDataPart("language", language)
+        friendly(s) { http.newCall(request(s, "/audio/transcriptions").post(form.build()).build()).execute() }.use { r ->
+            if (!r.isSuccessful) throw failure(r)
+            JSONObject(r.body!!.string()).optString("text").trim()
+        }
+    }
+
     /**
      * A web search through DuckDuckGo's plain HTML results (no key, nothing to run): the top results'
      * titles, links and snippets, as text for the model.
@@ -217,6 +232,13 @@ private fun JSONObject.optStringOrNull(key: String): String? =
 object Models {
     var list by androidx.compose.runtime.mutableStateOf<List<Model>>(emptyList())
         private set
+    /** The runs to chat with. */
+    val chat get() = list.filter { it.isChat }
+    /** llamatop's speech-to-text model, when it has one. */
+    val transcriber get() = list.firstOrNull { !it.isChat }
+    /** Listed at least once (so a missing speech model means there is none). */
+    var loaded by androidx.compose.runtime.mutableStateOf(false)
+        private set
     var error by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
     var loading by androidx.compose.runtime.mutableStateOf(false)
@@ -230,9 +252,10 @@ object Models {
         scope.launch {
             try {
                 list = Gateway.models()
+                loaded = true
                 val current = Prefs.current.model
-                if (current.isBlank() || list.none { it.id == current }) {
-                    (list.firstOrNull { it.ready } ?: list.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id) } }
+                if (current.isBlank() || chat.none { it.id == current }) {
+                    (chat.firstOrNull { it.ready } ?: chat.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id) } }
                 }
             } catch (e: Exception) {
                 error = e.message ?: e.toString()

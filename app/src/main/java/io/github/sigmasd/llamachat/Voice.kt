@@ -13,10 +13,15 @@ import android.speech.SpeechRecognizer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * The phone's own speech recognizer (Google's, Samsung's...), never ours: once this app is the assistant,
- * Android makes our [ProxyRecognitionService] the default recognizer, and it only passes requests on to this.
+ * Android makes our [ProxyRecognitionService] the default recognizer. Used only when Settings says "phone".
  */
 fun phoneRecognizer(context: Context): SpeechRecognizer? {
     val others = context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
@@ -32,18 +37,77 @@ fun phoneRecognizer(context: Context): SpeechRecognizer? {
     return null
 }
 
-/** Dictation for the app's own text fields. Must be used on the main thread. */
+/**
+ * Dictation for the app's own text fields: recorded here and written down on the PC by llamatop's speech
+ * model (Cohere Transcribe), or, if chosen in Settings, by the phone's own recognizer. Main thread only.
+ */
 class Voice(private val context: Context) {
     var listening by mutableStateOf(false)
         private set
+    /** The recording is on its way to the PC. */
+    var transcribing by mutableStateOf(false)
+        private set
     var partial by mutableStateOf("")
+        private set
+    /** Loudness while listening, 0–1. */
+    var level by mutableStateOf(0f)
         private set
     var error by mutableStateOf<String?>(null)
     private var recognizer: SpeechRecognizer? = null
+    private var recorder: Recorder? = null
+    private var job: Job? = null
+    private val scope = MainScope()
 
     fun start(onText: (String) -> Unit) {
-        stop()
+        cancel()
         error = null
+        if (Prefs.current.voice == "phone") startPhone(onText) else startPc(onText)
+    }
+
+    /** Ends listening; what was said is still written down. */
+    fun stop() {
+        recorder?.stop()
+        recognizer?.stopListening()
+    }
+
+    /** Ends listening and drops what was said. */
+    fun cancel() {
+        job?.cancel()
+        job = null
+        recorder = null
+        recognizer?.destroy()
+        recognizer = null
+        listening = false
+        transcribing = false
+        partial = ""
+    }
+
+    private fun startPc(onText: (String) -> Unit) {
+        val r = Recorder()
+        recorder = r
+        listening = true
+        job = scope.launch {
+            try {
+                val wav = r.record(onLevel = { db -> level = ((db - 30f) / 50f).coerceIn(0f, 1f) })
+                listening = false
+                if (wav == null) return@launch
+                transcribing = true
+                val text = Gateway.transcribe(wav, Prefs.current.dictationLanguage.ifBlank { null })
+                if (text.isNotBlank()) onText(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                listening = false
+                transcribing = false
+                level = 0f
+                if (recorder === r) recorder = null
+            }
+        }
+    }
+
+    private fun startPhone(onText: (String) -> Unit) {
         val r = phoneRecognizer(context) ?: run {
             error = "No speech recognizer on this phone"
             return
@@ -52,7 +116,9 @@ class Voice(private val context: Context) {
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                level = (rmsdB / 10f).coerceIn(0f, 1f)
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -82,20 +148,21 @@ class Voice(private val context: Context) {
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
         )
     }
-
-    fun stop() {
-        recognizer?.destroy()
-        recognizer = null
-        listening = false
-        partial = ""
-    }
 }
 
-/** Passes every recognition request on to the phone's own recognizer (see [phoneRecognizer]). */
+/**
+ * The recognizer Android makes the default once this app is the assistant: other apps asking for speech
+ * recognition get llamatop's (recorded here, written down on the PC), or the phone's own if Settings says so.
+ */
 class ProxyRecognitionService : RecognitionService() {
     private var inner: SpeechRecognizer? = null
 
+    private val scope = MainScope()
+    private var job: Job? = null
+    private var recorder: Recorder? = null
+
     override fun onStartListening(intent: Intent, callback: Callback) {
+        if (Prefs.current.voice != "phone") return pc(intent, callback)
         inner?.destroy()
         val r = phoneRecognizer(this) ?: return safe { callback.error(SpeechRecognizer.ERROR_CLIENT) }
         inner = r
@@ -113,15 +180,43 @@ class ProxyRecognitionService : RecognitionService() {
         r.startListening(intent)
     }
 
+    /** Records here and has llamatop write it down, for any app asking the phone's default recognizer. */
+    private fun pc(intent: Intent, callback: Callback) {
+        job?.cancel()
+        val r = Recorder()
+        recorder = r
+        // The app asking may say the language ("ar-TN"); else the one in Settings.
+        val asked = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE)?.substringBefore('-')?.substringBefore('_')?.lowercase()
+        val language = asked?.takeIf { it in DICTATION_LANGUAGES } ?: Prefs.current.dictationLanguage.ifBlank { null }
+        job = scope.launch {
+            try {
+                safe { callback.readyForSpeech(Bundle()) }
+                val wav = r.record(onLevel = { db -> safe { callback.rmsChanged((db - 30f) / 5f) } }, onSpeech = { safe { callback.beginningOfSpeech() } })
+                safe { callback.endOfSpeech() }
+                if (wav == null) return@launch safe { callback.error(SpeechRecognizer.ERROR_SPEECH_TIMEOUT) }
+                val text = Gateway.transcribe(wav, language)
+                if (text.isBlank()) return@launch safe { callback.error(SpeechRecognizer.ERROR_NO_MATCH) }
+                safe { callback.results(Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text)) }) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safe { callback.error(if (e is java.io.IOException) SpeechRecognizer.ERROR_NETWORK else SpeechRecognizer.ERROR_CLIENT) }
+            }
+        }
+    }
+
     override fun onStopListening(callback: Callback) {
+        recorder?.stop()
         inner?.stopListening()
     }
 
     override fun onCancel(callback: Callback) {
+        job?.cancel()
         inner?.cancel()
     }
 
     override fun onDestroy() {
+        scope.cancel()
         inner?.destroy()
         inner = null
         super.onDestroy()

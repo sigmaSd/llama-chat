@@ -496,11 +496,11 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = { save(); Models.load() }) { Text("Save and connect") }
                 if (Models.loading) Text("Connecting…")
-                else if (Models.error == null && Models.list.isNotEmpty()) Text("Connected", color = MaterialTheme.colorScheme.primary)
+                else if (Models.error == null && Models.chat.isNotEmpty()) Text("Connected", color = MaterialTheme.colorScheme.primary)
             }
             Models.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
-            if (Models.list.isNotEmpty()) {
+            if (Models.chat.isNotEmpty()) {
                 HorizontalDivider()
                 Text("Model", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -508,7 +508,7 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
-                Models.list.forEach { m ->
+                Models.chat.forEach { m ->
                     Row(
                         Modifier.fillMaxWidth().clickable { Prefs.update { it.copy(model = m.id) } },
                         verticalAlignment = Alignment.CenterVertically,
@@ -557,6 +557,45 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Listen as soon as it opens", Modifier.weight(1f))
                 Switch(checked = s.listenOnAssist, onCheckedChange = { v -> Prefs.update { it.copy(listenOnAssist = v) } })
+            }
+
+            HorizontalDivider()
+            Text("Voice", style = MaterialTheme.typography.titleMedium)
+            listOf(
+                "pc" to ("On your PC" to (Models.transcriber?.let { "llamatop's ${it.id}: your voice stays on your devices" }
+                    ?: if (Models.loaded) "llamatop lists no speech model: update or restart llamatop" else "llamatop's speech model")),
+                "phone" to ("The phone's recognizer" to "Google's (or your phone maker's), live as you speak"),
+            ).forEach { (key, label) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { Prefs.update { it.copy(voice = key) } },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = s.voice == key, onClick = { Prefs.update { it.copy(voice = key) } })
+                    Column {
+                        Text(label.first)
+                        Text(label.second, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+            }
+            if (s.voice == "pc") {
+                var langMenu by remember { mutableStateOf(false) }
+                fun name(code: String) = if (code.isBlank()) "Detect it" else java.util.Locale(code).getDisplayLanguage(java.util.Locale.ENGLISH)
+                Box {
+                    OutlinedButton(onClick = { langMenu = true }) { Text("Language: " + name(s.dictationLanguage)) }
+                    DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
+                        (listOf("") + DICTATION_LANGUAGES).forEach { code ->
+                            DropdownMenuItem(text = { Text(name(code)) }, onClick = {
+                                Prefs.update { it.copy(dictationLanguage = code) }
+                                langMenu = false
+                            })
+                        }
+                    }
+                }
+                Text(
+                    "Detecting works well for English; for short clips in other languages, pick yours.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
             Spacer(Modifier.height(24.dp))
         }
