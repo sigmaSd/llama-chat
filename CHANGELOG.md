@@ -7,6 +7,7 @@
 - A browser button in the top bar, with an address field for an address or a search.
 - Searches go on in the browser when DuckDuckGo asks for a captcha; long research always ends in an answer.
 - Agents: the model can hand a long task (research across many pages) to an agent with a context of its own, which reports back; its steps show under its card.
+- Answers keep going when you leave the app, and a notification says when one waits for your OK.
 - Scheduled tasks, answered as notifications, and reminders.
 - Tools for the calendar, notifications, music and Do Not Disturb.
 - Dictation shows the text as you speak.

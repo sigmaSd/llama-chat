@@ -312,7 +312,13 @@ object Tools {
         }
         if (needsConfirm(call)) {
             call.state = ToolCall.State.Confirm
-            context = call.awaitDecision() ?: run {
+            Answering.waitingFor(describe(call))
+            val decided = try {
+                call.awaitDecision()
+            } finally {
+                Answering.waitingFor(null)
+            }
+            context = decided ?: run {
                 call.state = ToolCall.State.Declined
                 return "The user cancelled this."
             }

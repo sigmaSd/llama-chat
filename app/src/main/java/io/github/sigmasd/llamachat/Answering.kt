@@ -19,11 +19,59 @@ object Answering {
     private lateinit var app: Context
     private var running = 0
     const val CHANNEL = "answering"
+    private const val CHANNEL_TAP = "tap"
+    private const val TAP_ID = 3
 
     fun init(context: Context) {
         app = context.applicationContext
-        app.getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(CHANNEL, "Answering", NotificationManager.IMPORTANCE_LOW))
+        val nm = app.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Answering", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_TAP, "Waiting for your OK", NotificationManager.IMPORTANCE_HIGH))
+        // Whether any of the app's screens shows: a step waiting for a tap is told when none does.
+        (app as android.app.Application).registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: android.app.Activity) {
+                shown++
+            }
+
+            override fun onActivityStopped(activity: android.app.Activity) {
+                if (--shown == 0) waiting?.let(::notifyTap)
+            }
+
+            override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) {}
+            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityPaused(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
+    }
+
+    private var shown = 0
+    private var waiting: String? = null
+
+    /**
+     * A step waits for the user's tap ([what] it is), or no longer does (null). Said with a notification
+     * when the app isn't on screen, since the answer stands still until then.
+     */
+    fun waitingFor(what: String?) {
+        waiting = what
+        if (what == null) return app.getSystemService(NotificationManager::class.java).cancel(TAP_ID)
+        if (shown == 0) notifyTap(what)
+    }
+
+    private fun notifyTap(what: String) {
+        val nm = app.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val open = PendingIntent.getActivity(app, TAP_ID, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(
+            TAP_ID,
+            NotificationCompat.Builder(app, CHANNEL_TAP)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Llama Chat needs your OK")
+                .setContentText(what)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     /** An answer started (main thread). */
