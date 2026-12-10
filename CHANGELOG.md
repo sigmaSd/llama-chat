@@ -8,7 +8,7 @@
 - Searches go on in the browser when DuckDuckGo asks for a captcha; long research always ends in an answer.
 - Agents: the model can hand a long task (research across many pages) to an agent with a context of its own, which reports back; its steps show under its card.
 - Answers keep going when you leave the app, and a notification says when one waits for your OK.
-- Scheduled tasks, answered as notifications, and reminders. Run now runs in the app; a run Android stops is tried again, and a time missed earlier today runs when the app next can. The model can list scheduled tasks and delete one (you confirm). Scheduled tasks can run once a month. One reminder card can set many reminders (a month of prayer times); long reminder lists show the next five.
+- Scheduled tasks, answered as notifications, and reminders. Run now runs in the app; a run Android stops is tried again, and a time missed earlier today runs when the app next can. The model can list scheduled tasks and delete one (you confirm). Scheduled tasks can run once a month. One reminder card can set many reminders (a month of prayer times); reminders set together show as one group (by the label the model gives the batch, or a text that repeats), so the others stay in sight.
 - Reminders can ring like an alarm until dismissed, full screen over the lock screen, with a 5-minute snooze. They're set as clock alarms, which phones deliver on time; the Reminders screen points to the battery setting that lets scheduled tasks run in the background.
 - Notes the model keeps between chats and scheduled runs (a timetable, a list), on a Notes screen of their own.
 - Tools for the calendar, notifications, music and Do Not Disturb.

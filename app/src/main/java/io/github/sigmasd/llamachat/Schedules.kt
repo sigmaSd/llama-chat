@@ -82,7 +82,15 @@ data class Schedule(
 fun ordinal(n: Int) = "$n" + if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
 
 /** A note to show at a time (no calendar needed). */
-data class Reminder(val id: String, val text: String, val at: Long, /** Rings like an alarm until dismissed. */ val alarm: Boolean = false)
+data class Reminder(
+    val id: String,
+    val text: String,
+    val at: Long,
+    /** Rings like an alarm until dismissed. */
+    val alarm: Boolean = false,
+    /** The label of the batch it was set in ("Fajr, December"), shown as one group; empty for none. */
+    val group: String = "",
+)
 
 val DAY_NAMES = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -115,7 +123,7 @@ object Schedules {
             j.optJSONArray("reminders")?.let { a ->
                 for (i in 0 until a.length()) {
                     val r = a.getJSONObject(i)
-                    reminders += Reminder(r.getString("id"), r.getString("text"), r.getLong("at"), r.optBoolean("alarm"))
+                    reminders += Reminder(r.getString("id"), r.getString("text"), r.getLong("at"), r.optBoolean("alarm"), r.optString("group"))
                 }
             }
         } catch (_: Exception) {
@@ -145,7 +153,7 @@ object Schedules {
                     put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay))
                 }
             })
-            .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm)) } })
+            .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm).put("group", it.group)) } })
         val tmp = File(file.path + ".tmp")
         tmp.writeText(j.toString())
         tmp.renameTo(file)
@@ -223,8 +231,8 @@ object Schedules {
         alarms().cancel(pending(Alarms.ACTION_RUN, id))
     }
 
-    fun remind(text: String, at: Long, alarm: Boolean = false): Reminder {
-        val r = Reminder(java.util.UUID.randomUUID().toString(), text, at, alarm)
+    fun remind(text: String, at: Long, alarm: Boolean = false, group: String = ""): Reminder {
+        val r = Reminder(java.util.UUID.randomUUID().toString(), text, at, alarm, group)
         reminders += r
         persist()
         arm(r)

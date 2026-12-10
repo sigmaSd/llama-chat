@@ -200,6 +200,7 @@ object Tools {
                 "remind", "Show the user reminder notifications at times (no calendar event). Several at once (a month of prayer times): list them all in reminders, in one call.",
                 JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM"))
                     .put("alarm", p("boolean", "Ring like an alarm until dismissed (to wake up, a prayer time, anything not to miss); default false"))
+                    .put("label", p("string", "For several reminders: a short name for the batch, e.g. “Fajr, January”; the user sees them as one group"))
                     .put(
                         "reminders",
                         JSONObject().put("type", "array").put("description", "Instead of text and at: many reminders, up to 100")
@@ -299,7 +300,7 @@ object Tools {
             "schedule_task" -> schedule(a)?.let { "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
             "remind" -> reminders(a).let { list ->
                 when {
-                    list.size > 1 -> "${list.size} reminders, ${list.first().second.replace('T', ' ')} to ${list.last().second.replace('T', ' ')}: " +
+                    list.size > 1 -> (a.optString("label").takeIf { it.isNotBlank() }?.let { "$it: " } ?: "") + "${list.size} reminders, ${list.first().second.replace('T', ' ')} to ${list.last().second.replace('T', ' ')}: " +
                         list.map { it.first }.distinct().take(2).joinToString(", ") { "“$it”" }
                     else -> "Remind “${list.firstOrNull()?.first.orEmpty()}” · ${list.firstOrNull()?.second.orEmpty().replace('T', ' ')}"
                 } + if (a.optBoolean("alarm")) " · rings" else ""
@@ -521,7 +522,7 @@ object Tools {
                 val times = list.map { (text, at) -> Triple(text, at, runCatching { time(at).first }.getOrNull() ?: throw IllegalStateException("“$at” isn't a YYYY-MM-DDTHH:MM time")) }
                 val future = times.filter { it.third > now }
                 if (future.isEmpty()) throw IllegalStateException(if (times.size == 1) "that time has passed" else "all those times have passed")
-                future.forEach { Schedules.remind(it.first, it.third, a.optBoolean("alarm")) }
+                future.forEach { Schedules.remind(it.first, it.third, a.optBoolean("alarm"), a.optString("label").trim().take(60)) }
                 val how = if (a.optBoolean("alarm")) "ring" else "show"
                 (if (future.size == 1) "The reminder will $how at ${future[0].second.replace('T', ' ')}." else "${future.size} reminders will $how, from ${future.first().second.replace('T', ' ')} to ${future.last().second.replace('T', ' ')}.") +
                     (if (future.size < times.size) " ${times.size - future.size} had passed and were skipped." else "") +

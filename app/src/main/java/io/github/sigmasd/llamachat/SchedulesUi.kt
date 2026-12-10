@@ -117,6 +117,54 @@ fun RemindersScreen(close: () -> Unit) {
 }
 
 @Composable
+/** A reminder's text without its times and numbers: the same for each day of a batch. */
+private fun repeating(text: String) = text.replace(Regex("\\(.*?\\)|\\d+[:.h]?\\d*"), "").replace(Regex("\\s+"), " ").trim().lowercase()
+
+@Composable
+private fun ReminderRow(r: Reminder, fmt: SimpleDateFormat) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(r.text, style = MaterialTheme.typography.bodyLarge)
+            Text(fmt.format(Date(r.at)) + if (r.alarm) " · rings" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        IconButton(onClick = { Schedules.dismissReminder(r.id) }) { Ic(R.drawable.ic_delete, "Remove") }
+    }
+}
+
+/** Reminders set together, as one row that opens to the list. */
+@Composable
+private fun ReminderGroup(g: List<Reminder>, fmt: SimpleDateFormat) {
+    var open by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    val first = g.first()
+    val title = first.group.ifBlank { first.text.replace(Regex("\\(.*?\\)"), "").trim() }
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            "${g.size} reminders · next ${fmt.format(Date(first.at))}" + if (g.all { it.alarm }) " · ring" else "",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (open) g.forEach { r -> ReminderRow(r, fmt) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(if (open) "Hide" else "Show all") { open = !open }
+            Pill("Delete all") { clearing = true }
+        }
+    }
+    if (clearing) {
+        AlertDialog(
+            onDismissRequest = { clearing = false },
+            title = { Text("Delete the ${g.size} reminders of “$title”?") },
+            confirmButton = { TextButton(onClick = { g.forEach { Schedules.dismissReminder(it.id) }; clearing = false }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
 private fun RemindersSection(askNotifications: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     Text("Reminders", style = MaterialTheme.typography.titleMedium)
@@ -128,33 +176,12 @@ private fun RemindersSection(askNotifications: () -> Unit) {
         )
     }
     val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
-    // A month of prayer times is 60 rows: the next few show, the rest on demand.
-    var all by remember { mutableStateOf(false) }
-    var clearing by remember { mutableStateOf(false) }
-    val sorted = Schedules.reminders.sortedBy { it.at }
-    (if (all) sorted else sorted.take(5)).forEach { r ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(r.text, style = MaterialTheme.typography.bodyLarge)
-                Text(fmt.format(Date(r.at)) + if (r.alarm) " · rings" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(onClick = { Schedules.dismissReminder(r.id) }) { Ic(R.drawable.ic_delete, "Remove") }
-        }
-    }
-    if (sorted.size > 5) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(if (all) "Show fewer" else "Show all ${sorted.size}") { all = !all }
-            Pill("Delete all") { clearing = true }
-        }
-    }
-    if (clearing) {
-        AlertDialog(
-            onDismissRequest = { clearing = false },
-            title = { Text("Delete all ${sorted.size} reminders?") },
-            confirmButton = { TextButton(onClick = { sorted.forEach { Schedules.dismissReminder(it.id) }; clearing = false }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
-        )
-    }
+    // A batch (a month of prayer times) shows as one row, so the other reminders stay in sight: by the label
+    // the model gave it, or by a text that repeats.
+    val (groups, single) = Schedules.reminders.sortedBy { it.at }.groupBy { it.group.ifBlank { repeating(it.text) } }.values
+        .partition { it.first().group.isNotBlank() || it.size >= 3 }
+    single.flatten().sortedBy { it.at }.forEach { r -> ReminderRow(r, fmt) }
+    groups.sortedBy { it.first().at }.forEach { g -> ReminderGroup(g, fmt) }
     OutlinedButton(onClick = { askNotifications(); adding = true }) { Text("Add a reminder") }
     if (adding) ReminderEditor { text, at, alarm ->
         adding = false
