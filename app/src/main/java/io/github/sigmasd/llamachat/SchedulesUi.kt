@@ -79,6 +79,28 @@ fun RemindersScreen(close: () -> Unit) {
             RemindersSection(askNotifications)
             HorizontalDivider()
             SchedulesSection(askNotifications)
+            // Read again when the user comes back from the settings.
+            var free by remember { mutableStateOf(Schedules.runsFreely()) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                free = Schedules.runsFreely()
+                onPauseOrDispose { }
+            }
+            if (!free && (Schedules.list.isNotEmpty() || Schedules.reminders.isNotEmpty())) {
+                HorizontalDivider()
+                Text(
+                    "Android may hold these back while Llama Chat is in the background, until you open it." +
+                        if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) " On this phone, also turn on Autostart in the app's settings." else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                OutlinedButton(onClick = {
+                    runCatching {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
+                    }.onFailure {
+                        runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
+                    }
+                }) { Text("Let it run in the background") }
+            }
             if (Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() && (Schedules.list.isNotEmpty() || Schedules.reminders.isNotEmpty())) {
                 HorizontalDivider()
                 Text(

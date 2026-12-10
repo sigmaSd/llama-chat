@@ -252,7 +252,18 @@ object Schedules {
         at(s.next().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), p)
     }
 
-    private fun arm(r: Reminder) = at(r.at, pending(Alarms.ACTION_REMIND, r.id))
+    private fun arm(r: Reminder) {
+        val p = pending(Alarms.ACTION_REMIND, r.id)
+        val am = alarms()
+        // One that rings is a clock alarm to Android: on time even when the phone (Xiaomi's above all) has
+        // frozen the app in the background, which holds back its other alarms until it's opened.
+        if (r.alarm && (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())) {
+            val show = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(r.at, show), p)
+        } else {
+            at(r.at, p)
+        }
+    }
 
     /** Runs a scheduled task now (its time came, or the user pressed Run now). */
     fun run(id: String, tries: Int = 0) {
@@ -277,6 +288,9 @@ object Schedules {
     }
 
     fun reminder(id: String) = reminders.firstOrNull { it.id == id }
+
+    /** Android lets the app run in the background (not "optimized" for the battery). */
+    fun runsFreely() = app.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)
 
     /** Whether a ringing reminder may show full screen over the lock screen (Android 14 asks the user). */
     fun canRingFullScreen() = Build.VERSION.SDK_INT < 34 || app.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()

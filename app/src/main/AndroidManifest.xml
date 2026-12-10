@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- A reminder that rings shows full screen over the lock screen, like a clock's alarm. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Scheduled tasks and reminders need the app to run in the background (the user allows it). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Scanning QR codes, and taking photos from the chat (Android requires it for the
          camera app too, once an app declares it). -->
