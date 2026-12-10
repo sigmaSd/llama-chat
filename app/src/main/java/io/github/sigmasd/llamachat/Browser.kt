@@ -139,15 +139,42 @@ return true})()"""
         read()
     }
 
-    /** The visible part of the page, as a JPEG data URL for the vision model (and the card). */
+    /** The live view's window, while it's open (screenshots are copied from it). */
+    var window: android.view.Window? = null
+
+    /**
+     * The visible part of the page, as a JPEG data URL for the vision model (and the card). A WebView off
+     * screen paints nothing, so this opens the live view for a moment and copies it from the screen.
+     */
     suspend fun screenshot(): String = withContext(Dispatchers.Main) {
         val v = web ?: throw IllegalStateException("no page is open")
+        val opened = !shown
+        shown = true
+        try {
+            withTimeoutOrNull(5_000) { while (!(v.isAttachedToWindow && window != null && v.width > 0)) delay(100) }
+                ?: throw IllegalStateException("a screenshot needs the app on screen")
+            delay(900) // the page's first frames
+            capture(v, window!!)
+        } finally {
+            if (opened) shown = false
+        }
+    }
+
+    private suspend fun capture(v: WebView, w: android.view.Window): String {
+        val at = IntArray(2)
+        v.getLocationInWindow(at)
         val bitmap = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-        v.draw(Canvas(bitmap))
+        val ok = suspendCancellableCoroutine { cont ->
+            android.view.PixelCopy.request(
+                w, android.graphics.Rect(at[0], at[1], at[0] + v.width, at[1] + v.height), bitmap,
+                { cont.resume(it == android.view.PixelCopy.SUCCESS) }, android.os.Handler(android.os.Looper.getMainLooper()),
+            )
+        }
+        if (!ok) throw IllegalStateException("couldn't copy the page from the screen")
         val scaled = Bitmap.createScaledBitmap(bitmap, v.width * 720 / maxOf(v.width, 1), v.height * 720 / maxOf(v.width, 1), true)
         val out = ByteArrayOutputStream()
         withContext(Dispatchers.Default) { scaled.compress(Bitmap.CompressFormat.JPEG, 80, out) }
-        "data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        return "data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
     class Page(val url: String, val title: String, val text: String, val check: Boolean)
@@ -234,6 +261,14 @@ function walk(e,chrome){
   if(block)out.push('\n');
   if(tag==='TD'||tag==='TH')out.push(' | ');
  }
+}
+if(root!==document.body){
+ // The main part leaves out the header, where shops keep their search box: list the fields out there first.
+ document.querySelectorAll('input,select,textarea').forEach(function(c){
+  if(root.contains(c)||c.type==='hidden'||c.type==='submit'||c.type==='button'||!vis(c))return;
+  field(c);out.push('\n');
+ });
+ out.push('\n');
 }
 walk(root,false);
 var text=out.join('').replace(/[ \t ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim();

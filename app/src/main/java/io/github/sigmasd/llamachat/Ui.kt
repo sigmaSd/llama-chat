@@ -569,6 +569,11 @@ fun BrowserView() {
         onDismissRequest = { Browser.shown = false },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val dialogView = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(dialogView) {
+            Browser.window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            onDispose { Browser.window = null }
+        }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
