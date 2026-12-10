@@ -141,7 +141,7 @@ fun Ic(id: Int, description: String?, modifier: Modifier = Modifier, tint: Color
  * above it, and copy / again under it.
  */
 @Composable
-fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() -> Unit)? = null) {
+fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() -> Unit)? = null, onEdit: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     // A tool's result shows on its call's card, not on its own.
     if (msg.role == Role.Tool || msg.auto) return
@@ -164,6 +164,15 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
                     SelectionContainer {
                         Text(text, color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyLarge, maxLines = 14, overflow = TextOverflow.Ellipsis)
                     }
+                }
+            }
+            if (onEdit != null) {
+                val clipboard = LocalClipboardManager.current
+                Row {
+                    if (text.isNotEmpty()) IconButton(onClick = { clipboard.setText(AnnotatedString(text)) }, Modifier.size(36.dp)) {
+                        Ic(R.drawable.ic_copy, "Copy", Modifier.size(18.dp), colors.outline)
+                    }
+                    IconButton(onClick = onEdit, Modifier.size(36.dp)) { Ic(R.drawable.ic_edit, "Edit", Modifier.size(18.dp), colors.outline) }
                 }
             }
         }
@@ -424,17 +433,16 @@ fun ToolCard(call: ToolCall) {
                 Pill("Cancel") { call.decline() }
             }
         }
-        // A page the model wrote opens by its path (the browser may have moved on since).
-        val page = Tools.page(call)
-        if (page != null && call.state == ToolCall.State.Done) {
-            Row(Modifier.padding(start = 28.dp, top = 8.dp)) {
-                Pill("Open page", filled = true) { Browser.show(page) }
-            }
-        } else if (call.images.isNotEmpty() || call.browser && (call.state == ToolCall.State.Done || call.state == ToolCall.State.Failed)) {
+        // Each step's button opens its own page (the browser may have moved on since); older chats kept none.
+        if (call.images.isNotEmpty() || call.browser && (call.state == ToolCall.State.Done || call.state == ToolCall.State.Failed)) {
             var big by remember { mutableStateOf(false) }
+            val page = call.page ?: Tools.page(call)
             Row(Modifier.padding(start = 28.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 call.images.firstOrNull()?.let { Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { big = true }) { Thumbnail(it, 96.dp) } }
-                if (Browser.url.isNotBlank()) Pill("View page") { Browser.shown = true }
+                when {
+                    page != null -> Pill(if (call.name == "open_page") "Open page" else "View page", filled = call.name == "open_page") { Browser.show(page) }
+                    Browser.url.isNotBlank() -> Pill("View page") { Browser.shown = true }
+                }
             }
             if (big) call.images.firstOrNull()?.let { Picture(it) { big = false } }
         }

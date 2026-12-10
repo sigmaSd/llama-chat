@@ -56,7 +56,7 @@ object History {
                             .put("auto", m.auto)
                             .put("toolCalls", JSONArray().apply {
                                 m.toolCalls.forEach {
-                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser))
+                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser).put("page", it.page))
                                 }
                             }),
                     )
@@ -99,6 +99,7 @@ object History {
                             toolCalls += ToolCall(t.getString("id"), t.getString("name"), t.optString("arguments")).apply {
                                 result = t.optString("result")
                                 browser = t.optBoolean("browser")
+                                page = t.optString("page").takeIf { it.isNotBlank() }
                                 // A call still waiting when the app closed was never done.
                                 state = runCatching { ToolCall.State.valueOf(t.getString("state")) }.getOrDefault(ToolCall.State.Done)
                                     .let { s -> if (s == ToolCall.State.Done || s == ToolCall.State.Failed) s else ToolCall.State.Declined }

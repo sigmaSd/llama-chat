@@ -50,6 +50,8 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var agent by mutableStateOf<Conversation?>(null)
     /** It went through the in-app browser: the card offers to show the page. */
     var browser by mutableStateOf(false)
+    /** The browser's page when it was done, which its card's button opens (the browser may be elsewhere by then). */
+    var page by mutableStateOf<String?>(null)
     private var decision = CompletableDeferred<Context?>()
 
     val args: JSONObject get() = try { JSONObject(arguments.ifBlank { "{}" }) } catch (_: Exception) { JSONObject() }
@@ -115,7 +117,7 @@ object Tools {
         put(
             fn(
                 "browse",
-                "Open a page in the phone's browser, which runs its scripts: for shops and sites that build pages with JavaScript, block plain reading, or need clicking through (search boxes, filters, next pages). Its links, buttons and fields come numbered, as [12].",
+                "Open a page in the phone's browser, which runs its scripts: for shops and sites that build pages with JavaScript, block plain reading, or need clicking through (search boxes, filters, next pages). Its links, buttons and fields come numbered, as [12]: to follow a link, click its number rather than typing an address you guess.",
                 JSONObject().put("url", p("string", "The page's address")),
                 listOf("url"),
             ),
@@ -250,9 +252,9 @@ object Tools {
         put(
             fn(
                 "open_page",
-                "Open an HTML file from the storage in the browser, on the user's screen, and read its text back (scripts run). To see how it looks, call browser_screenshot after.",
-                JSONObject().put("path", p("string", "The page, like fajr/index.html")),
-                listOf("path"),
+                "Show a page on the user's screen, in the app's browser, and read its text back like browse (scripts run, links numbered): a site the user asks to open or see, or an HTML file you wrote. To see how it looks, call browser_screenshot after.",
+                JSONObject().put("page", p("string", "A web address (reddit.com/r/LocalLLaMA), or your file's path (fajr/index.html)")),
+                listOf("page"),
             ),
         )
     }
@@ -298,9 +300,21 @@ object Tools {
 
     /** The page a call wrote or opened, for its card's button. */
     fun page(call: ToolCall): String? = when (call.name) {
-        "open_page" -> call.args.optString("path").takeIf { it.endsWith(".html", true) || it.endsWith(".htm", true) }?.let { runCatching { Files.clean(it) }.getOrNull() }
-        "browse" -> Files.pathOf(call.args.optString("url"))
+        "open_page" -> target(call.args).takeIf { it.isNotEmpty() }?.let { Files.pathOf(it) ?: it }
         else -> null
+    }
+
+    /** What an open_page call opens: a web address, or a file's (older calls named it path). */
+    private fun target(a: JSONObject): String {
+        val t = a.optString("page").ifBlank { a.optString("path") }.trim()
+        // (Cards draw it while the call is still streaming in: half an address must not throw.)
+        if (t.isEmpty()) return ""
+        return when {
+            Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(t) -> t
+            Files.exists(t) -> Files.url(t)
+            !t.contains(' ') && Regex("^[^/]+\\.[a-z]{2,}(:\\d+)?(/.*)?$", RegexOption.IGNORE_CASE).matches(t) && !t.endsWith(".html", true) -> "https://$t"
+            else -> runCatching { Files.url(t) }.getOrDefault(t)
+        }
     }
 
     /** One line for the card. */
@@ -354,7 +368,7 @@ object Tools {
             "edit_file" -> "Edit ${a.optString("path")}"
             "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
             "delete_file" -> "Delete ${a.optString("path")}"
-            "open_page" -> "Open page ${a.optString("path")}"
+            "open_page" -> target(a).let { u -> "Open " + (Files.pathOf(u) ?: short(u)) }
             else -> call.name
         }
     }
@@ -450,7 +464,7 @@ object Tools {
                     val f = Gateway.fetch(url)
                     if (f.blocked) browsed(call, Browser.open(url))?.also { pages[url] = it } ?: return checkNote else Page(url, f.title, f.text, false).also { pages[url] = it }
                 }
-                if (page.browser) call.browser = true
+                if (page.browser) { call.browser = true; call.page = page.url }
                 part(page, a.optInt("offset"))
             }
             "browse" -> part(browsed(call, Browser.open(a.optString("url"))) ?: return checkNote, 0)
@@ -458,6 +472,7 @@ object Tools {
             "browser_type" -> part(browsed(call, Browser.type(a.optInt("number"), a.optString("text"), a.optBoolean("submit", true))) ?: return checkNote, 0)
             "browser_screenshot" -> {
                 call.browser = true
+                call.page = Browser.url.takeIf { it.isNotBlank() }
                 call.images = listOf(Browser.screenshot())
                 "The screenshot follows. The user sees it as a small picture on this step."
             }
@@ -612,13 +627,12 @@ object Tools {
             "read_file" -> withContext(Dispatchers.IO) { Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) }
             "delete_file" -> withContext(Dispatchers.IO) { if (Files.delete(a.optString("path"))) "Deleted." else "There was no file “${a.optString("path")}”." }
             "open_page" -> {
-                val path = Files.clean(a.optString("path"))
-                if (!withContext(Dispatchers.IO) { Files.exists(path) }) throw IllegalStateException("there is no file “$path”: write it first")
-                val page = Browser.open(Files.url(path))
-                call.browser = true
+                val url = target(a).ifEmpty { throw IllegalStateException("give the page: a web address or your file's path") }
+                Files.pathOf(url)?.let { path ->
+                    if (!withContext(Dispatchers.IO) { Files.exists(path) }) throw IllegalStateException("there is no file “$path”: write it first, or give a web address")
+                }
                 // The user asked to see it: it comes up on their screen (a scheduled run only reads it).
-                if (!unattended) withContext(Dispatchers.Main) { Browser.shown = true }
-                part(Page(page.url, page.title, page.text, true).also { pages[page.url] = it }, 0)
+                part(browsed(call, Browser.open(url, show = !unattended)) ?: return checkNote, 0)
             }
             else -> throw IllegalStateException("unknown tool ${call.name}")
         }
@@ -648,6 +662,7 @@ object Tools {
     /** A browser page, remembered for reading on; null while the site's check is still up. */
     private fun browsed(call: ToolCall, p: Browser.Page): Page? {
         call.browser = true
+        call.page = p.url
         if (p.check) return null
         return Page(p.url, p.title, p.text, true).also { pages[p.url] = it }
     }

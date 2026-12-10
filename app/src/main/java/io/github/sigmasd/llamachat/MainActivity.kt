@@ -196,9 +196,14 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
     var text by rememberSaveable { mutableStateOf("") }
     val attach = remember { Attachments() }
     val voice = rememberVoice()
+    // One of the user's messages being changed: sending replaces it and drops what came after it.
+    var editing by remember(c) { mutableStateOf<Msg?>(null) }
     fun send() {
         if (text.isBlank() && attach.images.isEmpty()) return
-        c.send(Msg(Role.User, text.trim(), attach.take()))
+        val old = editing
+        if (old != null && c.rewind(old) != null) c.send(c.replacing(old, text.trim(), attach.take()))
+        else c.send(Msg(Role.User, text.trim(), attach.take()))
+        editing = null
         text = ""
     }
     fun closeDrawer() = scope.launch { drawer.close() }
@@ -262,8 +267,31 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 ) {
                     items(list.asReversed()) { m ->
                         val last = m === list.last()
-                        MessageView(m, c.busy && last, onRetry = if (last && m.role == Role.Assistant) c::retry else null)
+                        MessageView(
+                            m, c.busy && last,
+                            onRetry = if (last && m.role == Role.Assistant) c::retry else null,
+                            onEdit = if (m.role == Role.User && !c.busy && editing == null) {
+                                {
+                                    editing = m
+                                    text = m.shown ?: m.content
+                                    attach.images.clear()
+                                    attach.images += m.images
+                                }
+                            } else null,
+                        )
                     }
+                }
+            }
+            editing?.let { m ->
+                val after = c.messages.size - c.messages.indexOf(m) - 1
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Editing your message" + if (after > 0) ": sending it drops what came after it." else ".",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.primary,
+                    )
+                    Pill("Cancel") { editing = null; text = ""; attach.images.clear() }
                 }
             }
             Composer(

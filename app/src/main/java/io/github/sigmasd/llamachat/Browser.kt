@@ -138,9 +138,9 @@ object Browser {
         url.also { this.url = it }.let { view().loadUrl(it) }
     }
 
-    /** Opens one of the model's pages for the user. */
-    fun show(path: String) {
-        val u = Files.url(path)
+    /** Shows the user a page: an address, or one of the model's files by its path. */
+    fun show(page: String) {
+        val u = if (Regex("^[a-z]+:", RegexOption.IGNORE_CASE).containsMatchIn(page)) page else Files.url(page)
         if (web?.url != u) view().loadUrl(u)
         url = u
         shown = true
@@ -150,10 +150,15 @@ object Browser {
     fun back(): Boolean = web?.takeIf { it.canGoBack() }?.let { it.goBack(); true } ?: false
 
     /** Opens a page and reads it once it settles. */
-    suspend fun open(url: String): Page = withContext(Dispatchers.Main) {
+    suspend fun open(url: String, show: Boolean = false): Page = withContext(Dispatchers.Main) {
         val v = view()
         val before = loads
         v.loadUrl(url)
+        // Shown as it loads, with its address in the bar (an empty bar would take the keyboard).
+        if (show) {
+            this@Browser.url = url
+            shown = true
+        }
         settle(before)
         read()
     }
@@ -306,6 +311,7 @@ var n=0,out=[],els=[];
 function vis(e){var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>0||r.height>0||s.display==='contents'}
 function dense(e){var t=(e.innerText||'').length;if(t<300)return false;var a=e.querySelectorAll('a'),l=0;if(a.length<15)return false;a.forEach(function(x){l+=(x.innerText||'').length});return l/t>0.75}
 function label(e){return((e.innerText||e.value||e.getAttribute('aria-label')||e.title||e.placeholder||e.alt||'')+'').replace(/\s+/g,' ').trim().slice(0,80)}
+function where(h){try{var u=new URL(h),p=decodeURIComponent(u.pathname+u.search);if(p.length>70)p=p.slice(0,40)+'…'+p.slice(-28);return(u.host===location.host?'':u.host)+p}catch(e){return h.slice(0,70)}}
 function number(c,kind){n++;c.setAttribute('data-llama',n);els.push({n:n,k:kind,l:label(c),h:c.tagName==='A'?c.href:''});return n}
 function field(c){var t=c.tagName==='SELECT'?'choice':c.tagName==='TEXTAREA'?'text box':(c.type||'text')+' field';
  if(c.type==='submit'||c.type==='button'){out.push(' ['+number(c,'button')+': '+label(c)+'] ');return}
@@ -326,8 +332,12 @@ function walk(e,chrome){
   if(block)out.push('\n');
   if(/^H[1-6]$/.test(tag))out.push('#'.repeat(+tag[1])+' ');
   if(tag==='IMG'&&c.alt)out.push('[image: '+c.alt.trim()+'] ');
-  if(tag==='A'&&c.href&&/^https?:/.test(c.href))out.push('['+number(c,'link')+'] ');
-  else if(tag==='BUTTON'||c.getAttribute('role')==='button'){out.push('['+number(c,'button')+': ');walk(c,false);out.push('] ');continue}
+  // A link with no text of its own (an icon, a card's cover) shows where it goes, so its number means something.
+  if(tag==='A'&&c.href&&/^https?:/.test(c.href)){var k=number(c,'link');out.push('['+k+((c.innerText||'').trim()?'':': '+(c.getAttribute('aria-label')||where(c.href)))+'] ')}
+  else if(tag==='BUTTON'||c.getAttribute('role')==='button'){
+   // A button with no name (an icon) is left out: nothing says what it does.
+   if(!(c.innerText||'').trim()){var l=label(c);if(l)out.push(' ['+number(c,'button')+': '+l+'] ');continue}
+   out.push('['+number(c,'button')+': ');walk(c,false);out.push('] ');continue}
   walk(c,false);
   if(block)out.push('\n');
   if(tag==='TD'||tag==='TH')out.push(' | ');

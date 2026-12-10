@@ -176,6 +176,29 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         answer()
     }
 
+    /**
+     * Goes back to [from], one of the user's messages: it and all that follows are removed, and its text
+     * comes back as it was typed (what the app sent along with it, a shared page, is kept for the new one).
+     */
+    fun rewind(from: Msg): Msg? {
+        val i = messages.indexOf(from)
+        if (i < 0 || from.role != Role.User) return null
+        stop()
+        while (messages.size > i) messages.removeAt(messages.lastIndex)
+        save()
+        return from
+    }
+
+    /** The message to send in place of [old], with [text] as what the user typed instead. */
+    fun replacing(old: Msg, text: String, images: List<String>): Msg {
+        // Tool chats prefix each message with the date and time; the next send adds a fresh one.
+        val sent = if (task.tools) old.content.replaceFirst(Regex("^\\[[^\\]\n]*\\]\n"), "") else old.content
+        val typed = old.shown ?: sent
+        if (sent == typed) return Msg(Role.User, text, images)
+        val rest = if (sent.endsWith(typed)) sent.removeSuffix(typed) + text else sent.replace(typed, text)
+        return Msg(Role.User, rest, images, text)
+    }
+
     fun save() {
         if (persist) History.save(this)
     }

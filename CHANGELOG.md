@@ -15,6 +15,10 @@
   screen lists them; the old notes moved there.
 - A page's screenshot shows on its step, so "the screenshot above" is something you can see; chat titles
   name the topic instead of describing the answer.
+- Edit any message you sent: the chat goes back to it and goes on from your new version.
+- "Open" a site shows it on your screen in one step; each step's View page opens the page of that step.
+- In the browser, icon links show where they go and icon buttons their name, and the model is told to click
+  links rather than guess addresses.
 - Tools for the calendar, notifications, music and Do Not Disturb.
 - Dictation shows the text as you speak.
 - The camera and photos in the sheet; a quick-settings tile and a home-screen widget.
