@@ -69,8 +69,24 @@ object Attach {
                     }
                 }
             }
+            if (Build.VERSION.SDK_INT < 35) {
+                // Android 14 and older can't give a PDF's text: read it ourselves.
+                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (out.size() < 60_000_000) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+                bytes?.let { PdfText.pages(it, MAX_DOC) }?.forEachIndexed { i, t ->
+                    if (t.isNotBlank() && text.length < MAX_DOC) text.append("[page ${i + 1}]\n").append(t).append("\n\n")
+                }
+            }
             if (text.isNotBlank()) return@withContext Doc(name, text.toString().take(MAX_DOC), emptyList(), count)
-            // No text layer (a scan), or Android before 15: let the model read the first pages.
+            // No text layer (a scan, or one we can't read): let the model read the first pages.
             val pages = (0 until minOf(count, MAX_PDF_IMAGES)).map { i ->
                 pdf.openPage(i).use { page ->
                     val scale = MAX_SIDE.toFloat() / max(page.width, page.height)

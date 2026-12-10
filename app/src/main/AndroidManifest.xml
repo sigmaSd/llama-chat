@@ -72,6 +72,25 @@
             </intent-filter>
         </service>
 
+        <!-- A quick-settings tile and a home-screen widget, both opening the sheet for a quick question. -->
+        <service
+            android:name=".AskTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="@string/ask"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver android:name=".AskWidget" android:exported="true" android:label="@string/ask">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask" />
+        </receiver>
+
         <!-- The sheet: selected text, shared things and the assistant all open here. -->
         <activity
             android:name=".QuickActivity"

@@ -114,6 +114,20 @@ object History {
         null
     }
 
+    /** The chats whose title or messages contain [query] (case ignored), newest first. */
+    suspend fun search(query: String): List<ChatInfo> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val q = query.trim()
+        chats.toList().filter { chat ->
+            chat.title.contains(q, ignoreCase = true) || runCatching {
+                val a = JSONObject(File(dir, "${chat.id}.json").readText()).getJSONArray("messages")
+                (0 until a.length()).any { i ->
+                    val m = a.getJSONObject(i)
+                    m.optString("role") != "Tool" && (m.optString("shown").ifEmpty { m.optString("content") }).contains(q, ignoreCase = true)
+                }
+            }.getOrDefault(false)
+        }
+    }
+
     fun delete(id: String) {
         chats.removeAll { it.id == id }
         val index = indexJson()

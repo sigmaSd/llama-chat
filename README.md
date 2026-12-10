@@ -17,10 +17,13 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
 
 - **Ask Llama Chat** in any app's text-selection menu: explain, translate or rewrite the text, or ask about it.
 - **Share** text, links, images and PDFs to it.
-- **Assistant**: a long-press opens it over any app, with what's on the screen as context.
-- **Voice**: your server writes down what you say (`/v1/audio/transcriptions`), or the phone's own recognizer does.
-- **Tools**: the model can search the web and read pages. It can also set alarms, add calendar events,
-  draft messages, open maps and find your location. Each phone action waits for you to tap.
+- **Assistant**: a long-press opens it over any app, with what's on the screen as context. Also a
+  quick-settings tile and a home-screen widget.
+- **Voice**: your server writes down what you say as you speak (`/v1/audio/transcriptions`), or the phone does.
+- **Web**: the model searches and reads pages, and drives a built-in browser for shops and script-built sites.
+- **Phone tools**: alarms, reminders, calendar, messages, maps, music, Do Not Disturb, notifications and your
+  location. Actions that change something wait for you to tap.
+- **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
 
 ## Build
 

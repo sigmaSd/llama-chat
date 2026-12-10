@@ -108,6 +108,13 @@ fun SchedulesSection() {
     }
 }
 
+/** Ready-made requests for the editor. */
+private val EXAMPLES = listOf(
+    "Morning brief" to "Good morning: give me today's weather where I am and what's in my calendar today.",
+    "Notification digest" to "Summarize the notifications I got today, grouped by app; skip the unimportant ones.",
+    "News" to "Search the news and give me the five most important stories of the day, with links.",
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
@@ -129,6 +136,11 @@ private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
                     prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Request") },
                     placeholder = { Text("The weather today and my calendar") }, minLines = 2,
                 )
+                if (prompt.isEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EXAMPLES.forEach { (label, text) -> Pill(label) { prompt = text } }
+                    }
+                }
                 TimeInput(time)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DAY_NAMES.forEachIndexed { i, d ->

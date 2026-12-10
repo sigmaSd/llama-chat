@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">Llama Chat</string>
     <string name="ask">Ask Llama Chat</string>
+    <string name="speak">Speak</string>
+    <string name="widget_description">Ask a question, typed or spoken</string>
 </resources>

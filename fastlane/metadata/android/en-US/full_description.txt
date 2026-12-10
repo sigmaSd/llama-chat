@@ -6,9 +6,12 @@
 <li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the selected text, or ask about it. Rewrite and Translate can replace the selection.</li>
 <li><b>Share to it</b>: text, links (it reads the page), images and PDFs.</li>
 <li><b>Assistant</b>: make it your phone's digital assistant, and a long-press opens it over any app with the screen as context.</li>
-<li><b>Voice</b>: your server writes down what you say (the speech-to-text API, which llamatop provides), or the phone's own recognizer does.</li>
-<li><b>Tools</b>: the model can search the web (DuckDuckGo, or your own SearXNG) and read pages. It can also set alarms and timers, add calendar events, draft messages, open the dialer or maps, open apps, use the flashlight and read your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
-<li><b>Chat</b> with history, Markdown, photos from the camera, the model's thinking shown separately, and a gauge of how full the context is.</li>
+<li><b>Voice</b>: your server writes down what you say, as you speak (the speech-to-text API, which llamatop provides), or the phone's own recognizer does.</li>
+<li><b>Web</b>: the model searches the web (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by scripts, it drives a built-in browser (search boxes, links, screenshots) that you can watch.</li>
+<li><b>Phone tools</b>: alarms, timers and reminders, calendar events, message drafts, the dialer and maps, apps, music, Do Not Disturb, the flashlight, your calendar, your notifications (with your permission) and your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
+<li><b>Scheduled tasks</b>: requests that run by themselves (a morning brief, a notification digest), answered as a notification.</li>
+<li><b>Chat</b> with a searchable history, Markdown, photos from the camera, the model's thinking shown separately, and a gauge of how full the context is.</li>
+<li>A quick-settings tile and a home-screen widget.</li>
 </ul>
 
 <p>The address and key are stored encrypted, with a key kept in the Android Keystore. No Google Play Services and no trackers.</p>

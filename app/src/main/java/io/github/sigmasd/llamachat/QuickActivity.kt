@@ -131,6 +131,8 @@ class QuickModel : ViewModel() {
                 editable = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
             }
             QuickActivity.ACTION_ASSIST -> use(Task.Assist)
+            // The quick-settings tile and the widget: a quick question, nothing shared.
+            QuickActivity.ACTION_QUICK -> use(Task.Chat)
             else -> {
                 use(Task.Share)
                 prepareShare(context.applicationContext, intent)
@@ -200,19 +202,20 @@ class QuickModel : ViewModel() {
     val onlyImages get() = shared.text == null && shared.docs.isEmpty() && shared.files.isEmpty() && shared.images.isNotEmpty()
 
     /** Sends a request: the first one carries what was shared (or the screen), later ones are plain. */
-    fun ask(request: String) {
+    fun ask(request: String, images: List<String> = emptyList()) {
         val r = request.trim()
         if (conversation.messages.isEmpty() && task == Task.Ask) {
             val q = r.ifEmpty { "Explain it." }
-            conversation.send(Msg(Role.User, "<text>\n$source\n</text>\n\n$q", shown = q))
+            conversation.send(Msg(Role.User, "<text>\n$source\n</text>\n\n$q", images, shown = q))
             return
         }
         if (conversation.messages.isNotEmpty() || task !in listOf(Task.Share, Task.Assist)) {
-            if (r.isNotEmpty()) conversation.send(Msg(Role.User, r))
+            if (r.isNotEmpty() || images.isNotEmpty()) conversation.send(Msg(Role.User, r, images))
             return
         }
         viewModelScope.launch {
-            conversation.send(if (task == Task.Share) shareMessage(r) else assistMessage(r))
+            val m = if (task == Task.Share) shareMessage(r) else assistMessage(r)
+            conversation.send(if (images.isEmpty()) m else Msg(m.role, m.content, m.images + images, m.shown))
         }
     }
 
@@ -259,6 +262,9 @@ class QuickModel : ViewModel() {
 class QuickActivity : ComponentActivity() {
     companion object {
         const val ACTION_ASSIST = "io.github.sigmasd.llamachat.ASSIST"
+        const val ACTION_QUICK = "io.github.sigmasd.llamachat.QUICK"
+        /** With ACTION_QUICK: start listening at once (the widget's mic). */
+        const val EXTRA_LISTEN = "listen"
     }
 
     private val vm: QuickModel by viewModels()
@@ -300,12 +306,14 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
     val c = vm.conversation
     val s by Prefs.state.collectAsState()
     val voice = rememberVoice()
+    val attach = remember { Attachments() }
     var text by rememberSaveable { mutableStateOf("") }
     val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.85f
 
-    if (vm.task == Task.Assist) {
+    val listenNow = (vm.task == Task.Assist && s.listenOnAssist) || activity.intent.getBooleanExtra(QuickActivity.EXTRA_LISTEN, false)
+    if (listenNow) {
         LaunchedEffect(Unit) {
-            if (s.listenOnAssist && activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 voice.start { vm.ask(it) }
             }
         }
@@ -376,15 +384,22 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     text = text,
                     onText = { text = it },
                     busy = c.busy,
-                    onSend = { vm.ask(text); text = "" },
+                    onSend = { vm.ask(text, attach.take()); text = "" },
+                    canSendEmpty = attach.images.isNotEmpty(),
+                    notice = contextWarning(c, text, attach.images.size),
+                    attachments = { AttachmentRow(attach) },
                     onStop = c::stop,
                     voice = voice,
                     placeholder = when {
                         c.messages.isNotEmpty() -> "Ask a follow-up"
                         vm.task == Task.Assist -> "Ask about the screen"
+                        vm.task == Task.Chat -> "Ask anything"
                         else -> "Ask about it"
                     },
-                    tools = { ModelChip(c.thinking) { c.thinking = it } },
+                    tools = {
+                        AddButton(attach)
+                        ModelChip(c.thinking) { c.thinking = it }
+                    },
                 )
             }
         }

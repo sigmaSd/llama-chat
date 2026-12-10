@@ -420,7 +420,12 @@ object Tools {
                 start(pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: throw IllegalStateException("it can't be opened"))
                 "Opened ${match.loadLabel(pm)}."
             }
-            "get_location" -> location(context)
+            "get_location" -> try {
+                location(context).also { lastPlace = it to System.currentTimeMillis() }
+            } catch (e: Exception) {
+                // A scheduled run is in the background, where Android gives no fresh fix: use today's.
+                lastPlace?.takeIf { System.currentTimeMillis() - it.second < 86_400_000 }?.let { "${it.first} (found earlier today)" } ?: throw e
+            }
             "schedule_task" -> {
                 val sc = schedule(a) ?: throw IllegalStateException("the time must be HH:MM")
                 Schedules.put(sc)
@@ -465,6 +470,15 @@ object Tools {
             else -> throw IllegalStateException("unknown tool ${call.name}")
         }
     }
+
+    /** The last location found, and when: for scheduled runs. */
+    private var lastPlace: Pair<String, Long>?
+        get() = app.getSharedPreferences("tools", Context.MODE_PRIVATE).let { p ->
+            p.getString("place", null)?.let { it to p.getLong("placeTime", 0) }
+        }
+        set(v) {
+            app.getSharedPreferences("tools", Context.MODE_PRIVATE).edit().putString("place", v?.first).putLong("placeTime", v?.second ?: 0).apply()
+        }
 
     /** Pages read lately, by address, so reading on doesn't fetch again. */
     private class Page(val url: String, val title: String, val text: String, val browser: Boolean)

@@ -82,18 +82,45 @@ class Voice(private val context: Context) {
         partial = ""
     }
 
+    /**
+     * Records and has the server write it down phrase by phrase while you speak (shown as [partial]); the
+     * whole text goes to [onText] at the end.
+     */
     private fun startPc(onText: (String) -> Unit) {
         val r = Recorder()
         recorder = r
         listening = true
         job = scope.launch {
+            val language = Prefs.current.dictationLanguage.ifBlank { null }
+            val phrases = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val said = StringBuilder()
+            // Phrases are written down one at a time, in order.
+            val writer = launch {
+                for (wav in phrases) {
+                    val t = try {
+                        Gateway.transcribe(wav, language).trim()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = e.message ?: e.toString()
+                        ""
+                    }
+                    if (t.isNotEmpty()) {
+                        if (said.isNotEmpty()) said.append(' ')
+                        said.append(t)
+                        partial = said.toString()
+                    }
+                }
+            }
             try {
-                val wav = r.record(onLevel = { db -> level = ((db - 30f) / 50f).coerceIn(0f, 1f) })
+                val rest = r.record(onLevel = { db -> level = ((db - 30f) / 50f).coerceIn(0f, 1f) }, onPhrase = { phrases.trySend(it) })
                 listening = false
-                if (wav == null) return@launch
+                rest?.let { phrases.trySend(it) }
+                phrases.close()
                 transcribing = true
-                val text = Gateway.transcribe(wav, Prefs.current.dictationLanguage.ifBlank { null })
-                if (text.isNotBlank()) onText(text)
+                writer.join()
+                partial = ""
+                if (said.isNotBlank()) onText(said.toString())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

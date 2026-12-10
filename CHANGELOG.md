@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Web pages: the main text without menus, read in parts; a built-in browser the model drives (search boxes,
+  clicks, screenshots) for script-built pages and sites behind a browser check, with a live view; `open_url`.
+- Scheduled tasks, answered as notifications, and reminders.
+- Tools for the calendar, notifications, music and Do Not Disturb.
+- Dictation shows the text as you speak.
+- The camera and photos in the sheet; a quick-settings tile and a home-screen widget.
+- Search the chat history; chats are named by the model; a warning before the context runs out.
+- PDF text on Android 14 and older.
+
 ## 0.1.1
 
 - Set up for any OpenAI-compatible server, not only llamatop. The API key can be empty, and servers that

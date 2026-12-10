@@ -184,54 +184,12 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val drawer = rememberDrawerState(DrawerValue.Closed)
     var text by rememberSaveable { mutableStateOf("") }
-    val images = remember { mutableStateListOf<String>() }
-    var attachError by remember { mutableStateOf<String?>(null) }
-    var addMenu by remember { mutableStateOf(false) }
+    val attach = remember { Attachments() }
     val voice = rememberVoice()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
-        scope.launch {
-            for (u in uris) {
-                try {
-                    images += Attach.image(context, u)
-                } catch (e: Exception) {
-                    attachError = e.message
-                }
-            }
-        }
-    }
-    // A photo from the phone's camera app, written to our cache and read back like a picked image.
-    var photo by rememberSaveable { mutableStateOf<Uri?>(null) }
-    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val uri = photo ?: return@rememberLauncherForActivityResult
-        photo = null
-        scope.launch {
-            try {
-                if (ok) images += Attach.image(context, uri)
-            } catch (e: Exception) {
-                attachError = e.message
-            } finally {
-                context.contentResolver.delete(uri, null, null)
-            }
-        }
-    }
-    fun openCamera() {
-        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", File(dir, "photo-${System.currentTimeMillis()}.jpg"))
-        photo = uri
-        try {
-            takePhoto.launch(uri)
-        } catch (_: ActivityNotFoundException) {
-            attachError = "No camera app"
-        }
-    }
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) openCamera() else attachError = "Taking photos needs the camera permission"
-    }
     fun send() {
-        if (text.isBlank() && images.isEmpty()) return
-        c.send(Msg(Role.User, text.trim(), images.toList()))
+        if (text.isBlank() && attach.images.isEmpty()) return
+        c.send(Msg(Role.User, text.trim(), attach.take()))
         text = ""
-        images.clear()
     }
     fun closeDrawer() = scope.launch { drawer.close() }
 
@@ -304,48 +262,11 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
                 voice = voice,
                 modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).navigationBarsPadding(),
                 placeholder = if (c.messages.isEmpty()) "Chat with Llama Chat" else "Reply to Llama Chat",
-                canSendEmpty = images.isNotEmpty(),
-                attachments = {
-                    if (images.isNotEmpty() || attachError != null) {
-                        Row(Modifier.padding(start = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            images.toList().forEach { url ->
-                                Box(Modifier.padding(end = 6.dp).clickable { images.remove(url) }) {
-                                    Thumbnail(url, 64.dp)
-                                    Text(
-                                        "✕",
-                                        Modifier.align(Alignment.TopEnd).padding(3.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp),
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
-                            }
-                            attachError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }
-                },
+                canSendEmpty = attach.images.isNotEmpty(),
+                notice = contextWarning(c, text, attach.images.size),
+                attachments = { AttachmentRow(attach) },
                 tools = {
-                    Box {
-                        ToolButton(R.drawable.ic_add, "Add") { attachError = null; addMenu = true }
-                        DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Camera") },
-                                leadingIcon = { Ic(R.drawable.ic_camera, null) },
-                                onClick = {
-                                    addMenu = false
-                                    if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
-                                    else cameraPermission.launch(Manifest.permission.CAMERA)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Photos") },
-                                leadingIcon = { Ic(R.drawable.ic_image, null) },
-                                onClick = {
-                                    addMenu = false
-                                    pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                            )
-                        }
-                    }
+                    AddButton(attach)
                     ModelChip(c.thinking) { c.thinking = it }
                 },
             )
@@ -377,11 +298,27 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                 color = colors.outline,
                 modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 6.dp),
             )
-            if (History.chats.isEmpty()) {
-                Text("No chats yet", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp))
+            var query by rememberSaveable { mutableStateOf("") }
+            var found by remember { mutableStateOf<List<ChatInfo>?>(null) }
+            LaunchedEffect(query, History.chats.size) {
+                found = if (query.isBlank()) null else {
+                    kotlinx.coroutines.delay(250)
+                    History.search(query)
+                }
+            }
+            if (History.chats.isNotEmpty()) {
+                OutlinedTextField(
+                    query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    placeholder = { Text("Search chats") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Ic(R.drawable.ic_close, "Clear") } },
+                )
+            }
+            val shown = found ?: History.chats
+            if (shown.isEmpty()) {
+                Text(if (query.isBlank()) "No chats yet" else "Nothing found", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
             }
             LazyColumn(Modifier.weight(1f)) {
-                items(History.chats, key = { it.id }) { chat ->
+                items(shown, key = { it.id }) { chat ->
                     var menu by remember { mutableStateOf(false) }
                     Box(Modifier.padding(horizontal = 12.dp)) {
                         Text(

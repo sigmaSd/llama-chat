@@ -258,6 +258,8 @@ fun Composer(
     /** Send is allowed with no text (an image says enough). */
     canSendEmpty: Boolean = false,
     attachments: @Composable () -> Unit = {},
+    /** A warning over the tools (the context is nearly full). */
+    notice: String? = null,
     tools: @Composable RowScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -275,7 +277,7 @@ fun Composer(
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
     ) {
         attachments()
-        val shown = if (voice.listening && voice.partial.isNotEmpty()) voice.partial else text
+        val shown = if ((voice.listening || voice.transcribing) && voice.partial.isNotEmpty()) (if (text.isBlank()) voice.partial else "$text ${voice.partial}") else text
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
             if (shown.isEmpty()) {
                 Text(
@@ -297,6 +299,7 @@ fun Composer(
             )
         }
         voice.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
+        notice?.let { Text(it, color = Color(0xFFE0A030), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = tools)
             // The mic, when something can write speech down: the server's speech model, or the phone's own.
