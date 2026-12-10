@@ -53,7 +53,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.input.KeyboardType
@@ -578,6 +581,9 @@ fun BrowserView() {
         val dialogView = androidx.compose.ui.platform.LocalView.current
         DisposableEffect(dialogView) {
             Browser.window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            // The keyboard shrinks the page instead of pushing the address bar off the top.
+            @Suppress("DEPRECATION")
+            Browser.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             onDispose { Browser.window = null }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -614,6 +620,11 @@ private fun AddressField(modifier: Modifier) {
     var editing by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     LaunchedEffect(Unit) { if (Browser.url.isBlank()) { delay(150); focus.requestFocus() } }
+    // Ready before the field gets the focus: the page's address, all selected, so typing replaces it.
+    LaunchedEffect(Browser.url, editing) {
+        if (!editing) text = androidx.compose.ui.text.input.TextFieldValue(Browser.url, androidx.compose.ui.text.TextRange(0, Browser.url.length))
+    }
+    val scope = rememberCoroutineScope()
     Box(
         modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainerHighest)
             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -632,17 +643,16 @@ private fun AddressField(modifier: Modifier) {
             }),
             modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged {
                 editing = it.isFocused
-                // Editing starts from the whole address, selected, so typing replaces it.
-                if (it.isFocused) text = androidx.compose.ui.text.input.TextFieldValue(Browser.url, androidx.compose.ui.text.TextRange(0, Browser.url.length))
+                // The tap that focused the field places the cursor: select it all again just after.
+                if (it.isFocused) scope.launch { delay(60); text = text.copy(selection = androidx.compose.ui.text.TextRange(0, text.text.length)) }
             },
             decorationBox = { inner ->
-                if (editing) {
-                    Box {
-                        if (text.text.isEmpty()) Text("Search or type an address", style = MaterialTheme.typography.bodyMedium, color = colors.outline)
-                        inner()
-                    }
-                } else {
-                    Column {
+                // The text field is always laid out (its selection must match its text), hidden while the
+                // title shows in its place.
+                Box {
+                    if (editing && text.text.isEmpty()) Text("Search or type an address", style = MaterialTheme.typography.bodyMedium, color = colors.outline)
+                    Box(Modifier.alpha(if (editing) 1f else 0f)) { inner() }
+                    if (!editing) Column {
                         Text(Browser.title.ifBlank { Browser.url.ifBlank { "Search or type an address" } }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (Browser.title.isNotBlank()) Text(Browser.url, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

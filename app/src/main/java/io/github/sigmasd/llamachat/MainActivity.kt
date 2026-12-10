@@ -67,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -223,7 +224,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     textAlign = TextAlign.Center,
                 )
                 ContextRing(c)
-                IconButton(onClick = { Browser.shown = true }) { Ic(R.drawable.ic_web, "Browser") }
+                IconButton(onClick = { Browser.start(colors.surface.toArgb()); Browser.shown = true }) { Ic(R.drawable.ic_web, "Browser") }
                 IconButton(onClick = { vm.startNew() }) { Ic(R.drawable.ic_edit, "New chat") }
             }
             if (c.messages.isEmpty()) {

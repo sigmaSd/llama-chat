@@ -61,11 +61,12 @@ object Browser {
         settings.useWideViewPort = true
         webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                this@Browser.url = url
+                if (url.startsWith("http")) this@Browser.url = url
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 loads++
+                if (!url.startsWith("http")) return // the start page
                 this@Browser.url = url
                 this@Browser.title = view.title.orEmpty()
             }
@@ -101,6 +102,16 @@ object Browser {
         (v.parent as? ViewGroup)?.removeView(v)
         wrapper?.baseContext = app
         v.offscreen()
+    }
+
+    /**
+     * The browser button with no page open yet: a blank start page in the app's colors (a WebView that
+     * never loaded anything paints over its whole window).
+     */
+    fun start(background: Int) {
+        if (url.isNotBlank()) return
+        val color = String.format("#%06X", background and 0xFFFFFF)
+        view().loadDataWithBaseURL(null, "<html><body style=\"background:$color\"></body></html>", "text/html", "utf-8", null)
     }
 
     /** The user typed in the address field: an address opens, anything else is searched. */
