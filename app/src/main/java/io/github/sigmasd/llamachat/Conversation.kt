@@ -231,17 +231,57 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 
+    /** Streams one answer of the model into [r]: its text, thinking and tool calls. */
+    private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) {
+        Gateway.stream(task.system, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
+            when (e) {
+                is Event.Text -> {
+                    e.reasoning?.let { r.reasoning += it }
+                    e.content?.let { r.content += it }
+                }
+                is Event.ToolDelta -> {
+                    while (r.toolCalls.size <= e.index) r.toolCalls += ToolCall("call_${round}_${r.toolCalls.size}", "")
+                    val call = r.toolCalls[e.index]
+                    e.id?.let { call.id = it }
+                    e.name?.let { call.name += it }
+                    e.arguments?.let { call.arguments += it }
+                }
+                is Event.Stats -> r.stats = e
+            }
+        }
+    }
+
+    /** The server refused the request as longer than its context (llama-server's and OpenAI's wording). */
+    private fun contextFull(e: GatewayError): Boolean {
+        val m = e.message.orEmpty()
+        Regex("context size \\((\\d+) tokens\\)|maximum context length is (\\d+)").find(m)?.let { found ->
+            found.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.toIntOrNull()?.let { learnedContext = it }
+        }
+        return Regex("exceeds the available context|maximum context length|context length exceeded|too many tokens", RegexOption.IGNORE_CASE).containsMatchIn(m)
+    }
+
+    /** Cuts every tool result to its start, and drops screenshots: what's left of a full context. */
+    private fun cutResults() {
+        messages.removeAll { it.auto && it.images.isNotEmpty() }
+        messages.filter { it.role == Role.Tool && it.content.length > 800 }.forEach {
+            it.content = it.content.take(600).trimEnd() + "\n[…cut: the context was full]"
+        }
+    }
+
     /**
      * How full the model's context is after a round of tools, for the model to see (it stops browsing and
      * answers before it runs out): the answer's own count plus the results added since, at ~3 characters a token.
      */
     private fun budget(r: Msg): String? {
-        val size = Models.list.firstOrNull { it.id == Prefs.current.model }?.context?.takeIf { it > 0 } ?: return null
+        val size = Models.list.firstOrNull { it.id == Prefs.current.model }?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
         val used = (r.stats?.total ?: return null) + messages.takeLastWhile { it !== r }.sumOf { it.content.length + it.images.size * 3000 } / 3
         val percent = used * 100 / size
+        // Room for two more results the size of the biggest so far, and the answer.
+        val biggest = messages.filter { it.role == Role.Tool }.maxOfOrNull { it.content.length / 3 } ?: 0
+        val room = size - used
         return when {
-            percent >= 85 -> "[Context: about $used of $size tokens used ($percent%). It is nearly full: use no more tools, answer now with what you have.]"
-            percent >= 40 -> "[Context: about $used of $size tokens used ($percent%). A page takes 3,000 to 4,000.]"
+            room < 2 * biggest + 2000 -> "[Context: about $used of $size tokens used ($percent%); your results take up to $biggest each, so there's no room for more. Use no more tools: answer now with what you found.]"
+            percent >= 40 -> "[Context: about $used of $size tokens used ($percent%); your results take up to $biggest each.]"
             else -> null
         }
     }
@@ -260,34 +300,35 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         job = scope.launch {
             val me = coroutineContext[Job]
             var reply: Msg? = null
+            Answering.started()
             try {
-                for (round in 0 until MAX_ROUNDS) {
+                // Set when the context filled up: older results were cut, and the next round answers without tools.
+                var cut = false
+                var round = 0
+                while (round < MAX_ROUNDS) {
                     // The last round has no tools, so a long search still ends in an answer.
-                    val last = round == MAX_ROUNDS - 1
-                    if (last) messages += Msg(Role.User, "[That's enough tools for this request: answer now with what you found.]", auto = true)
+                    val last = cut || round == MAX_ROUNDS - 1
+                    if (round == MAX_ROUNDS - 1 && !cut) messages += Msg(Role.User, "[That's enough tools for this request: answer now with what you found.]", auto = true)
                     val history = messages.toList()
                     val r = Msg(Role.Assistant)
                     reply = r
                     messages += r
-                    Gateway.stream(task.system, history, thinking, if (task.tools && !last) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
-                        when (e) {
-                            is Event.Text -> {
-                                e.reasoning?.let { r.reasoning += it }
-                                e.content?.let { r.content += it }
-                            }
-                            is Event.ToolDelta -> {
-                                while (r.toolCalls.size <= e.index) r.toolCalls += ToolCall("call_${round}_${r.toolCalls.size}", "")
-                                val call = r.toolCalls[e.index]
-                                e.id?.let { call.id = it }
-                                e.name?.let { call.name += it }
-                                e.arguments?.let { call.arguments += it }
-                            }
-                            is Event.Stats -> r.stats = e
-                        }
+                    try {
+                        stream(r, round, history, tools = task.tools && !last)
+                    } catch (e: GatewayError) {
+                        if (cut || !contextFull(e) || r.content.isNotEmpty() || r.toolCalls.isNotEmpty()) throw e
+                        // The server says it's full: keep the start of each result and ask for the answer.
+                        messages.remove(r)
+                        cutResults()
+                        messages += Msg(Role.User, "[Your context filled up, so earlier results were cut to their start. Use no more tools: answer now with what you found, and say what you couldn't check.]", auto = true)
+                        cut = true
+                        continue
                     }
+                    round++
                     // Qwen answers start with a blank line after thinking: drop it.
                     r.content = r.content.trim()
                     if (r.toolCalls.isEmpty()) break
+                    r.toolCalls.forEach { it.state = ToolCall.State.Waiting } // they run one after another
                     for (call in r.toolCalls) {
                         call.result = Tools.run(call, unattended)
                         messages += Msg(Role.Tool, call.result, toolCallId = call.id)
@@ -300,11 +341,12 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     save()
                 }
             } catch (e: CancellationException) {
-                reply?.toolCalls?.forEach { if (it.state == ToolCall.State.Confirm || it.state == ToolCall.State.Running) it.state = ToolCall.State.Declined }
+                reply?.toolCalls?.forEach { if (it.state in setOf(ToolCall.State.Confirm, ToolCall.State.Running, ToolCall.State.Waiting)) it.state = ToolCall.State.Declined }
                 throw e
             } catch (e: Exception) {
                 reply?.error = e.message ?: e.toString()
             } finally {
+                Answering.ended()
                 // A newer answer may already be running: it owns `busy` now.
                 if (job === me || job == null) busy = false
                 save()
@@ -316,6 +358,9 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
 /** Model turns per answer: each can call tools (searches, pages, clicks). */
 private const val MAX_ROUNDS = 25
+
+/** The context size a server named when it refused a request, for servers that don't list it. */
+private var learnedContext = 0
 
 /** Hands a conversation from the sheet to the chat screen ("Open in chat"). */
 object Handoff {

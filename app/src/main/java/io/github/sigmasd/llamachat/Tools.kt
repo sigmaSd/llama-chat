@@ -36,7 +36,7 @@ import java.util.Calendar
 
 /** A tool the model called: what it asked for, and (once run) what happened. */
 class ToolCall(id: String, name: String, arguments: String = "") {
-    enum class State { Streaming, Running, Confirm, Done, Declined, Failed }
+    enum class State { Streaming, Waiting, Running, Confirm, Done, Declined, Failed }
 
     var id by mutableStateOf(id)
     var name by mutableStateOf(name)
@@ -324,6 +324,9 @@ object Tools {
             val result = if (call.name == "agent") agent(call, unattended) else execute(context, call)
             call.state = ToolCall.State.Done
             result
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            call.state = ToolCall.State.Declined // the answer was stopped: not a failure to tell the model about
+            throw e
         } catch (e: Exception) {
             call.state = ToolCall.State.Failed
             "Failed: ${e.message ?: e}"

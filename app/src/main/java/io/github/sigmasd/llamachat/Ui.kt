@@ -396,6 +396,7 @@ fun ToolCard(call: ToolCall) {
             when (call.state) {
                 ToolCall.State.Streaming, ToolCall.State.Running ->
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primary)
+                ToolCall.State.Waiting -> Box(Modifier.size(16.dp).border(2.dp, colors.outlineVariant, CircleShape))
                 ToolCall.State.Done -> Ic(R.drawable.ic_check, "Done", Modifier.size(18.dp), colors.primary)
                 ToolCall.State.Confirm -> Ic(R.drawable.ic_expand, null, Modifier.size(18.dp).rotate(-90f), colors.primary)
                 ToolCall.State.Declined, ToolCall.State.Failed -> Ic(R.drawable.ic_close, "Not done", Modifier.size(18.dp), colors.outline)
@@ -429,6 +430,7 @@ fun ToolCard(call: ToolCall) {
             }
         }
         call.agent?.let { AgentSteps(it, call.state == ToolCall.State.Running) }
+        if (call.state == ToolCall.State.Waiting) Text("Waiting", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (open && call.result.isNotEmpty()) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))

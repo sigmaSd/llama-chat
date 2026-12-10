@@ -51,6 +51,7 @@ class App : Application() {
         Tools.init(this)
         Browser.init(this)
         Schedules.init(this)
+        Answering.init(this)
     }
 }
 
