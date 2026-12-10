@@ -110,24 +110,36 @@ private fun RemindersSection(askNotifications: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(r.text, style = MaterialTheme.typography.bodyLarge)
-                Text(fmt.format(Date(r.at)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(fmt.format(Date(r.at)) + if (r.alarm) " · rings" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
             IconButton(onClick = { Schedules.dismissReminder(r.id) }) { Ic(R.drawable.ic_delete, "Remove") }
         }
     }
     OutlinedButton(onClick = { askNotifications(); adding = true }) { Text("Add a reminder") }
-    if (adding) ReminderEditor { text, at ->
+    if (adding) ReminderEditor { text, at, alarm ->
         adding = false
-        if (text != null) Schedules.remind(text, at)
+        if (text != null) Schedules.remind(text, at, alarm)
+    }
+    if (Schedules.reminders.any { it.alarm } && !Schedules.canRingFullScreen()) {
+        val context = LocalContext.current
+        Text(
+            "Reminders that ring show full screen on the lock screen only if Llama Chat may do so.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+        OutlinedButton(onClick = {
+            runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))) }
+        }) { Text("Allow full screen") }
     }
 }
 
 /** A reminder's text, day (today, tomorrow or a date) and time. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReminderEditor(onDone: (String?, Long) -> Unit) {
+private fun ReminderEditor(onDone: (String?, Long, Boolean) -> Unit) {
     val now = LocalDateTime.now()
     var text by remember { mutableStateOf("") }
+    var alarm by remember { mutableStateOf(false) }
     var day by remember { mutableStateOf(LocalDate.now()) }
     var picking by remember { mutableStateOf(false) }
     val time = rememberTimePickerState((now.hour + 1) % 24, 0, is24Hour = true)
@@ -135,13 +147,13 @@ private fun ReminderEditor(onDone: (String?, Long) -> Unit) {
     val at = LocalDateTime.of(day, LocalTime.of(time.hour, time.minute))
     val future = at.isAfter(LocalDateTime.now())
     AlertDialog(
-        onDismissRequest = { onDone(null, 0) },
+        onDismissRequest = { onDone(null, 0, false) },
         confirmButton = {
             TextButton(enabled = text.isNotBlank() && future, onClick = {
-                onDone(text.trim(), at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                onDone(text.trim(), at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), alarm)
             }) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = { onDone(null, 0) }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { onDone(null, 0, false) }) { Text("Cancel") } },
         title = { Text("New reminder") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -162,6 +174,10 @@ private fun ReminderEditor(onDone: (String?, Long) -> Unit) {
                     })
                 }
                 TimeInput(time)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ring like an alarm", Modifier.weight(1f))
+                    Switch(checked = alarm, onCheckedChange = { alarm = it })
+                }
                 if (!future) Text("That time has passed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         },

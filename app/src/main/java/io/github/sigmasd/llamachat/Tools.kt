@@ -197,7 +197,8 @@ object Tools {
         put(
             fn(
                 "remind", "Show the user a reminder notification at a time (no calendar event).",
-                JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM")),
+                JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM"))
+                    .put("alarm", p("boolean", "Ring like an alarm until dismissed (to wake up, a prayer time, anything not to miss); default false")),
                 listOf("text", "at"),
             ),
         )
@@ -290,7 +291,7 @@ object Tools {
             "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
             "schedule_task" -> schedule(a)?.let { "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
-            "remind" -> "Remind “${a.optString("text")}” · ${a.optString("at").replace('T', ' ')}"
+            "remind" -> "Remind “${a.optString("text")}” · ${a.optString("at").replace('T', ' ')}" + if (a.optBoolean("alarm")) " · rings" else ""
             "list_scheduled_tasks" -> "Scheduled tasks"
             "delete_scheduled_task" -> "Delete " + (Schedules.list.firstOrNull { it.id == a.optString("id") }?.let { "${it.whenText}: “${it.title}”" } ?: "scheduled task ${a.optString("id")}")
             "read_calendar" -> if (call.state == ToolCall.State.Confirm) "Let the model read your calendar" else "Calendar"
@@ -505,8 +506,8 @@ object Tools {
             "remind" -> {
                 val (at, _) = time(a.optString("at"))
                 if (at < System.currentTimeMillis()) throw IllegalStateException("that time has passed")
-                Schedules.remind(a.optString("text"), at)
-                "The reminder will show at ${a.optString("at").replace('T', ' ')}."
+                Schedules.remind(a.optString("text"), at, a.optBoolean("alarm"))
+                (if (a.optBoolean("alarm")) "The reminder will ring at" else "The reminder will show at") + " ${a.optString("at").replace('T', ' ')}."
             }
             "read_calendar" -> {
                 if (!granted(Manifest.permission.READ_CALENDAR)) throw IllegalStateException("the user didn't allow the calendar")

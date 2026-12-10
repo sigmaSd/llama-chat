@@ -66,7 +66,7 @@ data class Schedule(
 }
 
 /** A note to show at a time (no calendar needed). */
-data class Reminder(val id: String, val text: String, val at: Long)
+data class Reminder(val id: String, val text: String, val at: Long, /** Rings like an alarm until dismissed. */ val alarm: Boolean = false)
 
 val DAY_NAMES = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -82,6 +82,7 @@ object Schedules {
 
     const val CHANNEL_RESULTS = "scheduled"
     const val CHANNEL_REMINDERS = "reminders"
+    const val CHANNEL_ALARMS = "alarms"
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -98,7 +99,7 @@ object Schedules {
             j.optJSONArray("reminders")?.let { a ->
                 for (i in 0 until a.length()) {
                     val r = a.getJSONObject(i)
-                    reminders += Reminder(r.getString("id"), r.getString("text"), r.getLong("at"))
+                    reminders += Reminder(r.getString("id"), r.getString("text"), r.getLong("at"), r.optBoolean("alarm"))
                 }
             }
         } catch (_: Exception) {
@@ -106,6 +107,15 @@ object Schedules {
         val nm = app.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_RESULTS, "Scheduled tasks", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CHANNEL_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ALARMS, "Reminders that ring", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(
+                    android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM),
+                    android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build(),
+                )
+                enableVibration(true)
+            },
+        )
         nm.deleteNotificationChannel("running") // WorkManager's, before 0.2.0
         // Some phones (Xiaomi's "autostart") never deliver the boot and update broadcasts to apps the user
         // hasn't let start on their own, which leaves the alarms gone: set them again whenever the app starts.
@@ -119,7 +129,7 @@ object Schedules {
                     put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun))
                 }
             })
-            .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at)) } })
+            .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm)) } })
         val tmp = File(file.path + ".tmp")
         tmp.writeText(j.toString())
         tmp.renameTo(file)
@@ -197,8 +207,8 @@ object Schedules {
         alarms().cancel(pending(Alarms.ACTION_RUN, id))
     }
 
-    fun remind(text: String, at: Long): Reminder {
-        val r = Reminder(java.util.UUID.randomUUID().toString(), text, at)
+    fun remind(text: String, at: Long, alarm: Boolean = false): Reminder {
+        val r = Reminder(java.util.UUID.randomUUID().toString(), text, at, alarm)
         reminders += r
         persist()
         arm(r)
@@ -261,12 +271,41 @@ object Schedules {
     internal fun ran(id: String) = list.firstOrNull { it.id == id }?.let(::arm)
 
     fun fire(r: Reminder) {
-        notify(CHANNEL_REMINDERS, r.id.hashCode(), "Reminder", r.text, Intent(app, MainActivity::class.java))
+        if (r.alarm) ring(r) else notify(CHANNEL_REMINDERS, r.id.hashCode(), "Reminder", r.text, Intent(app, MainActivity::class.java))
         reminders.removeAll { it.id == r.id }
         persist()
     }
 
     fun reminder(id: String) = reminders.firstOrNull { it.id == id }
+
+    /** Whether a ringing reminder may show full screen over the lock screen (Android 14 asks the user). */
+    fun canRingFullScreen() = Build.VERSION.SDK_INT < 34 || app.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    /** A reminder that rings with the alarm sound until dismissed, full screen when the phone is locked. */
+    private fun ring(r: Reminder) {
+        if (!canNotify()) return
+        val id = r.id.hashCode()
+        val screen = Intent(app, AlarmActivity::class.java).putExtra("text", r.text).putExtra("notification", id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+        val full = PendingIntent.getActivity(app, id, screen, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val dismiss = PendingIntent.getBroadcast(
+            app, id, Intent(app, Alarms::class.java).setAction(Alarms.ACTION_DISMISS).putExtra("notification", id),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(app, CHANNEL_ALARMS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(r.text)
+            .setContentText("Reminder")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setFullScreenIntent(full, true)
+            .setContentIntent(full)
+            .addAction(0, "Dismiss", dismiss)
+            .setOngoing(true)
+            .build()
+        n.flags = n.flags or android.app.Notification.FLAG_INSISTENT // the sound repeats until it's dismissed
+        app.getSystemService(NotificationManager::class.java).notify(id, n)
+    }
 
     fun canNotify() = Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
@@ -291,6 +330,7 @@ class Alarms : BroadcastReceiver() {
         const val ACTION_RUN = "io.github.sigmasd.llamachat.RUN"
         const val ACTION_REMIND = "io.github.sigmasd.llamachat.REMIND"
         const val ACTION_RETRY = "io.github.sigmasd.llamachat.RETRY"
+        const val ACTION_DISMISS = "io.github.sigmasd.llamachat.DISMISS"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -301,6 +341,7 @@ class Alarms : BroadcastReceiver() {
                 Schedules.ran(id)
             }
             ACTION_REMIND -> id?.let(Schedules::reminder)?.let(Schedules::fire)
+            ACTION_DISMISS -> context.getSystemService(android.app.NotificationManager::class.java).cancel(intent.getIntExtra("notification", 0))
             ACTION_RETRY -> if (id != null) Schedules.run(id, intent.getIntExtra("tries", 1))
             else -> Schedules.rearm()
         }

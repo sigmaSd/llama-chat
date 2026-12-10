@@ -9,6 +9,7 @@
 - Agents: the model can hand a long task (research across many pages) to an agent with a context of its own, which reports back; its steps show under its card.
 - Answers keep going when you leave the app, and a notification says when one waits for your OK.
 - Scheduled tasks, answered as notifications, and reminders. Run now runs in the app; a run Android stops is tried again, and a time missed earlier today runs when the app next can. The model can list scheduled tasks and delete one (you confirm).
+- Reminders can ring like an alarm until dismissed, full screen over the lock screen, with a 5-minute snooze.
 - Notes the model keeps between chats and scheduled runs (a timetable, a list), on a Notes screen of their own.
 - Tools for the calendar, notifications, music and Do Not Disturb.
 - Dictation shows the text as you speak.
