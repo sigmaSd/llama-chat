@@ -16,7 +16,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -34,21 +44,154 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
 
-/** Settings → Scheduled tasks: the list, each with Run now, a switch and its editor; reminders below. */
+/** The drawer's Reminders screen: reminders on top, scheduled tasks below. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SchedulesSection() {
+fun RemindersScreen(close: () -> Unit) {
     val context = LocalContext.current
-    var editing by remember { mutableStateOf<Schedule?>(null) }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    fun askNotifications() {
+    val askNotifications = {
         if (!Schedules.canNotify() && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Reminders") },
+                navigationIcon = { IconButton(onClick = close) { Ic(R.drawable.ic_back, "Back") } },
+            )
+        },
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            RemindersSection(askNotifications)
+            HorizontalDivider()
+            SchedulesSection(askNotifications)
+            if (Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() && (Schedules.list.isNotEmpty() || Schedules.reminders.isNotEmpty())) {
+                HorizontalDivider()
+                Text(
+                    "Android may delay these by a few minutes unless Llama Chat may set alarms.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                OutlinedButton(onClick = {
+                    runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))) }
+                }) { Text("Allow alarms") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemindersSection(askNotifications: () -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    Text("Reminders", style = MaterialTheme.typography.titleMedium)
+    if (Schedules.reminders.isEmpty()) {
+        Text(
+            "None yet. Ask in a chat (“remind me at 6 to call mom”) or add one here.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+    }
+    val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
+    Schedules.reminders.sortedBy { it.at }.forEach { r ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(r.text, style = MaterialTheme.typography.bodyLarge)
+                Text(fmt.format(Date(r.at)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            IconButton(onClick = { Schedules.dismissReminder(r.id) }) { Ic(R.drawable.ic_delete, "Remove") }
+        }
+    }
+    OutlinedButton(onClick = { askNotifications(); adding = true }) { Text("Add a reminder") }
+    if (adding) ReminderEditor { text, at ->
+        adding = false
+        if (text != null) Schedules.remind(text, at)
+    }
+}
+
+/** A reminder's text, day (today, tomorrow or a date) and time. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReminderEditor(onDone: (String?, Long) -> Unit) {
+    val now = LocalDateTime.now()
+    var text by remember { mutableStateOf("") }
+    var day by remember { mutableStateOf(LocalDate.now()) }
+    var picking by remember { mutableStateOf(false) }
+    val time = rememberTimePickerState((now.hour + 1) % 24, 0, is24Hour = true)
+    if (now.hour == 23 && day == LocalDate.now()) day = day.plusDays(1)
+    val at = LocalDateTime.of(day, LocalTime.of(time.hour, time.minute))
+    val future = at.isAfter(LocalDateTime.now())
+    AlertDialog(
+        onDismissRequest = { onDone(null, 0) },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank() && future, onClick = {
+                onDone(text.trim(), at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = { onDone(null, 0) }) { Text("Cancel") } },
+        title = { Text("New reminder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // The time input takes the focus otherwise; the text comes first.
+                val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                OutlinedTextField(
+                    text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), label = { Text("Remind me to") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                )
+                androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); focus.requestFocus() } // after the time input took it
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val today = LocalDate.now()
+                    FilterChip(day == today, { day = today }, label = { Text("Today") })
+                    FilterChip(day == today.plusDays(1), { day = today.plusDays(1) }, label = { Text("Tomorrow") })
+                    val other = day != today && day != today.plusDays(1)
+                    FilterChip(other, { picking = true }, label = {
+                        Text(if (other) day.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM")) else "Another day")
+                    })
+                }
+                TimeInput(time)
+                if (!future) Text("That time has passed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
+    if (picking) {
+        val zone = java.time.ZoneOffset.UTC
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = day.atStartOfDay(zone).toInstant().toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) =
+                    !java.time.Instant.ofEpochMilli(utcTimeMillis).atZone(zone).toLocalDate().isBefore(LocalDate.now())
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { day = java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                    picking = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+        ) { DatePicker(state) }
+    }
+}
+
+/** Scheduled tasks: the list, each with Run now, a switch and its editor. */
+@Composable
+private fun SchedulesSection(askNotifications: () -> Unit) {
+    var editing by remember { mutableStateOf<Schedule?>(null) }
 
     Text("Scheduled tasks", style = MaterialTheme.typography.titleMedium)
     Text(
@@ -76,27 +219,7 @@ fun SchedulesSection() {
             }
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { editing = Schedule(java.util.UUID.randomUUID().toString(), "", 7, 30) }) { Text("Add a scheduled task") }
-    }
-    if (Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() && (Schedules.list.isNotEmpty() || Schedules.reminders.isNotEmpty())) {
-        TextButton(onClick = {
-            runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))) }
-        }) { Text("Run them on the minute (allow alarms)") }
-    }
-    if (Schedules.reminders.isNotEmpty()) {
-        Text("Reminders", style = MaterialTheme.typography.labelLarge)
-        val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
-        Schedules.reminders.sortedBy { it.at }.forEach { r ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.text, style = MaterialTheme.typography.bodyMedium)
-                    Text(fmt.format(Date(r.at)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                }
-                TextButton(onClick = { Schedules.dismissReminder(r.id) }) { Text("Remove") }
-            }
-        }
-    }
+    OutlinedButton(onClick = { editing = Schedule(java.util.UUID.randomUUID().toString(), "", 7, 30) }) { Text("Add a scheduled task") }
     editing?.let { s ->
         ScheduleEditor(s, onDone = { done ->
             editing = null

@@ -425,7 +425,7 @@ object Tools {
             "schedule_task" -> {
                 val sc = schedule(a) ?: throw IllegalStateException("the time must be HH:MM")
                 Schedules.put(sc)
-                "Scheduled: ${sc.whenText}. The user can change or remove it in Settings → Scheduled tasks."
+                "Scheduled: ${sc.whenText}. The user can change or remove it on the Reminders screen (in the menu)."
             }
             "remind" -> {
                 val (at, _) = time(a.optString("at"))

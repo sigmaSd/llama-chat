@@ -11,14 +11,17 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.mutableStateListOf
 import androidx.core.app.NotificationCompat
-import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
-import androidx.work.ForegroundInfo
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
-import androidx.work.workDataOf
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.os.PersistableBundle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,7 +39,9 @@ data class Schedule(
     val days: Set<Int> = emptySet(),
     val enabled: Boolean = true,
 ) {
-    val title get() = prompt.lineSequence().first().take(60)
+    /** The request's start, cut at a word. */
+    val title: String
+        get() = prompt.lineSequence().first().let { if (it.length <= 60) it else it.take(60).substringBeforeLast(' ').trimEnd(',', '.', ';', ':') + "…" }
 
     /** "Every day at 07:00", "Mon Fri at 18:30". */
     val whenText: String
@@ -58,7 +63,7 @@ val DAY_NAMES = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 /**
  * Scheduled tasks and reminders: kept in a JSON file, woken by the alarm manager (re-armed after a reboot
- * or an update), run by WorkManager, answered as notifications that open the chat.
+ * or an update), run as system jobs, answered as notifications that open the chat.
  */
 object Schedules {
     private lateinit var app: Context
@@ -68,7 +73,6 @@ object Schedules {
 
     const val CHANNEL_RESULTS = "scheduled"
     const val CHANNEL_REMINDERS = "reminders"
-    const val CHANNEL_RUNNING = "running"
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -93,7 +97,10 @@ object Schedules {
         val nm = app.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_RESULTS, "Scheduled tasks", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CHANNEL_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_RUNNING, "Running a scheduled task", NotificationManager.IMPORTANCE_MIN))
+        nm.deleteNotificationChannel("running") // WorkManager's, before 0.2.0
+        // Some phones (Xiaomi's "autostart") never deliver the boot and update broadcasts to apps the user
+        // hasn't let start on their own, which leaves the alarms gone: set them again whenever the app starts.
+        rearm()
     }
 
     private fun persist() {
@@ -169,13 +176,16 @@ object Schedules {
 
     /** Runs a scheduled task now (its time came, or the user pressed Run now). */
     fun run(id: String) {
-        WorkManager.getInstance(app).enqueueUniqueWork(
-            "schedule-$id", ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<ScheduledRun>()
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setInputData(workDataOf("id" to id))
-                .build(),
-        )
+        val js = app.getSystemService(JobScheduler::class.java)
+        val jobId = id.hashCode()
+        if (js.getPendingJob(jobId) != null) return // already waiting or running
+        fun job(expedited: Boolean) = JobInfo.Builder(jobId, ComponentName(app, ScheduledRun::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setExtras(PersistableBundle().apply { putString("id", id) })
+            .apply { if (expedited && Build.VERSION.SDK_INT >= 31) setExpedited(true) }
+            .build()
+        // Expedited runs right away; when Android has none left for the app, a plain job runs soon after.
+        if (runCatching { js.schedule(job(true)) }.getOrNull() != JobScheduler.RESULT_SUCCESS) js.schedule(job(false))
     }
 
     internal fun ran(id: String) = list.firstOrNull { it.id == id }?.let(::arm)
@@ -196,8 +206,8 @@ object Schedules {
         val n = NotificationCompat.Builder(app, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
-            .setContentText(text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty())
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(4000)))
+            .setContentText(text.lineSequence().filter { it.isNotBlank() }.joinToString(" ").replace(Regex("[*#`]+"), "").take(300))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text.replace("**", "").take(4000)))
             .setContentIntent(tap)
             .setAutoCancel(true)
             .build()
@@ -226,34 +236,60 @@ class Alarms : BroadcastReceiver() {
 }
 
 /** One run of a scheduled task: a new chat with its prompt, answered with the tools, then a notification. */
-class ScheduledRun(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        val s = Schedules.list.firstOrNull { it.id == inputData.getString("id") } ?: return Result.success()
-        val c = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            Conversation(Task.Chat).apply {
-                persist = true
-                unattended = true
-                name = "⏰ " + s.title
-                send(Msg(Role.User, s.prompt))
+/**
+ * Runs a scheduled task as a system job: Android lets an app in the background use the network only from one
+ * (WorkManager also ran work inside the app, where the network went away mid-request).
+ */
+class ScheduledRun : JobService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val running = mutableMapOf<Int, kotlinx.coroutines.Job>()
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        val s = Schedules.list.firstOrNull { it.id == params.extras.getString("id") } ?: return false
+        running[params.jobId] = scope.launch {
+            var again = false
+            try {
+                val c = Conversation(Task.Chat).apply {
+                    persist = true
+                    unattended = true
+                    name = "⏰ " + s.title
+                    send(Msg(Role.User, s.prompt))
+                }
+                try {
+                    try {
+                        c.awaitIdle()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        History.delete(c.id) // stopped halfway: the next try makes its own chat
+                        throw e
+                    }
+                    val answer = c.lastAnswer
+                    val text = answer?.error?.let { "Couldn't run: $it" } ?: answer?.content?.ifBlank { null } ?: "No answer."
+                    Schedules.notify(
+                        Schedules.CHANNEL_RESULTS, s.id.hashCode(), s.title, text,
+                        Intent(applicationContext, MainActivity::class.java).putExtra(MainActivity.EXTRA_CHAT, c.id),
+                    )
+                } finally {
+                    c.close()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                again = true
+                throw e
+            } finally {
+                running.remove(params.jobId)
+                if (!again) jobFinished(params, false)
             }
         }
-        c.awaitIdle()
-        val answer = c.lastAnswer
-        val text = answer?.error?.let { "Couldn't run: $it" } ?: answer?.content?.ifBlank { null } ?: "No answer."
-        Schedules.notify(
-            Schedules.CHANNEL_RESULTS, s.id.hashCode(), s.title, text,
-            Intent(applicationContext, MainActivity::class.java).putExtra(MainActivity.EXTRA_CHAT, c.id),
-        )
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { c.close() }
-        return Result.success()
+        return true
     }
 
-    // Before Android 12, expedited work runs as a foreground service, which needs a notification.
-    override suspend fun getForegroundInfo() = ForegroundInfo(
-        1,
-        NotificationCompat.Builder(applicationContext, Schedules.CHANNEL_RUNNING)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Running a scheduled task")
-            .build(),
-    )
+    /** Android stopped the job (its time ran out, or the network went): try again later. */
+    override fun onStopJob(params: JobParameters): Boolean {
+        running.remove(params.jobId)?.cancel()
+        return true
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
 }

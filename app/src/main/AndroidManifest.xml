@@ -51,6 +51,11 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".ScheduledRun"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver android:name=".Alarms" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

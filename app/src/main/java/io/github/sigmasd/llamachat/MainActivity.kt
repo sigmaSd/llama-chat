@@ -159,10 +159,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    var settings by rememberSaveable { mutableStateOf(Prefs.current.baseUrl.isBlank()) }
-    BackHandler(settings) { settings = false }
+    // "chat", "settings" or "reminders"
+    var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
+    BackHandler(screen != "chat") { screen = "chat" }
     Surface(color = MaterialTheme.colorScheme.background) {
-        if (settings) SettingsScreen(vm) { settings = false } else ChatScreen(vm) { settings = true }
+        when (screen) {
+            "settings" -> SettingsScreen(vm) { screen = "chat" }
+            "reminders" -> RemindersScreen { screen = "chat" }
+            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" })
+        }
     }
 }
 
@@ -177,7 +182,7 @@ private fun greeting(): String {
 }
 
 @Composable
-private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
+private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: () -> Unit) {
     val c = vm.conversation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -202,6 +207,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
                 onOpen = { vm.open(it); closeDrawer() },
                 onDelete = vm::delete,
                 onSettings = { closeDrawer(); openSettings() },
+                onReminders = { closeDrawer(); openReminders() },
             )
         },
     ) {
@@ -276,7 +282,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit) {
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -317,7 +323,10 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
             if (shown.isEmpty()) {
                 Text(if (query.isBlank()) "No chats yet" else "Nothing found", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
             }
-            LazyColumn(Modifier.weight(1f)) {
+            // New chats go on top; a list keeps its place by item, so it would leave them above the view.
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(shown.firstOrNull()?.id) { listState.scrollToItem(0) }
+            LazyColumn(Modifier.weight(1f), state = listState) {
                 items(shown, key = { it.id }) { chat ->
                     var menu by remember { mutableStateOf(false) }
                     Box(Modifier.padding(horizontal = 12.dp)) {
@@ -345,11 +354,19 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
             }
             HorizontalDivider(color = colors.outlineVariant)
             NavigationDrawerItem(
+                label = { Text("Reminders") },
+                icon = { Ic(R.drawable.ic_alarm, null) },
+                badge = { if (Schedules.reminders.isNotEmpty()) Text(Schedules.reminders.size.toString()) },
+                selected = false,
+                onClick = onReminders,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
+            )
+            NavigationDrawerItem(
                 label = { Text("Settings") },
                 icon = { Ic(R.drawable.ic_settings, null) },
                 selected = false,
                 onClick = onSettings,
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
             )
         }
     }
@@ -558,8 +575,6 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                 )
             }
 
-            HorizontalDivider()
-            SchedulesSection()
 
             HorizontalDivider()
             Text("Web search", style = MaterialTheme.typography.titleMedium)
