@@ -196,11 +196,9 @@ object Tools {
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
-        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "browser_type", "schedule_task", "remind", "do_not_disturb") ||
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "remind", "do_not_disturb") ||
             (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
             (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
-            // Following a link only reads; a button may send a form (an order, a post), so it waits for a tap.
-            (call.name == "browser_click" && Browser.element(call.args.optInt("number"))?.kind != "link") ||
             // The location is asked for once, with Android's own prompt; after that it's just read (unless
             // the phone's location switch is off: then the card offers to turn it on).
             (call.name == "get_location" && (!granted(Manifest.permission.ACCESS_COARSE_LOCATION) || !locationOn()))
@@ -278,8 +276,6 @@ object Tools {
         "read_calendar" -> "Allow calendar"
         "read_notifications" -> "Give access"
         "do_not_disturb" -> if (Phone.dndGranted(app)) "Do it" else "Give access"
-        "browser_click" -> "Click"
-        "browser_type" -> "Type it"
         "get_location" -> if (granted(Manifest.permission.ACCESS_COARSE_LOCATION)) "Turn on location" else "Allow location"
         else -> "Do it"
     }
