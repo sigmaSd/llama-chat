@@ -20,7 +20,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** A llamatop entry: a chat run, or ("transcribe") its speech-to-text model. */
+/** A model the server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. */
 data class Model(val id: String, val ready: Boolean, val context: Int, val kind: String = "chat") {
     val isChat get() = kind != "transcribe"
 }
@@ -38,7 +38,7 @@ sealed interface Event {
 
 class GatewayError(message: String) : IOException(message)
 
-/** llamatop's OpenAI-compatible gateway. */
+/** The OpenAI-compatible server: llamatop's gateway, llama-server, Ollama, vLLM, a hosted API… */
 object Gateway {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -74,11 +74,11 @@ object Gateway {
         try {
             f()
         } catch (e: java.net.UnknownHostException) {
-            throw GatewayError("Can't find ${host(s)}: is Tailscale on, on this phone?")
+            throw GatewayError("Can't find ${host(s)}: check the address (and Tailscale, for an address on your tailnet)")
         } catch (e: java.net.ConnectException) {
-            throw GatewayError("Can't reach llamatop at ${host(s)}: is it running, with “Reachable from your tailnet” on?")
+            throw GatewayError("Can't reach ${host(s)}: is the server running, and reachable from this phone?")
         } catch (e: java.net.SocketTimeoutException) {
-            throw GatewayError("llamatop at ${host(s)} didn't answer in time")
+            throw GatewayError("${host(s)} didn't answer in time")
         }
 
     private fun host(s: Settings) = s.baseUrl.substringAfter("://").substringBefore('/')
@@ -88,7 +88,7 @@ object Gateway {
         Prefs.current.model.takeIf { it.isNotBlank() }?.let { return it }
         val list = models().filter { it.isChat }
         val m = (list.firstOrNull { it.ready } ?: list.firstOrNull())?.id
-            ?: throw GatewayError("llamatop lists no runs")
+            ?: throw GatewayError("The server lists no models")
         Prefs.update { it.copy(model = m) }
         return m
     }
@@ -103,15 +103,25 @@ object Gateway {
                 put(JSONObject().put("role", "system").put("content", system))
                 messages.forEach { put(it.toJson()) }
             })
-            .put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
+        // llama-server (and vLLM, SGLang…) turn thinking on and off through the chat template; servers that
+        // refuse unknown fields (OpenAI's own API) get the request again without it.
+        if (s.baseUrl !in noTemplateKwargs) body.put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
         if (tools != null) body.put("tools", tools)
-        val call = http.newCall(
+        suspend fun call() = http.newCall(
             request(s, "/chat/completions")
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
                 .build(),
-        )
-        currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
-        friendly(s) { call.execute() }.use { r ->
+        ).also { c -> currentCoroutineContext()[Job]?.invokeOnCompletion { c.cancel() } }
+        var r = friendly(s) { call().execute() }
+        if (r.code in 400..422 && body.has("chat_template_kwargs")) {
+            val text = r.body?.string().orEmpty()
+            r.close()
+            if (!text.contains("chat_template_kwargs")) throw failure(r.code, text)
+            noTemplateKwargs += s.baseUrl
+            body.remove("chat_template_kwargs")
+            r = friendly(s) { call().execute() }
+        }
+        r.use { r ->
             if (!r.isSuccessful) throw failure(r)
             val source = r.body!!.source()
             while (true) {
@@ -148,15 +158,19 @@ object Gateway {
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun failure(r: Response): GatewayError {
-        val text = r.body?.string().orEmpty()
+    /** Servers that refused `chat_template_kwargs`, by address. */
+    private val noTemplateKwargs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    private fun failure(r: Response): GatewayError = failure(r.code, r.body?.string().orEmpty())
+
+    private fun failure(code: Int, text: String): GatewayError {
         val message = try {
             val e = JSONObject(text).opt("error")
             if (e is JSONObject) e.optString("message") else e?.toString()
         } catch (_: Exception) {
             null
         }
-        return GatewayError("${r.code}: ${message?.takeIf { it.isNotBlank() } ?: text.take(300)}")
+        return GatewayError("${code}: ${message?.takeIf { it.isNotBlank() } ?: text.take(300)}")
     }
 
     /** Fetches a web page's text, for a shared link. */
@@ -177,7 +191,7 @@ object Gateway {
         }
     }
 
-    /** Speech to text on the PC (llamatop runs Cohere Transcribe): a WAV recording in, its text out. */
+    /** Speech to text on the server (`/audio/transcriptions`; llamatop runs Cohere Transcribe): a WAV recording in, its text out. */
     suspend fun transcribe(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
         val s = Prefs.current
         val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
@@ -249,13 +263,13 @@ const val MAX_DOC = 60_000
 private fun JSONObject.optStringOrNull(key: String): String? =
     if (has(key) && !isNull(key)) getString(key).takeIf { it.isNotEmpty() } else null
 
-/** llamatop's runs, as last listed: shared by the chat, the sheet and Settings. */
+/** The server's models, as last listed: shared by the chat, the sheet and Settings. */
 object Models {
     var list by androidx.compose.runtime.mutableStateOf<List<Model>>(emptyList())
         private set
-    /** The runs to chat with. */
+    /** The models to chat with. */
     val chat get() = list.filter { it.isChat }
-    /** llamatop's speech-to-text model, when it has one. */
+    /** The server's speech-to-text model, when it lists one (llamatop tags it). */
     val transcriber get() = list.firstOrNull { !it.isChat }
     /** Listed at least once (so a missing speech model means there is none). */
     var loaded by androidx.compose.runtime.mutableStateOf(false)

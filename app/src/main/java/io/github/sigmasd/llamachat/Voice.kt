@@ -38,8 +38,8 @@ fun phoneRecognizer(context: Context): SpeechRecognizer? {
 }
 
 /**
- * Dictation for the app's own text fields: recorded here and written down on the PC by llamatop's speech
- * model (Cohere Transcribe), or, if chosen in Settings, by the phone's own recognizer. Main thread only.
+ * Dictation for the app's own text fields: recorded here and written down by the server's speech
+ * model (llamatop's is Cohere Transcribe), or, if chosen in Settings, by the phone's own recognizer. Main thread only.
  */
 class Voice(private val context: Context) {
     var listening by mutableStateOf(false)
@@ -152,7 +152,7 @@ class Voice(private val context: Context) {
 
 /**
  * The recognizer Android makes the default once this app is the assistant: other apps asking for speech
- * recognition get llamatop's (recorded here, written down on the PC), or the phone's own if Settings says so.
+ * recognition get the server's (recorded here, written down by the server), or the phone's own if Settings says so.
  */
 class ProxyRecognitionService : RecognitionService() {
     private var inner: SpeechRecognizer? = null
@@ -180,7 +180,7 @@ class ProxyRecognitionService : RecognitionService() {
         r.startListening(intent)
     }
 
-    /** Records here and has llamatop write it down, for any app asking the phone's default recognizer. */
+    /** Records here and has the server write it down, for any app asking the phone's default recognizer. */
     private fun pc(intent: Intent, callback: Callback) {
         job?.cancel()
         val r = Recorder()

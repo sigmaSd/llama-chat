@@ -10,7 +10,7 @@ will repeat:
    (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`, `fdroid build` with the app's recipe from
    fdroiddata, pointed at the commit).
 3. Sign it: `scripts/sign_apk.py UNSIGNED llama-chat-X.Y.Z.apk --sdk SDK`. The key lives outside the
-   repository, in `~/.local/share/llama-chat/signing` (made once by `scripts/create_signing_key.py`, with an
+   repository, in `~/dev/sign-keys/llama-chat` (made once by `scripts/create_signing_key.py`, with an
    encrypted backup: keep the backup and its password in separate safe places; losing the key means users
    can't update).
 4. Check a second clean build against it: `scripts/verify_reproducibility.py SIGNED UNSIGNED --apksigner ...`.

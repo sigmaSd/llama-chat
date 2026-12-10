@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Set up for any OpenAI-compatible server, not only llamatop. The API key can be empty, and servers that
+  refuse `chat_template_kwargs` (such as OpenAI's own API) get the request again without it.
+
 ## 0.1.0
 
 First release.

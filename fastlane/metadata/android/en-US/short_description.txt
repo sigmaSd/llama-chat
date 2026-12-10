@@ -1,1 +1,1 @@
-Your own PC's AI models on your phone, through llamatop
+Chat with your own AI models: any OpenAI-compatible server, or llamatop

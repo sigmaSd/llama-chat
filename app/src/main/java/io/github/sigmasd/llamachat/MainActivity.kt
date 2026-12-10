@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    var settings by rememberSaveable { mutableStateOf(Prefs.current.apiKey.isBlank() || Prefs.current.baseUrl.isBlank()) }
+    var settings by rememberSaveable { mutableStateOf(Prefs.current.baseUrl.isBlank()) }
     BackHandler(settings) { settings = false }
     Surface(color = MaterialTheme.colorScheme.background) {
         if (settings) SettingsScreen(vm) { settings = false } else ChatScreen(vm) { settings = true }
@@ -419,8 +419,8 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     LaunchedEffect(Unit) { isAssistant = roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) }
     fun save() = Prefs.update { it.copy(baseUrl = url.trim(), apiKey = key.trim(), translateTo = lang.trim().ifEmpty { "English" }, translateElse = langElse.trim()) }
 
-    // Setting up by scanning llamatop's QR codes (Settings → Gateway → Show QR codes): one for the address,
-    // one for the key. A code starting with http(s):// is the address, anything else the key.
+    // Setting up by scanning QR codes (llamatop shows two, under Settings → Gateway → Show QR codes): one for
+    // the address, one for the key. A code starting with http(s):// is the address, anything else the key.
     var scanning by remember { mutableStateOf(false) }
     var scannedUrl by rememberSaveable { mutableStateOf(false) }
     var scannedKey by rememberSaveable { mutableStateOf(false) }
@@ -452,7 +452,7 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     BackHandler(scanning) { scanning = false }
     if (scanning) {
         QrScanner(
-            hint = "Point at a QR code in llamatop → Settings → Gateway → Show QR codes",
+            hint = "Point at a QR code with the address or the key (llamatop: Settings → Gateway → Show QR codes)",
             onResult = ::scanned,
             onClose = { scanning = false },
         )
@@ -471,12 +471,11 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("llamatop gateway", style = MaterialTheme.typography.titleMedium)
-            if (s.apiKey.isBlank()) {
+            Text("Server", style = MaterialTheme.typography.titleMedium)
+            if (s.baseUrl.isBlank()) {
                 Text(
-                    "Llama Chat is the phone side of llamatop, which runs open models on your own PC (llama.cpp) and " +
-                        "serves them over your Tailscale network. Install llamatop on the PC, turn on its gateway, " +
-                        "then scan its two QR codes here.",
+                    "Llama Chat works with any OpenAI-compatible server: llama-server, Ollama, vLLM or a hosted API. " +
+                        "To run models on your own PC, llamatop sets one up and shows two QR codes to scan here.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LLAMATOP_URL))) }) {
@@ -493,7 +492,7 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
-                supportingText = { Text("llamatop → Settings → Gateway, with “Reachable from your tailnet” on") },
+                supportingText = { Text("Leave it empty if the server needs none") },
             )
             OutlinedButton(onClick = ::scan) { Text("Scan QR code") }
             scanNote?.let { note ->
@@ -575,8 +574,8 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             HorizontalDivider()
             Text("Voice", style = MaterialTheme.typography.titleMedium)
             listOf(
-                "pc" to ("On your PC" to (Models.transcriber?.let { "llamatop's ${it.id}: your voice stays on your devices" }
-                    ?: if (Models.loaded) "llamatop lists no speech model: update or restart llamatop" else "llamatop's speech model")),
+                "pc" to ("On the server" to (Models.transcriber?.let { "${it.id}: your voice goes only to your server" }
+                    ?: if (Models.loaded) "The server lists no speech model (llamatop has one)" else "The server's speech model")),
                 "phone" to ("The phone's recognizer" to "Google's (or your phone maker's), live as you speak"),
             ).forEach { (key, label) ->
                 Row(

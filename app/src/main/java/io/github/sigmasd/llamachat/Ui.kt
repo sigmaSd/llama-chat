@@ -296,7 +296,7 @@ fun Composer(
         voice.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = tools)
-            // The mic, when something can write speech down: llamatop's speech model, or the phone's own.
+            // The mic, when something can write speech down: the server's speech model, or the phone's own.
             val canListen = Prefs.current.voice == "phone" || !Models.loaded || Models.transcriber != null
             if (voice.transcribing) {
                 CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp, color = colors.primary)
@@ -418,7 +418,7 @@ fun ToolCard(call: ToolCall) {
 
 /**
  * How much of the model's context the conversation fills, as a ring that fills up (like Claude's); a tap
- * shows the numbers. Hidden until the first answer, or when llamatop doesn't say the context size.
+ * shows the numbers. Hidden until the first answer, or when the server doesn't say the context size.
  */
 @Composable
 fun ContextRing(c: Conversation) {
@@ -479,7 +479,7 @@ fun ToolButton(icon: Int, description: String, onClick: () -> Unit) {
     ) { Ic(icon, description, Modifier.size(20.dp)) }
 }
 
-/** The model and thinking, as one chip that opens the list of llamatop's runs. */
+/** The model and thinking, as one chip that opens the server's list of models. */
 @Composable
 fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
     val s by Prefs.state.collectAsState()

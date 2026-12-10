@@ -14,17 +14,17 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** What a llamatop gateway's address looks like (filled in by scanning its QR code). */
+/** What a server's address looks like (llamatop's gateway here; its QR code fills it in). */
 const val EXAMPLE_URL = "http://my-pc.tailnet-name.ts.net:9931/v1"
 
-/** llamatop: runs the models on the PC; this app is its phone side. */
+/** llamatop: runs models on your own PC and serves them to this app; advertised on setup and in About. */
 const val LLAMATOP_URL = "https://github.com/sigmaSd/llamatop"
 const val SOURCE_URL = "https://github.com/sigmaSd/llama-chat"
 
 data class Settings(
     val baseUrl: String = "",
     val apiKey: String = "",
-    /** The llamatop run requests go to; empty until one is picked (or the first one listed is taken). */
+    /** The model requests go to; empty until one is picked (or the first one listed is taken). */
     val model: String = "",
     /** Where Translate translates to. */
     val translateTo: String = "English",
@@ -32,7 +32,7 @@ data class Settings(
     val translateElse: String = "",
     /** Start listening as soon as the assistant opens. */
     val listenOnAssist: Boolean = true,
-    /** Speech to text: "pc" (llamatop's Cohere Transcribe) or "phone" (the phone's own recognizer). */
+    /** Speech to text: "pc" (the server's `/audio/transcriptions`, e.g. llamatop's Cohere Transcribe) or "phone" (the phone's own recognizer). */
     val voice: String = "pc",
     /** The language spoken, as an ISO code; empty: the model detects it (fine for English, less for short Arabic). */
     val dictationLanguage: String = defaultDictationLanguage(),

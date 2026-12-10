@@ -10,7 +10,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('unsigned', type=Path)
 parser.add_argument('output', type=Path)
 parser.add_argument('--sdk', type=Path, required=True, help='Android SDK (for build-tools/*/apksigner)')
-parser.add_argument('--signing', type=Path, default=Path.home()/'.local/share/llama-chat/signing')
+parser.add_argument('--signing', type=Path, default=Path.home()/'dev/sign-keys/llama-chat')
 args = parser.parse_args()
 key = json.loads((args.signing/'credentials.json').read_text())['app']
 apksigner = sorted((args.sdk/'build-tools').glob('*/apksigner'), key=lambda p: [int(x) for x in p.parent.name.split('.') if x.isdigit()])[-1]
