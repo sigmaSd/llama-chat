@@ -475,12 +475,9 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             if (s.baseUrl.isBlank()) {
                 Text(
                     "Llama Chat works with any OpenAI-compatible server: llama-server, Ollama, vLLM or a hosted API. " +
-                        "To run models on your own PC, llamatop sets one up and shows two QR codes to scan here.",
+                        "Enter its address and key, or scan them from QR codes.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LLAMATOP_URL))) }) {
-                    Text("Get llamatop")
-                }
             }
             OutlinedTextField(
                 url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Address") }, singleLine = true,
@@ -625,7 +622,6 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             Text("About", style = MaterialTheme.typography.titleMedium)
             Text("Llama Chat ${BuildConfig.VERSION_NAME} · GPL-3.0-or-later", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LLAMATOP_URL))) }) { Text("llamatop") }
                 OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL))) }) { Text("Source code") }
             }
             Spacer(Modifier.height(24.dp))

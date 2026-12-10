@@ -17,8 +17,6 @@ import javax.crypto.spec.GCMParameterSpec
 /** What a server's address looks like (llamatop's gateway here; its QR code fills it in). */
 const val EXAMPLE_URL = "http://my-pc.tailnet-name.ts.net:9931/v1"
 
-/** llamatop: runs models on your own PC and serves them to this app; advertised on setup and in About. */
-const val LLAMATOP_URL = "https://github.com/sigmaSd/llamatop"
 const val SOURCE_URL = "https://github.com/sigmaSd/llama-chat"
 
 data class Settings(
