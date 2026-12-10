@@ -46,6 +46,8 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var result by mutableStateOf("")
     /** Images for the model (a page's screenshot), sent after the results. */
     var images by mutableStateOf<List<String>>(emptyList())
+    /** For the `agent` tool: the agent's conversation, whose steps its card shows. */
+    var agent by mutableStateOf<Conversation?>(null)
     /** It went through the in-app browser: the card offers to show the page. */
     var browser by mutableStateOf(false)
     private var decision = CompletableDeferred<Context?>()
@@ -83,7 +85,24 @@ object Tools {
     private fun p(type: String, description: String) = JSONObject().put("type", type).put("description", description)
 
     /** The same every time, so llama-server's prompt cache keeps it. */
-    val definitions: JSONArray = JSONArray().apply {
+    /** The tools for a conversation: with `agent` for the user's chats, without it for agents themselves. */
+    fun definitions(agent: Boolean): JSONArray = if (agent) withAgent else definitions
+
+    private val withAgent: JSONArray by lazy {
+        JSONArray().apply {
+            for (i in 0 until definitions.length()) put(definitions.get(i))
+            put(
+                fn(
+                    "agent",
+                    "Hand a task to an agent with the same tools and a context of its own; it reports back when done. For research and other work that takes many pages or steps.",
+                    JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation.")),
+                    listOf("task"),
+                ),
+            )
+        }
+    }
+
+    private val definitions: JSONArray = JSONArray().apply {
         put(fn("web_search", "Search the web. Returns titles, links and snippets.", JSONObject().put("query", p("string", "What to search for")), listOf("query")))
         put(
             fn(
@@ -224,6 +243,7 @@ object Tools {
     fun describe(call: ToolCall): String {
         val a = call.args
         return when (call.name) {
+            "agent" -> "Agent: " + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it }
             "web_search" -> "Search: ${a.optString("query")}"
             "read_page" -> "Read ${short(a.optString("url"))}" + (a.optInt("offset").takeIf { it > 0 }?.let { " from $it" } ?: "")
             "browse" -> "Browse ${short(a.optString("url"))}"
@@ -301,12 +321,27 @@ object Tools {
         }
         call.state = ToolCall.State.Running
         return try {
-            val result = execute(context, call)
+            val result = if (call.name == "agent") agent(call, unattended) else execute(context, call)
             call.state = ToolCall.State.Done
             result
         } catch (e: Exception) {
             call.state = ToolCall.State.Failed
             "Failed: ${e.message ?: e}"
+        }
+    }
+
+    /** Runs an agent's conversation to its answer; stopping the answer that started it stops the agent too. */
+    private suspend fun agent(call: ToolCall, unattended: Boolean): String = withContext(Dispatchers.Main) {
+        val c = Conversation(Task.Agent).also { it.unattended = unattended }
+        call.agent = c
+        try {
+            c.send(Msg(Role.User, call.args.optString("task")))
+            c.awaitIdle()
+            val answer = c.lastAnswer
+            answer?.error?.let { throw IllegalStateException("the agent stopped: $it") }
+            answer?.content?.ifBlank { null } ?: "The agent gave no report."
+        } finally {
+            c.close()
         }
     }
 

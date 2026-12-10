@@ -428,12 +428,35 @@ fun ToolCard(call: ToolCall) {
                 Pill("View page") { Browser.shown = true }
             }
         }
+        call.agent?.let { AgentSteps(it, call.state == ToolCall.State.Running) }
         if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (open && call.result.isNotEmpty()) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))
         } else if (call.state == ToolCall.State.Failed) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.error, modifier = Modifier.padding(start = 28.dp, top = 4.dp))
         }
+    }
+}
+
+/**
+ * An agent's tool calls, under its card: the latest few while it works (and any waiting for a tap), all of
+ * them on request once it's done.
+ */
+@Composable
+private fun AgentSteps(agent: Conversation, running: Boolean) {
+    val steps = agent.messages.flatMap { it.toolCalls }
+    var all by remember { mutableStateOf(false) }
+    if (steps.isEmpty()) return
+    Column(Modifier.padding(start = 16.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val shown = when {
+            all -> steps
+            running -> steps.takeLast(3).let { last -> steps.filter { it.state == ToolCall.State.Confirm && it !in last } + last }
+            else -> emptyList()
+        }
+        if (!running || steps.size > shown.size) {
+            Pill(if (all) "Hide steps" else "${steps.size} steps") { all = !all }
+        }
+        shown.forEach { ToolCard(it) }
     }
 }
 

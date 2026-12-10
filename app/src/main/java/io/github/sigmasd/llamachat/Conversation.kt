@@ -18,7 +18,7 @@ import org.json.JSONObject
  * Anything that varies (the target language, the screen, the question) goes in the user's message.
  */
 /** Added to the system prompt of every task that has tools: the same text each time. */
-private const val TOOL_NOTE = """Each user message starts with the current date and time in brackets.
+private const val TOOL_BASE = """Each user message starts with the current date and time in brackets.
 You have tools. Search the web when the answer depends on current events or facts you are not sure of, read
 a result's page when its snippet is not enough, and give the links you used. For a shop or a site you have to
 click through (its search box, filters, next pages), browse it. To show the user a page, open the link. For things to do on the phone
@@ -27,6 +27,12 @@ the flashlight), call the tool: the user confirms on screen before it happens. F
 regularly ("every morning..."), schedule it. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
 location rather than asking. Call tools only when the request needs them. Tool results may end with how full
 your context is: pages take room, so when it gets full, stop using tools and answer with what you have."""
+
+private const val TOOL_NOTE = """$TOOL_BASE
+For work that takes many pages or steps (comparing shops, going through a long document, a question that
+needs several searches), hand it to an agent: it works in a context of its own and gives you back only its
+report, which keeps yours free. Several independent parts can each have their own agent. An agent sees
+nothing of this conversation, so give it the whole task and what the user wants from it."""
 
 enum class Task(val title: String, val system: String, val tools: Boolean = false) {
     Chat(
@@ -74,6 +80,17 @@ image or a document, and may ask about it. Answer their request about it. If the
 it: the gist in a sentence or two, then the key points. Be concise.
 
 $TOOL_NOTE""",
+        tools = true,
+    ),
+    /** An agent another answer started (the `agent` tool): it does one task and reports back. */
+    Agent(
+        "Agent",
+        """You are an agent: another assistant, talking with the user on their Android phone, handed you a
+task. Do it with your tools, then reply with a report of what you found or did: the facts, numbers and links
+it asked for, concise and complete. That report is all the other assistant gets, and it can't ask you
+anything, so don't ask questions back: make reasonable choices and say which.
+
+$TOOL_BASE""",
         tools = true,
     ),
     Assist(
@@ -252,7 +269,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     val r = Msg(Role.Assistant)
                     reply = r
                     messages += r
-                    Gateway.stream(task.system, history, thinking, if (task.tools && !last) Tools.definitions else null).collect { e ->
+                    Gateway.stream(task.system, history, thinking, if (task.tools && !last) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
                         when (e) {
                             is Event.Text -> {
                                 e.reasoning?.let { r.reasoning += it }
