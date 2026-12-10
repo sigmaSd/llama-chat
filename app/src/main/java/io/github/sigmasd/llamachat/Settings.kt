@@ -49,6 +49,8 @@ class App : Application() {
         Prefs.init(this)
         History.init(this)
         Tools.init(this)
+        Browser.init(this)
+        Schedules.init(this)
     }
 }
 

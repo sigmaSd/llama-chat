@@ -20,9 +20,11 @@ import org.json.JSONObject
 /** Added to the system prompt of every task that has tools: the same text each time. */
 private const val TOOL_NOTE = """Each user message starts with the current date and time in brackets.
 You have tools. Search the web when the answer depends on current events or facts you are not sure of, read
-a result's page when its snippet is not enough, and give the links you used. For things to do on the phone
-(alarm, timer, calendar event, message, call, directions, opening an app, the flashlight), call the tool:
-the user confirms on screen before it happens. When the answer depends on where the user is, get the
+a result's page when its snippet is not enough, and give the links you used. For a shop or a site you have to
+click through (its search box, filters, next pages), browse it. To show the user a page, open the link. For things to do on the phone
+(alarm, timer, reminder, calendar event, message, call, directions, opening an app, music, Do Not Disturb,
+the flashlight), call the tool: the user confirms on screen before it happens. For something to do
+regularly ("every morning..."), schedule it. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
 location rather than asking. Call tools only when the request needs them."""
 
 enum class Task(val title: String, val system: String, val tools: Boolean = false) {
@@ -96,6 +98,8 @@ class Msg(
     val shown: String? = null,
     /** For a tool's result: the call it answers. */
     val toolCallId: String? = null,
+    /** Sent by the app, not typed (a page's screenshot for the model): not shown. */
+    val auto: Boolean = false,
 ) {
     /** The tools an answer called. */
     val toolCalls = mutableStateListOf<ToolCall>()
@@ -130,6 +134,10 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     var busy by mutableStateOf(false)
         private set
     var thinking by mutableStateOf(false)
+    /** Runs on a schedule, with nobody to confirm phone actions: those aren't done. */
+    var unattended = false
+    /** Its name in the history: given by the model after the first answer (or by a schedule). */
+    var name by mutableStateOf<String?>(null)
     private val scope = MainScope()
     private var job: Job? = null
 
@@ -151,9 +159,9 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         if (persist) History.save(this)
     }
 
-    /** The history's name for it: the start of the first request. */
+    /** The history's name for it: its [name], else the start of the first request. */
     val title: String
-        get() = messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content }
+        get() = name ?: messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content }
             ?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()?.take(80)
             ?: task.title
 
@@ -175,6 +183,35 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     }
 
     fun close() = scope.cancel()
+
+    /** Waits until no answer is being written. */
+    suspend fun awaitIdle() {
+        while (true) {
+            val j = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { job?.takeIf { busy } } ?: return
+            j.join()
+        }
+    }
+
+    /** Asks the model for a short name, once the first answer is in (chats kept in the history only). */
+    private fun nameIt() {
+        if (!persist || name != null || unattended) return
+        val request = messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content } ?: return
+        val answer = lastAnswer?.content?.take(600) ?: return
+        scope.launch {
+            try {
+                val b = StringBuilder()
+                Gateway.stream(
+                    "You name conversations. Reply with a title of 2 to 6 words, in the conversation's language: no quotes, no full stop.",
+                    listOf(Msg(Role.User, "Request: ${request.take(600)}\n\nAnswer: $answer")), thinking = false,
+                ).collect { if (it is Event.Text) it.content?.let(b::append) }
+                b.toString().trim().trim('"', '“', '”', '.', '*').lineSequence().firstOrNull()?.take(60)?.takeIf { it.isNotBlank() }?.let {
+                    name = it
+                    save()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     /** Tokens the conversation takes in the model's context, as of the last answer (0 before one). */
     val tokens: Int get() = messages.lastOrNull { it.stats != null }?.stats?.total ?: 0
@@ -216,8 +253,12 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     r.content = r.content.trim()
                     if (r.toolCalls.isEmpty()) break
                     for (call in r.toolCalls) {
-                        call.result = Tools.run(call)
+                        call.result = Tools.run(call, unattended)
                         messages += Msg(Role.Tool, call.result, toolCallId = call.id)
+                    }
+                    // Tool results carry text only: images (a page's screenshot) follow as a message of their own.
+                    r.toolCalls.flatMap { it.images }.takeIf { it.isNotEmpty() }?.let {
+                        messages += Msg(Role.User, "[The screenshot you asked for.]", it, auto = true)
                     }
                     save()
                 }
@@ -230,6 +271,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 // A newer answer may already be running: it owns `busy` now.
                 if (job === me || job == null) busy = false
                 save()
+                if (job === me && reply?.error == null) nameIt()
             }
         }
     }

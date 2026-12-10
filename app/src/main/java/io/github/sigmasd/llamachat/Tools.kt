@@ -44,6 +44,10 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var state by mutableStateOf(State.Streaming)
     /** What the model is told. */
     var result by mutableStateOf("")
+    /** Images for the model (a page's screenshot), sent after the results. */
+    var images by mutableStateOf<List<String>>(emptyList())
+    /** It went through the in-app browser: the card offers to show the page. */
+    var browser by mutableStateOf(false)
     private var decision = CompletableDeferred<Context?>()
 
     val args: JSONObject get() = try { JSONObject(arguments.ifBlank { "{}" }) } catch (_: Exception) { JSONObject() }
@@ -81,7 +85,33 @@ object Tools {
     /** The same every time, so llama-server's prompt cache keeps it. */
     val definitions: JSONArray = JSONArray().apply {
         put(fn("web_search", "Search the web. Returns titles, links and snippets.", JSONObject().put("query", p("string", "What to search for")), listOf("query")))
-        put(fn("read_page", "Read a web page's text.", JSONObject().put("url", p("string", "The page's address")), listOf("url")))
+        put(
+            fn(
+                "read_page",
+                "Read a web page's main text (menus left out), in parts of 12000 characters: to read on, call again with the offset it gives. Pages that need a browser open in the browser by themselves.",
+                JSONObject().put("url", p("string", "The page's address")).put("offset", p("integer", "Where to start reading (default 0)")),
+                listOf("url"),
+            ),
+        )
+        put(
+            fn(
+                "browse",
+                "Open a page in the phone's browser, which runs its scripts: for shops and sites that build pages with JavaScript, block plain reading, or need clicking through (search boxes, filters, next pages). Its links, buttons and fields come numbered, as [12].",
+                JSONObject().put("url", p("string", "The page's address")),
+                listOf("url"),
+            ),
+        )
+        put(fn("browser_click", "Click a numbered link or button on the browser's page, and read the page that follows.", JSONObject().put("number", p("integer", "The [number] from the page")), listOf("number")))
+        put(
+            fn(
+                "browser_type",
+                "Type into a numbered field on the browser's page (a search box), press Enter, and read the page that follows.",
+                JSONObject().put("number", p("integer", "The field's [number]")).put("text", p("string", "What to type")).put("submit", p("boolean", "Press Enter after (default true)")),
+                listOf("number", "text"),
+            ),
+        )
+        put(fn("browser_screenshot", "See the browser's page as an image (for pictures, charts, layouts).", JSONObject(), emptyList()))
+        put(fn("open_url", "Open a link in the user's web browser app, for them to see.", JSONObject().put("url", p("string", "The address")), listOf("url")))
         put(
             fn(
                 "set_alarm", "Set an alarm in the phone's clock.",
@@ -132,13 +162,45 @@ object Tools {
                 JSONObject(), emptyList(),
             ),
         )
+        put(
+            fn(
+                "schedule_task",
+                "Schedule a request to run by itself at a time of day, every day or on some days (\"every morning: the weather\"). Its answer arrives as a notification. It can use the tools that need no confirmation.",
+                JSONObject()
+                    .put("prompt", p("string", "The request, written to stand on its own"))
+                    .put("time", p("string", "HH:MM, 24-hour"))
+                    .put("days", JSONObject().put("type", "array").put("description", "Optional: only on these days").put("items", JSONObject().put("type", "string").put("enum", JSONArray(DAY_NAMES)))),
+                listOf("prompt", "time"),
+            ),
+        )
+        put(
+            fn(
+                "remind", "Show the user a reminder notification at a time (no calendar event).",
+                JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM")),
+                listOf("text", "at"),
+            ),
+        )
+        put(fn("read_calendar", "The user's calendar events for the coming days.", JSONObject().put("days", p("integer", "How many days ahead (default 7)")), emptyList()))
+        put(fn("read_notifications", "The notifications the phone received lately (app, title, text), to summarize or answer about them.", JSONObject().put("hours", p("integer", "How far back (default 24)")), emptyList()))
+        put(
+            fn(
+                "media", "Control what is playing (music, podcasts, videos).",
+                JSONObject().put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("play_pause", "play", "pause", "next", "previous")))),
+                listOf("action"),
+            ),
+        )
+        put(fn("do_not_disturb", "Turn Do Not Disturb on (priority only) or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
         put(fn("flashlight", "Turn the flashlight on or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
         put(fn("copy_text", "Copy text to the clipboard.", JSONObject().put("text", p("string", "The text")), listOf("text")))
     }
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
-        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions") ||
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "browser_type", "schedule_task", "remind", "do_not_disturb") ||
+            (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
+            (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
+            // Following a link only reads; a button may send a form (an order, a post), so it waits for a tap.
+            (call.name == "browser_click" && Browser.element(call.args.optInt("number"))?.kind != "link") ||
             // The location is asked for once, with Android's own prompt; after that it's just read (unless
             // the phone's location switch is off: then the card offers to turn it on).
             (call.name == "get_location" && (!granted(Manifest.permission.ACCESS_COARSE_LOCATION) || !locationOn()))
@@ -155,6 +217,8 @@ object Tools {
         call.name in setOf("draft_message", "call") && call.args.optString("to").let { it.isNotBlank() && it.none(Char::isDigit) } &&
             !granted(Manifest.permission.READ_CONTACTS) -> Manifest.permission.READ_CONTACTS to false
         call.name == "get_location" && !granted(Manifest.permission.ACCESS_COARSE_LOCATION) -> Manifest.permission.ACCESS_COARSE_LOCATION to true
+        call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR) -> Manifest.permission.READ_CALENDAR to true
+        call.name in setOf("schedule_task", "remind") && !Schedules.canNotify() && Build.VERSION.SDK_INT >= 33 -> Manifest.permission.POST_NOTIFICATIONS to false
         else -> null
     }
 
@@ -163,7 +227,12 @@ object Tools {
         val a = call.args
         return when (call.name) {
             "web_search" -> "Search: ${a.optString("query")}"
-            "read_page" -> "Read ${a.optString("url").removePrefix("https://").removePrefix("http://").take(60)}"
+            "read_page" -> "Read ${short(a.optString("url"))}" + (a.optInt("offset").takeIf { it > 0 }?.let { " from $it" } ?: "")
+            "browse" -> "Browse ${short(a.optString("url"))}"
+            "browser_click" -> "Click " + (Browser.element(a.optInt("number"))?.label?.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: "[${a.optInt("number")}]")
+            "browser_type" -> "Type “${a.optString("text")}”" + (Browser.element(a.optInt("number"))?.label?.takeIf { it.isNotBlank() }?.let { " into “$it”" } ?: "")
+            "browser_screenshot" -> "Look at the page"
+            "open_url" -> "Open ${short(a.optString("url"))}"
             "set_alarm" -> buildString {
                 append("Alarm at %02d:%02d".format(a.optInt("hour"), a.optInt("minute")))
                 a.optString("label").takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
@@ -184,6 +253,12 @@ object Tools {
             "open_app" -> "Open ${a.optString("name")}"
             "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
+            "schedule_task" -> schedule(a)?.let { "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
+            "remind" -> "Remind “${a.optString("text")}” · ${a.optString("at").replace('T', ' ')}"
+            "read_calendar" -> if (call.state == ToolCall.State.Confirm) "Let the model read your calendar" else "Calendar"
+            "read_notifications" -> if (call.state == ToolCall.State.Confirm) "Let the model read your notifications (Android asks for notification access)" else "Notifications"
+            "media" -> "Media: " + a.optString("action").replace('_', '/')
+            "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
             else -> call.name
         }
@@ -197,13 +272,28 @@ object Tools {
         "draft_message" -> "Open draft"
         "call" -> "Open dialer"
         "directions" -> "Open maps"
+        "open_url" -> "Open"
+        "schedule_task" -> "Schedule"
+        "remind" -> "Remind me"
+        "read_calendar" -> "Allow calendar"
+        "read_notifications" -> "Give access"
+        "do_not_disturb" -> if (Phone.dndGranted(app)) "Do it" else "Give access"
+        "browser_click" -> "Click"
+        "browser_type" -> "Type it"
         "get_location" -> if (granted(Manifest.permission.ACCESS_COARSE_LOCATION)) "Turn on location" else "Allow location"
         else -> "Do it"
     }
 
-    /** Runs a call (asking first when [needsConfirm]) and returns what to tell the model. */
-    suspend fun run(call: ToolCall): String {
+    /**
+     * Runs a call (asking first when [needsConfirm]) and returns what to tell the model. [unattended] (a
+     * scheduled run): nobody can confirm, so whatever needs it isn't done.
+     */
+    suspend fun run(call: ToolCall, unattended: Boolean = false): String {
         val context: Context
+        if (needsConfirm(call) && unattended) {
+            call.state = ToolCall.State.Declined
+            return "Not done: this is a scheduled run, with nobody there to confirm it. Tell the user what to do instead."
+        }
         if (needsConfirm(call)) {
             call.state = ToolCall.State.Confirm
             context = call.awaitDecision() ?: run {
@@ -238,8 +328,25 @@ object Tools {
             "web_search" -> Gateway.search(a.optString("query"))
             "read_page" -> {
                 val url = a.optString("url")
-                val (title, text) = Gateway.pageText(url) ?: throw IllegalStateException("couldn't read $url")
-                "Title: $title\n\n${text.take(12_000)}"
+                val page = pages[url] ?: run {
+                    val f = Gateway.fetch(url)
+                    if (f.blocked) browsed(call, Browser.open(url))?.also { pages[url] = it } ?: return checkNote else Page(url, f.title, f.text, false).also { pages[url] = it }
+                }
+                if (page.browser) call.browser = true
+                part(page, a.optInt("offset"))
+            }
+            "browse" -> part(browsed(call, Browser.open(a.optString("url"))) ?: return checkNote, 0)
+            "browser_click" -> part(browsed(call, Browser.click(a.optInt("number"))) ?: return checkNote, 0)
+            "browser_type" -> part(browsed(call, Browser.type(a.optInt("number"), a.optString("text"), a.optBoolean("submit", true))) ?: return checkNote, 0)
+            "browser_screenshot" -> {
+                call.browser = true
+                call.images = listOf(Browser.screenshot())
+                "The screenshot follows."
+            }
+            "open_url" -> {
+                val url = a.optString("url").let { if (it.startsWith("http")) it else "https://$it" }
+                start(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                "Opened $url in the browser."
             }
             "set_alarm" -> {
                 val i = Intent(AlarmClock.ACTION_SET_ALARM)
@@ -314,6 +421,34 @@ object Tools {
                 "Opened ${match.loadLabel(pm)}."
             }
             "get_location" -> location(context)
+            "schedule_task" -> {
+                val sc = schedule(a) ?: throw IllegalStateException("the time must be HH:MM")
+                Schedules.put(sc)
+                "Scheduled: ${sc.whenText}. The user can change or remove it in Settings → Scheduled tasks."
+            }
+            "remind" -> {
+                val (at, _) = time(a.optString("at"))
+                if (at < System.currentTimeMillis()) throw IllegalStateException("that time has passed")
+                Schedules.remind(a.optString("text"), at)
+                "The reminder will show at ${a.optString("at").replace('T', ' ')}."
+            }
+            "read_calendar" -> {
+                if (!granted(Manifest.permission.READ_CALENDAR)) throw IllegalStateException("the user didn't allow the calendar")
+                Phone.calendar(context, a.optInt("days", 7).coerceIn(1, 60))
+            }
+            "read_notifications" -> {
+                if (!NotificationReader.granted(app) && (context === app || !Phone.awaitAccess(context, Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) { NotificationReader.granted(app) })) {
+                    throw IllegalStateException("no notification access")
+                }
+                Phone.notifications(a.optInt("hours", 24).coerceIn(1, 168))
+            }
+            "media" -> Phone.media(app, a.optString("action"))
+            "do_not_disturb" -> {
+                if (!Phone.dndGranted(app) && (context === app || !Phone.awaitAccess(context, Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) { Phone.dndGranted(app) })) {
+                    throw IllegalStateException("no Do Not Disturb access")
+                }
+                Phone.dnd(app, a.optBoolean("on"))
+            }
             "flashlight" -> {
                 val cm = context.getSystemService(CameraManager::class.java)
                 val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
@@ -330,6 +465,51 @@ object Tools {
             else -> throw IllegalStateException("unknown tool ${call.name}")
         }
     }
+
+    /** Pages read lately, by address, so reading on doesn't fetch again. */
+    private class Page(val url: String, val title: String, val text: String, val browser: Boolean)
+
+    private val pages = object : LinkedHashMap<String, Page>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Page>?) = size > 8
+    }
+
+    private const val PART = 12_000
+
+    private const val checkNote = "The site shows a check for a human that didn't pass by itself. Tell the user to tap " +
+        "“View page” on this step, pass the check there, and ask you again."
+
+    /** A browser page, remembered for reading on; null while the site's check is still up. */
+    private fun browsed(call: ToolCall, p: Browser.Page): Page? {
+        call.browser = true
+        if (p.check) return null
+        return Page(p.url, p.title, p.text, true).also { pages[p.url] = it }
+    }
+
+    /** One part of a page for the model, ending at a line break when one is near, with how to read on. */
+    private fun part(page: Page, offset: Int): String {
+        val text = page.text
+        val from = offset.coerceIn(0, text.length)
+        var to = minOf(from + PART, text.length)
+        if (to < text.length) text.lastIndexOf('\n', to).takeIf { it > from + PART * 2 / 3 }?.let { to = it }
+        return buildString {
+            append("Title: ").append(page.title).append("\nAddress: ").append(page.url).append('\n')
+            if (page.browser) append("(In the browser: browser_click and browser_type take the [numbers].)\n")
+            append('\n').append(text, from, to)
+            if (to < text.length) append("\n\n[Characters $from-$to of ${text.length}. To read on: read_page with offset $to.]")
+            else if (from > 0) append("\n\n[End of the page.]")
+        }
+    }
+
+    /** A schedule_task call's schedule, or null when its time doesn't parse. */
+    private fun schedule(a: JSONObject): Schedule? {
+        val (h, m) = a.optString("time").split(':').mapNotNull { it.trim().toIntOrNull() }.takeIf { it.size >= 2 }?.let { it[0] to it[1] } ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        val d = a.optJSONArray("days")
+        val days = if (d == null) emptySet() else (0 until d.length()).mapNotNull { DAY_NAMES.indexOf(d.getString(it).take(3).lowercase()).takeIf { i -> i >= 0 }?.plus(1) }.toSet()
+        return Schedule(java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, days)
+    }
+
+    private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").removePrefix("www.").take(60)
 
     /** The last known location if recent, else a fresh network fix; then its place name (Android's geocoder). */
     @android.annotation.SuppressLint("MissingPermission")
@@ -381,7 +561,7 @@ object Tools {
             ". Time zone: ${java.util.TimeZone.getDefault().id}."
     }
 
-    private fun onScreen() = android.app.ActivityManager.RunningAppProcessInfo().also {
+    fun onScreen() = android.app.ActivityManager.RunningAppProcessInfo().also {
         android.app.ActivityManager.getMyMemoryState(it)
     }.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 

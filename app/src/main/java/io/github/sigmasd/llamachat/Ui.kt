@@ -38,6 +38,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -131,7 +134,7 @@ fun Ic(id: Int, description: String?, modifier: Modifier = Modifier, tint: Color
 fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     // A tool's result shows on its call's card, not on its own.
-    if (msg.role == Role.Tool) return
+    if (msg.role == Role.Tool || msg.auto) return
     if (msg.role == Role.User) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             if (msg.images.isNotEmpty()) {
@@ -407,6 +410,12 @@ fun ToolCard(call: ToolCall) {
                 Pill("Cancel") { call.decline() }
             }
         }
+        if (call.browser && (call.state == ToolCall.State.Done || call.state == ToolCall.State.Failed)) {
+            Row(Modifier.padding(start = 28.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                call.images.firstOrNull()?.let { Thumbnail(it, 56.dp) }
+                Pill("View page") { Browser.shown = true }
+            }
+        }
         if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (open && call.result.isNotEmpty()) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))
@@ -543,6 +552,40 @@ fun shortModel(id: String): String {
     if (id.isBlank()) return "Model"
     val parts = id.split('-')
     return if (parts.size > 3) parts.take(3).joinToString("-") else id
+}
+
+/**
+ * The model's browser, live, over the screen: to see what it read, or to pass a site's check for a human
+ * (the model can't). Closing it puts the page back off screen, where the model goes on using it.
+ */
+@Composable
+fun BrowserView() {
+    if (!Browser.shown) return
+    val context = LocalContext.current
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { Browser.shown = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { Browser.shown = false }) { Ic(R.drawable.ic_close, "Close") }
+                    Column(Modifier.weight(1f)) {
+                        Text(Browser.title.ifBlank { "Page" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(Browser.url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(Browser.url))) }
+                    }) { Text("Open in browser") }
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { Browser.attach(it) },
+                    onRelease = { Browser.detach() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
 }
 
 /** A small preview of a data-URL image. */

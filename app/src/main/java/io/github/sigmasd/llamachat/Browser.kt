@@ -1,0 +1,242 @@
+package io.github.sigmasd.llamachat
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
+
+/**
+ * The model's own browser: one WebView, off screen unless the user opens it (from a tool's card). It runs
+ * the pages' JavaScript, so it reads what plain fetching can't: pages built by scripts, and sites behind a
+ * browser check. Links, buttons and fields get numbers in the text it returns, for clicking and typing.
+ */
+object Browser {
+    /** What the last read found under each number. */
+    class Element(val kind: String, val label: String, val href: String?)
+
+    private lateinit var app: Context
+    private var wrapper: MutableContextWrapper? = null
+    private var web: WebView? = null
+    private var elements = mapOf<Int, Element>()
+    private var loads = 0
+
+    /** The page shown, for the live view's title bar. */
+    var url by mutableStateOf("")
+        private set
+    var title by mutableStateOf("")
+        private set
+
+    /** The user has the live view open (they may be passing a check, or just watching). */
+    var shown by mutableStateOf(false)
+
+    fun init(context: Context) {
+        app = context.applicationContext
+    }
+
+    fun element(n: Int) = elements[n]
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun view(): WebView = web ?: WebView(MutableContextWrapper(app).also { wrapper = it }).apply {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                loads++
+                this@Browser.url = url
+                this@Browser.title = view.title.orEmpty()
+            }
+
+            // Links that leave the web (intent:, mailto:, market:) stay unopened.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                request.url.scheme !in setOf("http", "https")
+        }
+        web = this
+        offscreen()
+    }
+
+    /** Lays the page out as a phone screen while nothing shows it, so scripts and layout run as usual. */
+    private fun WebView.offscreen() {
+        if (parent != null) return
+        val m = resources.displayMetrics
+        val w = minOf(m.widthPixels, m.heightPixels)
+        val h = maxOf(m.widthPixels, m.heightPixels)
+        measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        layout(0, 0, w, h)
+    }
+
+    /** For the live view: the WebView, moved into the user's screen. */
+    fun attach(context: Context): WebView {
+        val v = view()
+        (v.parent as? ViewGroup)?.removeView(v)
+        wrapper?.baseContext = context
+        return v
+    }
+
+    fun detach() {
+        val v = web ?: return
+        (v.parent as? ViewGroup)?.removeView(v)
+        wrapper?.baseContext = app
+        v.offscreen()
+    }
+
+    /** Opens a page and reads it once it settles. */
+    suspend fun open(url: String): Page = withContext(Dispatchers.Main) {
+        val v = view()
+        val before = loads
+        v.loadUrl(url)
+        settle(before)
+        read()
+    }
+
+    /** Clicks a numbered link or button, and reads what follows. */
+    suspend fun click(n: Int): Page = withContext(Dispatchers.Main) {
+        val v = view()
+        val before = loads
+        val ok = js(v, "(function(){var e=document.querySelector('[data-llama=\"$n\"]');if(!e)return false;e.scrollIntoView({block:'center'});e.click();return true})()")
+        if (ok != "true") throw IllegalStateException("there is no [$n] on the page any more: read it again")
+        settle(before, navigation = false)
+        read()
+    }
+
+    /** Types into a numbered field (and presses Enter, or submits its form), and reads what follows. */
+    suspend fun type(n: Int, text: String, submit: Boolean): Page = withContext(Dispatchers.Main) {
+        val v = view()
+        val before = loads
+        val script = """(function(){
+var e=document.querySelector('[data-llama="$n"]');if(!e)return false;
+e.focus();
+var proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+var set=Object.getOwnPropertyDescriptor(proto,'value');if(set&&set.set)set.set.call(e,${JSONObject.quote(text)});else e.value=${JSONObject.quote(text)};
+e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));
+if($submit){
+var k={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true};
+e.dispatchEvent(new KeyboardEvent('keydown',k));e.dispatchEvent(new KeyboardEvent('keypress',k));e.dispatchEvent(new KeyboardEvent('keyup',k));
+if(e.form){if(e.form.requestSubmit)e.form.requestSubmit();else e.form.submit();}
+}
+return true})()"""
+        if (js(v, script) != "true") throw IllegalStateException("there is no field [$n] on the page any more: read it again")
+        settle(before, navigation = false)
+        read()
+    }
+
+    /** The visible part of the page, as a JPEG data URL for the vision model (and the card). */
+    suspend fun screenshot(): String = withContext(Dispatchers.Main) {
+        val v = web ?: throw IllegalStateException("no page is open")
+        val bitmap = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bitmap))
+        val scaled = Bitmap.createScaledBitmap(bitmap, v.width * 720 / maxOf(v.width, 1), v.height * 720 / maxOf(v.width, 1), true)
+        val out = ByteArrayOutputStream()
+        withContext(Dispatchers.Default) { scaled.compress(Bitmap.CompressFormat.JPEG, 80, out) }
+        "data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    class Page(val url: String, val title: String, val text: String, val check: Boolean)
+
+    /**
+     * Waits for the page to load and its text to stop changing (scripts filling it in). A browser check
+     * ("Just a moment…") usually passes by itself within seconds; it gets longer to.
+     */
+    private suspend fun settle(loadsBefore: Int, navigation: Boolean = true) {
+        val v = view()
+        // A click may or may not navigate: give it a moment to start.
+        withTimeoutOrNull(if (navigation) 20_000 else 1_500) { while (loads == loadsBefore) delay(200) }
+        withTimeoutOrNull(25_000) {
+            var last = -1
+            var steady = 0
+            while (steady < 2) {
+                delay(600)
+                val state = JSONObject(js(v, "JSON.stringify({r:document.readyState,n:(document.body&&document.body.innerText||'').length,c:$CHECK.test(document.title)})").unquote())
+                val n = state.optInt("n")
+                steady = if (state.optString("r") == "complete" && n == last && !state.optBoolean("c")) steady + 1 else 0
+                last = n
+            }
+        }
+    }
+
+    private suspend fun read(): Page {
+        val v = view()
+        val j = JSONObject(js(v, EXTRACT).unquote())
+        val els = j.optJSONArray("els") ?: JSONArray()
+        elements = (0 until els.length()).associate { i ->
+            val e = els.getJSONObject(i)
+            e.getInt("n") to Element(e.optString("k"), e.optString("l"), e.optString("h").takeIf { it.isNotBlank() })
+        }
+        url = j.optString("url")
+        title = j.optString("title")
+        return Page(url, title, j.optString("text"), j.optBoolean("check"))
+    }
+
+    private suspend fun js(v: WebView, script: String): String = suspendCancellableCoroutine { cont ->
+        v.evaluateJavascript(script) { cont.resume(it ?: "null") }
+    }
+
+    /** evaluateJavascript gives results as JSON: a string comes back quoted. */
+    private fun String.unquote(): String = if (startsWith("\"")) JSONArray("[$this]").getString(0) else this
+
+    private const val CHECK = "/just a moment|attention required|verify you are human|checking your browser|un instant/i"
+
+    /**
+     * The page as text for the model: the main content (`<main>`, `<article>`) when it has some, else the
+     * page without its menus, header, footer and blocks that are nearly all links. Links, buttons and
+     * fields get [numbers]; in the left-out parts only the fields do (a shop's search box sits in its header).
+     */
+    private val EXTRACT = """(function(){
+var SKIP='script,style,noscript,svg,template,iframe,canvas';
+var CHROME='nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=menu],[role=menubar],[aria-hidden=true],dialog:not([open])';
+document.querySelectorAll('[data-llama]').forEach(function(e){e.removeAttribute('data-llama')});
+var n=0,out=[],els=[];
+function vis(e){var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>0||r.height>0||s.display==='contents'}
+function dense(e){var t=(e.innerText||'').length;if(t<300)return false;var a=e.querySelectorAll('a'),l=0;if(a.length<15)return false;a.forEach(function(x){l+=(x.innerText||'').length});return l/t>0.75}
+function label(e){return((e.innerText||e.value||e.getAttribute('aria-label')||e.title||e.placeholder||e.alt||'')+'').replace(/\s+/g,' ').trim().slice(0,80)}
+function number(c,kind){n++;c.setAttribute('data-llama',n);els.push({n:n,k:kind,l:label(c),h:c.tagName==='A'?c.href:''});return n}
+function field(c){var t=c.tagName==='SELECT'?'choice':c.tagName==='TEXTAREA'?'text box':(c.type||'text')+' field';
+ if(c.type==='submit'||c.type==='button'){out.push(' ['+number(c,'button')+': '+label(c)+'] ');return}
+ var k=number(c,'field');var d=c.placeholder||c.getAttribute('aria-label')||c.name||'';
+ var v=c.tagName==='SELECT'?(c.options[c.selectedIndex]||{}).text:c.value;
+ out.push(' ['+k+': '+t+(d?' “'+d+'”':'')+(v?' = '+v:'')+'] ')}
+var main=document.querySelector('main,[role=main],article');
+var root=main&&(main.innerText||'').trim().length>400?main:document.body;
+function walk(e,chrome){
+ for(var c=e.firstChild;c;c=c.nextSibling){
+  if(c.nodeType===3){if(!chrome){var t=c.textContent.replace(/\s+/g,' ');if(t.trim())out.push(t)}continue}
+  if(c.nodeType!==1||c.matches(SKIP)||!vis(c))continue;
+  var tag=c.tagName;
+  if(/^(INPUT|SELECT|TEXTAREA)$/.test(tag)){if(c.type!=='hidden')field(c);continue}
+  var ch=chrome||(root===document.body&&(c.matches(CHROME)||dense(c)));
+  if(ch){walk(c,true);continue}
+  var block=/^(P|DIV|LI|H[1-6]|TR|SECTION|ARTICLE|UL|OL|TABLE|BR|DD|DT|FORM|FIGURE|BLOCKQUOTE|PRE)$/.test(tag);
+  if(block)out.push('\n');
+  if(/^H[1-6]$/.test(tag))out.push('#'.repeat(+tag[1])+' ');
+  if(tag==='IMG'&&c.alt)out.push('[image: '+c.alt.trim()+'] ');
+  if(tag==='A'&&c.href&&/^https?:/.test(c.href))out.push('['+number(c,'link')+'] ');
+  else if(tag==='BUTTON'||c.getAttribute('role')==='button'){out.push('['+number(c,'button')+': ');walk(c,false);out.push('] ');continue}
+  walk(c,false);
+  if(block)out.push('\n');
+  if(tag==='TD'||tag==='TH')out.push(' | ');
+ }
+}
+walk(root,false);
+var text=out.join('').replace(/[ \t ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+return JSON.stringify({url:location.href,title:document.title,text:text,els:els,check:$CHECK.test(document.title)});
+})()"""
+}

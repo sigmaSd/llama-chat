@@ -40,6 +40,7 @@ object History {
         val json = JSONObject()
             .put("id", c.id)
             .put("task", c.task.name)
+            .put("name", c.name)
             .put("messages", JSONArray().apply {
                 c.messages.forEach { m ->
                     put(
@@ -52,6 +53,7 @@ object History {
                             .put("stats", m.stats?.let { JSONArray(listOf(it.perSecond, it.cached, it.prompt, it.predicted)) })
                             .put("images", JSONArray(m.images))
                             .put("toolCallId", m.toolCallId)
+                            .put("auto", m.auto)
                             .put("toolCalls", JSONArray().apply {
                                 m.toolCalls.forEach {
                                     put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result))
@@ -78,6 +80,7 @@ object History {
         val task = runCatching { Task.valueOf(j.getString("task")) }.getOrDefault(Task.Chat)
         Conversation(task, id).apply {
             persist = true
+            name = j.optString("name").takeIf { j.has("name") && !j.isNull("name") && it.isNotBlank() }
             val a = j.getJSONArray("messages")
             for (i in 0 until a.length()) {
                 val m = a.getJSONObject(i)
@@ -88,6 +91,7 @@ object History {
                     imgs,
                     m.optString("shown").takeIf { m.has("shown") && !m.isNull("shown") },
                     m.optString("toolCallId").takeIf { m.has("toolCallId") && !m.isNull("toolCallId") },
+                    m.optBoolean("auto"),
                 ).apply {
                     m.optJSONArray("toolCalls")?.let { calls ->
                         for (k in 0 until calls.length()) {

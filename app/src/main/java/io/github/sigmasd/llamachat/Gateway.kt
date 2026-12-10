@@ -173,22 +173,65 @@ object Gateway {
         return GatewayError("${code}: ${message?.takeIf { it.isNotBlank() } ?: text.take(300)}")
     }
 
-    /** Fetches a web page's text, for a shared link. */
-    suspend fun pageText(url: String): Pair<String, String>? = withContext(Dispatchers.IO) {
-        try {
-            val r = http.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android)").build()).execute()
-            r.use {
-                val type = it.header("content-type").orEmpty()
-                if (!it.isSuccessful || !(type.contains("html") || type.startsWith("text/") || type.contains("json"))) return@withContext null
-                val raw = it.body!!.string().take(2_000_000)
-                if (!type.contains("html")) return@withContext "" to raw.take(MAX_DOC)
-                val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(raw)?.groupValues?.get(1)?.let(::htmlToText).orEmpty()
-                val body = raw.replace(Regex("(?is)<(script|style|noscript|svg|head|nav|footer|form)\\b.*?</\\1>"), " ")
-                title to htmlToText(body).take(MAX_DOC)
+    /** A page's text: [blocked] when the site answered with a browser check or an error instead. */
+    class Fetched(val title: String, val text: String, val blocked: Boolean = false)
+
+    /**
+     * Fetches a page and keeps its main text: `<main>` or `<article>` when there is one, without the
+     * header, menus, footer and lists that are nearly all links (a shop's category menu would otherwise
+     * fill the model's share of the page before the products).
+     */
+    suspend fun fetch(url: String): Fetched = withContext(Dispatchers.IO) {
+        val r = http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build()).execute()
+        r.use {
+            val type = it.header("content-type").orEmpty()
+            val raw = it.body!!.string().take(3_000_000)
+            val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(raw)?.groupValues?.get(1)?.let(::htmlToText).orEmpty()
+            if (CHECK.containsMatchIn(title) || it.code in setOf(403, 429, 503)) return@withContext Fetched(title, "", blocked = true)
+            if (!it.isSuccessful) throw GatewayError("the page answered ${it.code}")
+            if (!(type.contains("html") || type.startsWith("text/") || type.contains("json") || type.contains("xml"))) {
+                throw GatewayError("it isn't a web page (${type.substringBefore(';').ifBlank { "unknown type" }})")
             }
-        } catch (_: Exception) {
-            null
+            if (!type.contains("html")) return@withContext Fetched("", raw.take(MAX_PAGE))
+            val text = htmlToText(mainPart(raw)).take(MAX_PAGE)
+            // Little text and a page of scripts: it's built in the browser.
+            val scripted = text.length < 500 && (Regex("(?i)<script").findAll(raw).count() > 5 || raw.contains("__NEXT_DATA__") || raw.contains("id=\"root\""))
+            Fetched(title, text, blocked = scripted)
         }
+    }
+
+    private fun mainPart(html: String): String {
+        var h = html.replace(Regex("(?is)<(script|style|noscript|svg|head|template)\\b.*?</\\1>"), " ")
+        fun region(tag: String): String? {
+            val open = Regex("(?i)<$tag\\b[^>]*>").find(h) ?: return null
+            val close = h.lastIndexOf("</$tag>", ignoreCase = true).takeIf { it > open.range.last } ?: return null
+            return h.substring(open.range.last + 1, close).takeIf { htmlToText(it).length > 400 }
+        }
+        h = region("main") ?: region("article") ?: h
+        h = h.replace(Regex("(?is)<(nav|header|footer|aside)\\b.*?</\\1>"), " ")
+        // Innermost lists that are nearly all links (menus, category trees, footers' link farms).
+        val list = Regex("(?is)<(ul|ol)\\b[^>]*>((?:(?!<(?:ul|ol)\\b).)*?)</\\1>")
+        repeat(4) {
+            h = h.replace(list) { m ->
+                val inner = m.groupValues[2]
+                val links = Regex("(?is)<a\\b[^>]*>(.*?)</a>").findAll(inner).toList()
+                val all = htmlToText(inner).length
+                val linked = links.sumOf { htmlToText(it.groupValues[1]).length }
+                if (links.size >= 12 && all > 0 && linked * 4 >= all * 3) " " else m.value.replace("<${m.groupValues[1]}", "<x${m.groupValues[1]}").replace("</${m.groupValues[1]}>", "</x${m.groupValues[1]}>")
+            }
+        }
+        return h
+    }
+
+    /**
+     * A page's text for a shared link: fetched, or read in the browser when the site needs one (a check
+     * or a page built by scripts).
+     */
+    suspend fun pageText(url: String): Pair<String, String>? = try {
+        val f = fetch(url)
+        if (!f.blocked) f.title to f.text.take(MAX_DOC) else Browser.open(url).takeIf { !it.check }?.let { it.title to it.text.take(MAX_DOC) }
+    } catch (_: Exception) {
+        null
     }
 
     /** Speech to text on the server (`/audio/transcriptions`; llamatop runs Cohere Transcribe): a WAV recording in, its text out. */
@@ -212,7 +255,7 @@ object Gateway {
         val r = http.newCall(
             Request.Builder()
                 .url("https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(query, "UTF-8"))
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36")
+                .header("User-Agent", USER_AGENT)
                 .build(),
         ).execute()
         val html = r.use {
@@ -259,6 +302,14 @@ object Gateway {
 
 /** The most text a document or page adds to a prompt. */
 const val MAX_DOC = 60_000
+
+/** The most of a page kept (the model reads it in parts). */
+const val MAX_PAGE = 400_000
+
+/** Titles of the pages sites show instead while they check for a browser. */
+val CHECK = Regex("(?i)just a moment|attention required|verify you are human|checking your browser|un instant")
+
+const val USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36"
 
 private fun JSONObject.optStringOrNull(key: String): String? =
     if (has(key) && !isNull(key)) getString(key).takeIf { it.isNotEmpty() } else null

@@ -117,20 +117,34 @@ class ChatModel : ViewModel() {
 private fun newChat() = Conversation(Task.Chat).apply { persist = true }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** A chat to open (a scheduled task's notification). */
+        const val EXTRA_CHAT = "chat"
+    }
+
     private val vm: ChatModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         takeHandoff()
+        openChat()
         Models.load()
-        setContent { AppTheme { Main(vm) } }
+        setContent { AppTheme { Main(vm); BrowserView() } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         takeHandoff()
+        openChat()
+    }
+
+    private fun openChat() {
+        intent.getStringExtra(EXTRA_CHAT)?.let {
+            intent.removeExtra(EXTRA_CHAT)
+            vm.open(it)
+        }
     }
 
     private fun takeHandoff() {
@@ -268,7 +282,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit) {
                     )
                 }
             } else {
-                val list = c.messages.filter { it.role != Role.Tool }
+                val list = c.messages.filter { it.role != Role.Tool && !it.auto }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     reverseLayout = true,
@@ -606,6 +620,9 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     color = MaterialTheme.colorScheme.outline,
                 )
             }
+
+            HorizontalDivider()
+            SchedulesSection()
 
             HorizontalDivider()
             Text("Web search", style = MaterialTheme.typography.titleMedium)

@@ -270,7 +270,7 @@ class QuickActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         vm.start(this, intent)
-        setContent { AppTheme { Sheet(vm, this) } }
+        setContent { AppTheme { Sheet(vm, this); BrowserView() } }
     }
 
     override fun onDestroy() {
@@ -347,7 +347,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                 }
                 Source(vm)
 
-                val list = c.messages.filter { it.role != Role.Tool }
+                val list = c.messages.filter { it.role != Role.Tool && !it.auto }
                 // The selected text is shown above; its message would only repeat it.
                 val shown = if (vm.task in listOf(Task.Rewrite, Task.Translate, Task.Explain)) list.drop(1) else list
                 if (shown.isNotEmpty()) {
