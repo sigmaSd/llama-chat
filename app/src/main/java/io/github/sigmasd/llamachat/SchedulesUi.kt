@@ -128,7 +128,11 @@ private fun RemindersSection(askNotifications: () -> Unit) {
         )
     }
     val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
-    Schedules.reminders.sortedBy { it.at }.forEach { r ->
+    // A month of prayer times is 60 rows: the next few show, the rest on demand.
+    var all by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    val sorted = Schedules.reminders.sortedBy { it.at }
+    (if (all) sorted else sorted.take(5)).forEach { r ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(r.text, style = MaterialTheme.typography.bodyLarge)
@@ -136,6 +140,20 @@ private fun RemindersSection(askNotifications: () -> Unit) {
             }
             IconButton(onClick = { Schedules.dismissReminder(r.id) }) { Ic(R.drawable.ic_delete, "Remove") }
         }
+    }
+    if (sorted.size > 5) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(if (all) "Show fewer" else "Show all ${sorted.size}") { all = !all }
+            Pill("Delete all") { clearing = true }
+        }
+    }
+    if (clearing) {
+        AlertDialog(
+            onDismissRequest = { clearing = false },
+            title = { Text("Delete all ${sorted.size} reminders?") },
+            confirmButton = { TextButton(onClick = { sorted.forEach { Schedules.dismissReminder(it.id) }; clearing = false }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
+        )
     }
     OutlinedButton(onClick = { askNotifications(); adding = true }) { Text("Add a reminder") }
     if (adding) ReminderEditor { text, at, alarm ->
@@ -281,12 +299,14 @@ private val EXAMPLES = listOf(
 private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
     var prompt by remember { mutableStateOf(start.prompt) }
     var days by remember { mutableStateOf(start.days) }
+    // Once a month on this day; 0 for the days of the week.
+    var monthDay by remember { mutableStateOf(start.monthDay) }
     val time = rememberTimePickerState(start.hour, start.minute, is24Hour = true)
     AlertDialog(
         onDismissRequest = { onDone(null) },
         confirmButton = {
             TextButton(enabled = prompt.isNotBlank(), onClick = {
-                onDone(start.copy(prompt = prompt.trim(), hour = time.hour, minute = time.minute, days = days, enabled = true))
+                onDone(start.copy(prompt = prompt.trim(), hour = time.hour, minute = time.minute, days = if (monthDay > 0) emptySet() else days, monthDay = monthDay, enabled = true))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
@@ -295,7 +315,7 @@ private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Request") },
-                    placeholder = { Text("The weather today and my calendar") }, minLines = 2,
+                    placeholder = { Text("The weather today and my calendar") }, minLines = 2, maxLines = 8,
                 )
                 if (prompt.isEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -303,7 +323,17 @@ private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
                     }
                 }
                 TimeInput(time)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(monthDay == 0, { monthDay = 0 }, label = { Text("Weekly") })
+                    FilterChip(monthDay > 0, { if (monthDay == 0) monthDay = 1 }, label = { Text("Monthly") })
+                }
+                if (monthDay > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(onClick = { monthDay = if (monthDay <= 1) 28 else monthDay - 1 }) { Text("−", style = MaterialTheme.typography.titleLarge) }
+                        Text("On the ${ordinal(monthDay)}", style = MaterialTheme.typography.titleMedium)
+                        IconButton(onClick = { monthDay = if (monthDay >= 28) 1 else monthDay + 1 }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                    }
+                } else Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DAY_NAMES.forEachIndexed { i, d ->
                         val day = i + 1
                         FilterChip(

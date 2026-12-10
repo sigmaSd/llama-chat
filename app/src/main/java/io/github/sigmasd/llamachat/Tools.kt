@@ -188,7 +188,8 @@ object Tools {
                 JSONObject()
                     .put("prompt", p("string", "The request, written to stand on its own"))
                     .put("time", p("string", "HH:MM, 24-hour"))
-                    .put("days", JSONObject().put("type", "array").put("description", "Optional: only on these days").put("items", JSONObject().put("type", "string").put("enum", JSONArray(DAY_NAMES)))),
+                    .put("days", JSONObject().put("type", "array").put("description", "Optional: only on these days").put("items", JSONObject().put("type", "string").put("enum", JSONArray(DAY_NAMES))))
+                    .put("day_of_month", p("integer", "Optional: run once a month, on this day (1 to 28), instead of every day")),
                 listOf("prompt", "time"),
             ),
         )
@@ -196,10 +197,15 @@ object Tools {
         put(fn("delete_scheduled_task", "Delete a scheduled task (the user confirms).", JSONObject().put("id", p("string", "Its id, from list_scheduled_tasks")), listOf("id")))
         put(
             fn(
-                "remind", "Show the user a reminder notification at a time (no calendar event).",
+                "remind", "Show the user reminder notifications at times (no calendar event). Several at once (a month of prayer times): list them all in reminders, in one call.",
                 JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM"))
-                    .put("alarm", p("boolean", "Ring like an alarm until dismissed (to wake up, a prayer time, anything not to miss); default false")),
-                listOf("text", "at"),
+                    .put("alarm", p("boolean", "Ring like an alarm until dismissed (to wake up, a prayer time, anything not to miss); default false"))
+                    .put(
+                        "reminders",
+                        JSONObject().put("type", "array").put("description", "Instead of text and at: many reminders, up to 100")
+                            .put("items", JSONObject().put("type", "object").put("properties", JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM"))).put("required", JSONArray(listOf("text", "at")))),
+                    ),
+                emptyList(),
             ),
         )
         put(fn("read_calendar", "The user's calendar events for the coming days.", JSONObject().put("days", p("integer", "How many days ahead (default 7)")), emptyList()))
@@ -291,7 +297,13 @@ object Tools {
             "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
             "schedule_task" -> schedule(a)?.let { "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
-            "remind" -> "Remind “${a.optString("text")}” · ${a.optString("at").replace('T', ' ')}" + if (a.optBoolean("alarm")) " · rings" else ""
+            "remind" -> reminders(a).let { list ->
+                when {
+                    list.size > 1 -> "${list.size} reminders, ${list.first().second.replace('T', ' ')} to ${list.last().second.replace('T', ' ')}: " +
+                        list.map { it.first }.distinct().take(2).joinToString(", ") { "“$it”" }
+                    else -> "Remind “${list.firstOrNull()?.first.orEmpty()}” · ${list.firstOrNull()?.second.orEmpty().replace('T', ' ')}"
+                } + if (a.optBoolean("alarm")) " · rings" else ""
+            }
             "list_scheduled_tasks" -> "Scheduled tasks"
             "delete_scheduled_task" -> "Delete " + (Schedules.list.firstOrNull { it.id == a.optString("id") }?.let { "${it.whenText}: “${it.title}”" } ?: "scheduled task ${a.optString("id")}")
             "read_calendar" -> if (call.state == ToolCall.State.Confirm) "Let the model read your calendar" else "Calendar"
@@ -503,11 +515,17 @@ object Tools {
                 Schedules.remove(s.id)
                 "Deleted: ${s.whenText}: ${s.title}"
             }
-            "remind" -> {
-                val (at, _) = time(a.optString("at"))
-                if (at < System.currentTimeMillis()) throw IllegalStateException("that time has passed")
-                Schedules.remind(a.optString("text"), at, a.optBoolean("alarm"))
-                (if (a.optBoolean("alarm")) "The reminder will ring at" else "The reminder will show at") + " ${a.optString("at").replace('T', ' ')}."
+            "remind" -> withContext(Dispatchers.Main) {
+                val list = reminders(a).ifEmpty { throw IllegalStateException("give text and at, or reminders") }
+                val now = System.currentTimeMillis()
+                val times = list.map { (text, at) -> Triple(text, at, runCatching { time(at).first }.getOrNull() ?: throw IllegalStateException("“$at” isn't a YYYY-MM-DDTHH:MM time")) }
+                val future = times.filter { it.third > now }
+                if (future.isEmpty()) throw IllegalStateException(if (times.size == 1) "that time has passed" else "all those times have passed")
+                future.forEach { Schedules.remind(it.first, it.third, a.optBoolean("alarm")) }
+                val how = if (a.optBoolean("alarm")) "ring" else "show"
+                (if (future.size == 1) "The reminder will $how at ${future[0].second.replace('T', ' ')}." else "${future.size} reminders will $how, from ${future.first().second.replace('T', ' ')} to ${future.last().second.replace('T', ' ')}.") +
+                    (if (future.size < times.size) " ${times.size - future.size} had passed and were skipped." else "") +
+                    " The user sees them on the Reminders screen."
             }
             "read_calendar" -> {
                 if (!granted(Manifest.permission.READ_CALENDAR)) throw IllegalStateException("the user didn't allow the calendar")
@@ -599,7 +617,8 @@ object Tools {
         if (h !in 0..23 || m !in 0..59) return null
         val d = a.optJSONArray("days")
         val days = if (d == null) emptySet() else (0 until d.length()).mapNotNull { DAY_NAMES.indexOf(d.getString(it).take(3).lowercase()).takeIf { i -> i >= 0 }?.plus(1) }.toSet()
-        return Schedule(java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, days)
+        val month = a.optInt("day_of_month").takeIf { it in 1..31 }?.coerceAtMost(28) ?: 0
+        return Schedule(java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, if (month > 0) emptySet() else days, monthDay = month)
     }
 
     private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").removePrefix("www.").take(60)
@@ -659,6 +678,14 @@ object Tools {
     }.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
     /** "2026-12-10T07:30" or "2026-12-10" → epoch millis, and whether it's a whole day. */
+    /** A remind call's reminders: its list, or its one text and time (text, YYYY-MM-DDTHH:MM). */
+    private fun reminders(a: JSONObject): List<Pair<String, String>> {
+        val many = a.optJSONArray("reminders")?.let { arr ->
+            (0 until minOf(arr.length(), 100)).mapNotNull { i -> arr.optJSONObject(i)?.let { it.optString("text") to it.optString("at") } }
+        }.orEmpty()
+        return (many.ifEmpty { listOf(a.optString("text") to a.optString("at")) }).filter { it.second.isNotBlank() }.sortedBy { it.second }
+    }
+
     private fun time(s: String): Pair<Long, Boolean> {
         val zone = ZoneId.systemDefault()
         return if (s.length <= 10) {

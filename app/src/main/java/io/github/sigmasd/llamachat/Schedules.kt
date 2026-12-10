@@ -40,6 +40,8 @@ data class Schedule(
     val enabled: Boolean = true,
     /** When it last ran to its end (or was set up): a time missed since then still runs that day. */
     val lastRun: Long = 0,
+    /** Once a month on this day (1 to 28) instead of on [days]; 0 for not monthly. */
+    val monthDay: Int = 0,
 ) {
     /** The request's start, cut at a word. */
     val title: String
@@ -47,10 +49,14 @@ data class Schedule(
 
     /** "Every day at 07:00", "Mon Fri at 18:30". */
     val whenText: String
-        get() = (if (days.isEmpty() || days.size == 7) "Every day" else days.sorted().joinToString(" ") { DAY_NAMES[it - 1].replaceFirstChar(Char::uppercase) }) +
+        get() = if (monthDay > 0) "Every month on the ${ordinal(monthDay)} at %02d:%02d".format(hour, minute) else (if (days.isEmpty() || days.size == 7) "Every day" else days.sorted().joinToString(" ") { DAY_NAMES[it - 1].replaceFirstChar(Char::uppercase) }) +
             " at %02d:%02d".format(hour, minute)
 
     fun next(after: LocalDateTime = LocalDateTime.now()): LocalDateTime {
+        if (monthDay > 0) {
+            val t = due(after)
+            return if (t.isAfter(after)) t else due(after.plusMonths(1))
+        }
         var t = after.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
         if (!t.isAfter(after)) t = t.plusDays(1)
         while (days.isNotEmpty() && t.dayOfWeek.value !in days) t = t.plusDays(1)
@@ -59,11 +65,21 @@ data class Schedule(
 
     /** Today's time if it has passed without a run (the phone was off, or Android didn't let it run). */
     fun missed(now: LocalDateTime = LocalDateTime.now()): Boolean {
-        if (!enabled || days.isNotEmpty() && now.dayOfWeek.value !in days) return false
-        val due = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+        if (!enabled) return false
+        // A monthly run still counts for a week (it prepares the month); a daily one for its day.
+        val due = if (monthDay > 0) due(now).takeIf { !now.isAfter(it.plusDays(7)) } ?: return false
+        else if (days.isNotEmpty() && now.dayOfWeek.value !in days) return false
+        else now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
         return !due.isAfter(now) && lastRun < due.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
+
+    /** This month's time, for a monthly task. */
+    private fun due(month: LocalDateTime): LocalDateTime =
+        month.withDayOfMonth(monthDay.coerceAtMost(month.toLocalDate().lengthOfMonth())).withHour(hour).withMinute(minute).withSecond(0).withNano(0)
 }
+
+/** 1st, 2nd, 3rd, 4th… */
+fun ordinal(n: Int) = "$n" + if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
 
 /** A note to show at a time (no calendar needed). */
 data class Reminder(val id: String, val text: String, val at: Long, /** Rings like an alarm until dismissed. */ val alarm: Boolean = false)
@@ -93,7 +109,7 @@ object Schedules {
                 for (i in 0 until a.length()) {
                     val s = a.getJSONObject(i)
                     val d = s.optJSONArray("days") ?: JSONArray()
-                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()))
+                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()), s.optInt("monthDay"))
                 }
             }
             j.optJSONArray("reminders")?.let { a ->
@@ -126,7 +142,7 @@ object Schedules {
         val j = JSONObject()
             .put("schedules", JSONArray().apply {
                 list.forEach { s ->
-                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun))
+                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay))
                 }
             })
             .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm)) } })
