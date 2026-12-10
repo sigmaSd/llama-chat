@@ -11,13 +11,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Patterns
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -118,6 +121,11 @@ class QuickModel : ViewModel() {
     var prepareError by mutableStateOf<String?>(null)
         private set
     private var handedOff = false
+
+    /** The assistant: the screen goes with the next message only when the user adds it ("Ask about screen"). */
+    var withScreen by mutableStateOf(false)
+    var screenSent by mutableStateOf(false)
+        private set
     private var started = false
 
     fun start(context: Context, intent: Intent) {
@@ -209,9 +217,18 @@ class QuickModel : ViewModel() {
             conversation.send(Msg(Role.User, "<text>\n$source\n</text>\n\n$q", images, shown = q))
             return
         }
-        if (conversation.messages.isNotEmpty() || task !in listOf(Task.Share, Task.Assist)) {
+        val withShared = when (task) {
+            Task.Share -> conversation.messages.isEmpty()
+            Task.Assist -> withScreen && !screenSent
+            else -> false
+        }
+        if (!withShared) {
             if (r.isNotEmpty() || images.isNotEmpty()) conversation.send(Msg(Role.User, r, images))
             return
+        }
+        if (task == Task.Assist) {
+            screenSent = true
+            withScreen = false
         }
         viewModelScope.launch {
             val m = if (task == Task.Share) shareMessage(r) else assistMessage(r)
@@ -290,17 +307,21 @@ class QuickActivity : ComponentActivity() {
     }
 
     fun copy(text: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(vm.task.title, text))
-        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Llama Chat", text))
     }
 
+    /** The full app: with this chat when there is one. */
     fun openInChat() {
-        vm.handOff()
+        if (vm.conversation.messages.isNotEmpty()) vm.handOff()
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
     }
 }
 
+/**
+ * A card floating at the bottom, like the phone's own assistant: the selected or shared text (if any), the
+ * answers, one-tap requests, and the message box. A tap outside closes it; the corner button opens the app.
+ */
 @Composable
 private fun Sheet(vm: QuickModel, activity: QuickActivity) {
     val c = vm.conversation
@@ -322,37 +343,20 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.25f))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { activity.finish() }
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
-            Modifier.fillMaxWidth().heightIn(max = maxHeight),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            Modifier.padding(8.dp).fillMaxWidth().heightIn(max = maxHeight),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.background,
+            shadowElevation = 8.dp,
         ) {
-            Column(
-                Modifier.navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    Modifier
-                        .padding(top = 10.dp)
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(MaterialTheme.colorScheme.outlineVariant),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        vm.task.title,
-                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
-                        modifier = Modifier.weight(1f).padding(start = 4.dp),
-                    )
-                    ContextRing(c)
-                    IconButton(onClick = { activity.finish() }) { Ic(R.drawable.ic_close, "Close") }
-                }
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Source(vm)
 
                 val list = c.messages.filter { it.role != Role.Tool && !it.auto }
@@ -363,7 +367,11 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     LaunchedEffect(list.size, list.lastOrNull()?.content?.length, list.lastOrNull()?.reasoning?.length) {
                         listState.scrollToItem(maxOf(0, shown.size - 1), Int.MAX_VALUE)
                     }
-                    LazyColumn(Modifier.weight(1f, fill = false), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(
+                        Modifier.weight(1f, fill = false).padding(horizontal = 4.dp),
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         // Rewrite and Translate show exactly what Replace and Copy will give.
                         val plain = vm.task == Task.Rewrite || vm.task == Task.Translate
                         items(shown) { m ->
@@ -378,22 +386,35 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     }
                 }
 
-                if (c.messages.isEmpty()) Starters(vm, s.translateTo)
-                Actions(vm, activity)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (vm.task == Task.Assist) ScreenChips(vm, s.translateTo)
+                        if (c.messages.isEmpty()) Starters(vm, s.translateTo) else Actions(vm, activity)
+                    }
+                    IconButton(onClick = activity::openInChat) { Ic(R.drawable.ic_open_in_full, "Open in Llama Chat") }
+                }
+
                 Composer(
                     text = text,
                     onText = { text = it },
                     busy = c.busy,
                     onSend = { vm.ask(text, attach.take()); text = "" },
-                    canSendEmpty = attach.images.isNotEmpty(),
+                    canSendEmpty = attach.images.isNotEmpty() || vm.withScreen,
                     notice = contextWarning(c, text, attach.images.size),
-                    attachments = { AttachmentRow(attach) },
+                    attachments = {
+                        ScreenAttachment(vm)
+                        AttachmentRow(attach)
+                    },
                     onStop = c::stop,
                     voice = voice,
                     placeholder = when {
                         c.messages.isNotEmpty() -> "Ask a follow-up"
-                        vm.task == Task.Assist -> "Ask about the screen"
-                        vm.task == Task.Chat -> "Ask anything"
+                        vm.task == Task.Assist && vm.withScreen -> "Ask about the screen"
+                        vm.task == Task.Assist || vm.task == Task.Chat -> "Ask Llama Chat"
                         else -> "Ask about it"
                     },
                     tools = {
@@ -406,6 +427,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
     }
 }
 
+/** The selected text, or what was shared (the assistant and a quick question have nothing here). */
 @Composable
 private fun Source(vm: QuickModel) {
     val muted = MaterialTheme.colorScheme.outline
@@ -417,18 +439,7 @@ private fun Source(vm: QuickModel) {
                 maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = muted,
             )
         }
-        Task.Assist -> {
-            val sc by ScreenContext.state.collectAsState()
-            val parts = buildList {
-                if (sc.app.isNotEmpty()) add(sc.app)
-                if (sc.text.isNotEmpty()) add("screen text")
-                if (sc.screenshot != null) add("screenshot")
-                if (!sc.complete) add("reading the screen…")
-                if (sc.complete && sc.text.isEmpty() && sc.screenshot == null) add("no screen context (turn it on in the assistant settings)")
-            }
-            Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2)
-        }
-        else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Task.Share -> Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (vm.preparing) CircularProgressIndicator(Modifier.heightIn(max = 16.dp), strokeWidth = 2.dp)
             Text(
                 if (vm.preparing) "Reading…" else vm.shared.label,
@@ -436,53 +447,99 @@ private fun Source(vm: QuickModel) {
             )
             vm.prepareError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
+        else -> {}
+    }
+}
+
+/**
+ * The assistant's screen: "Ask about screen" adds it to the next message (nothing from the screen is sent
+ * before that); once added, quick requests about it.
+ */
+@Composable
+private fun ScreenChips(vm: QuickModel, lang: String) {
+    if (vm.screenSent || vm.conversation.busy) return
+    val sc by ScreenContext.state.collectAsState()
+    if (!vm.withScreen) {
+        if (sc.complete && sc.text.isEmpty() && sc.screenshot == null) {
+            Text(
+                "To ask about the screen, turn on screen context in the assistant settings",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+            )
+        } else {
+            Pill("Ask about screen") { vm.withScreen = true }
+        }
+        return
+    }
+    listOf(
+        "What's this?" to "",
+        "Summarize" to "Summarize what's on the screen.",
+        "Translate" to "Translate what's on the screen into $lang.",
+        "Draft a reply" to "Draft a reply to the latest message on the screen.",
+    ).forEach { (label, request) -> Pill(label) { vm.ask(request) } }
+}
+
+/** The screen, once added: its screenshot (or a note when there's only its text); a tap takes it off. */
+@Composable
+private fun ScreenAttachment(vm: QuickModel) {
+    if (vm.task != Task.Assist || !vm.withScreen) return
+    val sc by ScreenContext.state.collectAsState()
+    val shot = remember(sc.screenshot) { sc.screenshot?.asImageBitmap() }
+    Box(Modifier.padding(start = 6.dp, top = 6.dp).clickable { vm.withScreen = false }) {
+        if (shot != null) {
+            Image(shot, "The screen", Modifier.height(72.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)))
+        } else {
+            Text(
+                if (sc.complete) "Screen text" else "Reading the screen…",
+                Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(start = 12.dp, end = 28.dp, top = 10.dp, bottom = 10.dp),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        Text(
+            "✕",
+            Modifier.align(Alignment.TopEnd).padding(3.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp),
+            color = androidx.compose.ui.graphics.Color.White,
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 
 /** One-tap requests before anything is asked. */
 @Composable
 private fun Starters(vm: QuickModel, lang: String) {
-    val starters = when (vm.task) {
+    when (vm.task) {
         Task.Share -> listOf(
             (if (vm.onlyImages) "Describe" else "Summarize") to "",
             "Explain" to "Explain it.",
             "Translate" to "Translate it into $lang.",
             "Key points" to "List the key points.",
-        )
+        ).forEach { (label, request) -> Pill(label, enabled = !vm.preparing) { vm.ask(request) } }
         Task.Ask -> {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Explain") { vm.runOnSelection(Task.Explain) }
-                Pill("Translate") { vm.runOnSelection(Task.Translate) }
-                Pill("Rewrite") { vm.runOnSelection(Task.Rewrite) }
-                if (vm.source.length > 400) Pill("Summarize") { vm.ask("Summarize it.") }
-            }
-            return
+            Pill("Explain") { vm.runOnSelection(Task.Explain) }
+            Pill("Translate") { vm.runOnSelection(Task.Translate) }
+            Pill("Rewrite") { vm.runOnSelection(Task.Rewrite) }
+            if (vm.source.length > 400) Pill("Summarize") { vm.ask("Summarize it.") }
         }
-        Task.Assist -> listOf(
-            "What's this?" to "",
-            "Summarize" to "Summarize what's on the screen.",
-            "Translate" to "Translate what's on the screen into $lang.",
-            "Draft a reply" to "Draft a reply to the latest message on the screen.",
-        )
-        else -> return
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        starters.forEach { (label, request) ->
-            Pill(label, enabled = !vm.preparing) { vm.ask(request) }
-        }
+        else -> {}
     }
 }
 
+/** What to do with the answer: replace the selection, copy it (with a tick when done). */
 @Composable
 private fun Actions(vm: QuickModel, activity: QuickActivity) {
     val c = vm.conversation
     val answer = c.lastAnswer ?: return
     if (c.busy || answer.content.isEmpty()) return
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val canReplace = vm.editable && vm.task in listOf(Task.Rewrite, Task.Translate)
-        if (canReplace) Pill("Replace", filled = true) { activity.replace(answer.content) }
-        Pill("Copy", filled = !canReplace) { activity.copy(answer.content) }
-        Pill("Open in chat") { activity.openInChat() }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    val canReplace = vm.editable && vm.task in listOf(Task.Rewrite, Task.Translate)
+    if (canReplace) Pill("Replace", filled = true) { activity.replace(answer.content) }
+    Pill(if (copied) "✓ Copied" else "Copy", filled = !canReplace) {
+        activity.copy(answer.content)
+        copied = true
     }
 }
-

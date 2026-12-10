@@ -4,6 +4,9 @@
 
 - The model sees what went wrong on the pages it writes (script errors, files that didn't load) when it
   opens them, so it can fix them.
+- The assistant, Ask Llama Chat and share sheets float at the bottom like the phone's assistant, without a
+  title bar, with a button that opens the app (with the chat). The assistant sends the screen only after
+  "Ask about screen". Copying shows a tick.
 
 ## 0.2.0
 

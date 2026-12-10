@@ -167,11 +167,8 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
                 }
             }
             if (onEdit != null) {
-                val clipboard = LocalClipboardManager.current
                 Row {
-                    if (text.isNotEmpty()) IconButton(onClick = { clipboard.setText(AnnotatedString(text)) }, Modifier.size(36.dp)) {
-                        Ic(R.drawable.ic_copy, "Copy", Modifier.size(18.dp), colors.outline)
-                    }
+                    if (text.isNotEmpty()) CopyButton(text)
                     IconButton(onClick = onEdit, Modifier.size(36.dp)) { Ic(R.drawable.ic_edit, "Edit", Modifier.size(18.dp), colors.outline) }
                 }
             }
@@ -201,13 +198,8 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
             )
         }
         if (!busy && msg.toolCalls.isEmpty() && (msg.content.isNotEmpty() || msg.error != null)) {
-            val clipboard = LocalClipboardManager.current
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (msg.content.isNotEmpty()) {
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(msg.content)) }, Modifier.size(36.dp)) {
-                        Ic(R.drawable.ic_copy, "Copy", Modifier.size(18.dp), colors.outline)
-                    }
-                }
+                if (msg.content.isNotEmpty()) CopyButton(msg.content)
                 if (onRetry != null) {
                     IconButton(onClick = onRetry, Modifier.size(36.dp)) { Ic(R.drawable.ic_refresh, "Again", Modifier.size(18.dp), colors.outline) }
                 }
@@ -359,6 +351,27 @@ fun Composer(
                 )
             }
         }
+    }
+}
+
+/** Copies [text], with a tick for a moment so the tap shows (Android's own notice doesn't show everywhere). */
+@Composable
+fun CopyButton(text: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    IconButton(onClick = { clipboard.setText(AnnotatedString(text)); copied = true }, Modifier.size(36.dp)) {
+        Ic(
+            if (copied) R.drawable.ic_check else R.drawable.ic_copy,
+            if (copied) "Copied" else "Copy",
+            Modifier.size(18.dp),
+            if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        )
     }
 }
 

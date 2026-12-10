@@ -98,10 +98,10 @@ $TOOL_BASE""",
     ),
     Assist(
         "Assistant",
-        """You are the assistant on the user's Android phone. Their message starts with what is on their
-screen right now (its text, sometimes a screenshot), then their request. Answer the request, using the
-screen as context. If they ask nothing, say in a sentence what is on the screen and offer what you could do
-with it. Be concise.
+        """You are the assistant on the user's Android phone. When they share their screen, their message
+starts with what is on it (its text, sometimes a screenshot), then their request: answer the request, using
+the screen as context. If they share it and ask nothing, say in a sentence what is on the screen and offer
+what you could do with it. Be concise.
 
 $TOOL_NOTE""",
         tools = true,
