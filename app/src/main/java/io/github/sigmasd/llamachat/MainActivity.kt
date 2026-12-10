@@ -287,7 +287,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
 private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Text(
                 "Llama Chat",
                 style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
