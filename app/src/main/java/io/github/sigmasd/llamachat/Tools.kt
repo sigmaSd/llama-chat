@@ -192,6 +192,8 @@ object Tools {
                 listOf("prompt", "time"),
             ),
         )
+        put(fn("list_scheduled_tasks", "The scheduled tasks: their ids, times and requests.", JSONObject(), emptyList()))
+        put(fn("delete_scheduled_task", "Delete a scheduled task (the user confirms).", JSONObject().put("id", p("string", "Its id, from list_scheduled_tasks")), listOf("id")))
         put(
             fn(
                 "remind", "Show the user a reminder notification at a time (no calendar event).",
@@ -231,7 +233,7 @@ object Tools {
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
-        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "remind", "do_not_disturb") ||
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "remind", "do_not_disturb") ||
             (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
             (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
             // The location is asked for once, with Android's own prompt; after that it's just read (unless
@@ -289,6 +291,8 @@ object Tools {
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
             "schedule_task" -> schedule(a)?.let { "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
             "remind" -> "Remind “${a.optString("text")}” · ${a.optString("at").replace('T', ' ')}"
+            "list_scheduled_tasks" -> "Scheduled tasks"
+            "delete_scheduled_task" -> "Delete " + (Schedules.list.firstOrNull { it.id == a.optString("id") }?.let { "${it.whenText}: “${it.title}”" } ?: "scheduled task ${a.optString("id")}")
             "read_calendar" -> if (call.state == ToolCall.State.Confirm) "Let the model read your calendar" else "Calendar"
             "read_notifications" -> if (call.state == ToolCall.State.Confirm) "Let the model read your notifications (Android asks for notification access)" else "Notifications"
             "media" -> "Media: " + a.optString("action").replace('_', '/')
@@ -311,6 +315,7 @@ object Tools {
         "open_url" -> "Open"
         "schedule_task" -> "Schedule"
         "remind" -> "Remind me"
+        "delete_scheduled_task" -> "Delete"
         "read_calendar" -> "Allow calendar"
         "read_notifications" -> "Give access"
         "do_not_disturb" -> if (Phone.dndGranted(app)) "Do it" else "Give access"
@@ -487,7 +492,15 @@ object Tools {
             "schedule_task" -> {
                 val sc = schedule(a) ?: throw IllegalStateException("the time must be HH:MM")
                 Schedules.put(sc)
-                "Scheduled: ${sc.whenText}. The user can change or remove it on the Reminders screen (in the menu)."
+                "Scheduled (id ${sc.id}): ${sc.whenText}. The user can change or remove it on the Reminders screen (in the menu)."
+            }
+            "list_scheduled_tasks" -> withContext(Dispatchers.Main) {
+                Schedules.list.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
+            }
+            "delete_scheduled_task" -> withContext(Dispatchers.Main) {
+                val s = Schedules.list.firstOrNull { it.id == a.optString("id") } ?: throw IllegalStateException("no scheduled task has that id")
+                Schedules.remove(s.id)
+                "Deleted: ${s.whenText}: ${s.title}"
             }
             "remind" -> {
                 val (at, _) = time(a.optString("at"))
