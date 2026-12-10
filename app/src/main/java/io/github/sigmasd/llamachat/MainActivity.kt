@@ -163,15 +163,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    // "chat", "settings", "reminders" or "notes"
+    // "chat", "settings", "reminders" or "files"
     var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
     BackHandler(screen != "chat") { screen = "chat" }
     Surface(color = MaterialTheme.colorScheme.background) {
         when (screen) {
             "settings" -> SettingsScreen(vm) { screen = "chat" }
             "reminders" -> RemindersScreen { screen = "chat" }
-            "notes" -> NotesScreen { screen = "chat" }
-            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "notes" })
+            "files" -> FilesScreen { screen = "chat" }
+            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "files" })
         }
     }
 }
@@ -369,7 +369,7 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
             )
             NavigationDrawerItem(
-                label = { Text("Notes") },
+                label = { Text("Files") },
                 icon = { Ic(R.drawable.ic_note, null) },
                 selected = false,
                 onClick = onNotes,

@@ -424,17 +424,28 @@ fun ToolCard(call: ToolCall) {
                 Pill("Cancel") { call.decline() }
             }
         }
-        if (call.browser && (call.state == ToolCall.State.Done || call.state == ToolCall.State.Failed)) {
-            Row(Modifier.padding(start = 28.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                call.images.firstOrNull()?.let { Thumbnail(it, 56.dp) }
-                Pill("View page") { Browser.shown = true }
+        // A page the model wrote opens by its path (the browser may have moved on since).
+        val page = Tools.page(call)
+        if (page != null && call.state == ToolCall.State.Done) {
+            Row(Modifier.padding(start = 28.dp, top = 8.dp)) {
+                Pill("Open page", filled = true) { Browser.show(page) }
             }
+        } else if (call.images.isNotEmpty() || call.browser && (call.state == ToolCall.State.Done || call.state == ToolCall.State.Failed)) {
+            var big by remember { mutableStateOf(false) }
+            Row(Modifier.padding(start = 28.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                call.images.firstOrNull()?.let { Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { big = true }) { Thumbnail(it, 96.dp) } }
+                if (Browser.url.isNotBlank()) Pill("View page") { Browser.shown = true }
+            }
+            if (big) call.images.firstOrNull()?.let { Picture(it) { big = false } }
         }
         call.agent?.let { AgentSteps(it, call.state == ToolCall.State.Running) }
         if (call.state == ToolCall.State.Waiting) Text("Waiting", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (open && call.result.isNotEmpty()) {
-            Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))
+            // A preview: a page's whole text is the model's, not something to read here.
+            val lines = call.result.lines()
+            val short = lines.take(6).joinToString("\n").let { if (it.length > 500) it.take(500) else it }
+            Text(short + if (short.length < call.result.length) "\n…" else "", style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))
         } else if (call.state == ToolCall.State.Failed) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.error, modifier = Modifier.padding(start = 28.dp, top = 4.dp))
         }
@@ -617,7 +628,7 @@ fun BrowserView() {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { Browser.shown = false }) { Ic(R.drawable.ic_close, "Close") }
                     AddressField(Modifier.weight(1f))
-                    if (Browser.url.startsWith("http")) {
+                    if (Browser.url.startsWith("http") && Files.pathOf(Browser.url) == null) {
                         IconButton(onClick = {
                             runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(Browser.url))) }
                         }) { Ic(R.drawable.ic_open_in_new, "Open in your browser") }
@@ -680,7 +691,7 @@ private fun AddressField(modifier: Modifier) {
                     Box(Modifier.alpha(if (editing) 1f else 0f)) { inner() }
                     if (!editing) Column {
                         Text(Browser.title.ifBlank { Browser.url.ifBlank { "Search or type an address" } }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (Browser.title.isNotBlank()) Text(Browser.url, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (Browser.title.isNotBlank()) Text(Files.pathOf(Browser.url)?.let { "Llama Chat’s files › $it" } ?: Browser.url, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             },
@@ -689,6 +700,19 @@ private fun AddressField(modifier: Modifier) {
 }
 
 /** A small preview of a data-URL image. */
+/** An image over the screen, whole; a tap or back closes it. */
+@Composable
+fun Picture(dataUrl: String, close: () -> Unit) {
+    val bitmap = remember(dataUrl) {
+        runCatching { Base64.decode(dataUrl.substringAfter(","), Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }.getOrNull()
+    } ?: return
+    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = close), contentAlignment = Alignment.Center) {
+            Image(bitmap, null, Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
+        }
+    }
+}
+
 @Composable
 fun Thumbnail(dataUrl: String, size: Dp) {
     val bitmap = remember(dataUrl) {

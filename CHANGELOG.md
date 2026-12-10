@@ -10,7 +10,11 @@
 - Answers keep going when you leave the app, and a notification says when one waits for your OK.
 - Scheduled tasks, answered as notifications, and reminders. Run now runs in the app; a run Android stops is tried again, and a time missed earlier today runs when the app next can. The model can list scheduled tasks and delete one (you confirm). Scheduled tasks can run once a month. One reminder card can set many reminders (a month of prayer times); reminders set together show as one group (by the label the model gives the batch, or a text that repeats), so the others stay in sight.
 - Reminders can ring like an alarm until dismissed, full screen over the lock screen, with a 5-minute snooze. They're set as clock alarms, which phones deliver on time; the Reminders screen points to the battery setting that lets scheduled tasks run in the background.
-- Notes the model keeps between chats and scheduled runs (a timetable, a list), on a Notes screen of their own.
+- Files the model keeps between chats and scheduled runs: notes, data, and web pages it writes (a chart, a
+  checklist, a small app) and opens on your screen. Pages can keep their own data in the files. A Files
+  screen lists them; the old notes moved there.
+- A page's screenshot shows on its step, so "the screenshot above" is something you can see; chat titles
+  name the topic instead of describing the answer.
 - Tools for the calendar, notifications, music and Do Not Disturb.
 - Dictation shows the text as you speak.
 - The camera and photos in the sheet; a quick-settings tile and a home-screen widget.

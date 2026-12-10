@@ -184,7 +184,7 @@ object Tools {
         put(
             fn(
                 "schedule_task",
-                "Schedule a request to run by itself at a time of day, every day or on some days (\"every morning: the weather\"). Its answer arrives as a notification. It can use the tools that need no confirmation, set reminders, and read and save notes.",
+                "Schedule a request to run by itself at a time of day, every day or on some days (\"every morning: the weather\"). Its answer arrives as a notification. It can use the tools that need no confirmation, set reminders, and read and write files.",
                 JSONObject()
                     .put("prompt", p("string", "The request, written to stand on its own"))
                     .put("time", p("string", "HH:MM, 24-hour"))
@@ -223,25 +223,43 @@ object Tools {
         put(fn("copy_text", "Copy text to the clipboard.", JSONObject().put("text", p("string", "The text")), listOf("text")))
         put(
             fn(
-                "save_note",
-                "Keep a note that lasts between chats and scheduled runs (a list, a timetable such as the month's prayer times, one line per day). It replaces the note of that name; empty text deletes it.",
-                JSONObject().put("name", p("string", "A short name, e.g. “Fajr times Tunis 2026-12”")).put("text", p("string", "The whole note")),
-                listOf("name", "text"),
+                "write_file",
+                "Write a file in the app's storage, which lasts between chats and scheduled runs: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS) to show with open_page. It replaces the file of that path. " +
+                    "A page's relative links load its other files, and its scripts can use llamachat.read(path), llamachat.write(path, text), llamachat.list() and llamachat.remove(path) to keep data in the files; it can also fetch the web.",
+                JSONObject().put("path", p("string", "Like notes/shopping.md or fajr/index.html")).put("content", p("string", "The whole file")),
+                listOf("path", "content"),
             ),
         )
         put(
             fn(
-                "read_note",
-                "Read a note. With no name: the list of notes. With find: only the note's lines that contain it (a date, a word).",
-                JSONObject().put("name", p("string", "The note's name")).put("find", p("string", "Optional: text the lines must contain")),
+                "edit_file",
+                "Change part of a file without writing it all again: replaces the exact text find, which must be in the file once, with replace.",
+                JSONObject().put("path", p("string", "The file")).put("find", p("string", "The exact text to change, with enough around it to be found once")).put("replace", p("string", "What to put instead")),
+                listOf("path", "find", "replace"),
+            ),
+        )
+        put(
+            fn(
+                "read_file",
+                "Read a file, in parts of 12000 characters. With no path (or a folder): the list of files. With find: only its lines that contain it (a date, a word), numbered.",
+                JSONObject().put("path", p("string", "The file, or a folder")).put("find", p("string", "Optional: text the lines must contain")).put("offset", p("integer", "Where to start reading (default 0)")),
                 emptyList(),
+            ),
+        )
+        put(fn("delete_file", "Delete a file, or a folder with its files. The user confirms.", JSONObject().put("path", p("string", "The file or folder")), listOf("path")))
+        put(
+            fn(
+                "open_page",
+                "Open an HTML file from the storage in the browser, on the user's screen, and read its text back (scripts run). To see how it looks, call browser_screenshot after.",
+                JSONObject().put("path", p("string", "The page, like fajr/index.html")),
+                listOf("path"),
             ),
         )
     }
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
-        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "remind", "do_not_disturb") ||
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "delete_file", "remind", "do_not_disturb") ||
             (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
             (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
             // The location is asked for once, with Android's own prompt; after that it's just read (unless
@@ -265,6 +283,26 @@ object Tools {
         else -> null
     }
 
+    /**
+     * A call's arguments as sent back to the model: a written file's content is left out (it's in the file,
+     * for read_file), so a page doesn't take the context twice.
+     */
+    fun sent(call: ToolCall): String {
+        if (call.name != "write_file" || call.arguments.length < 1500) return call.arguments
+        return runCatching {
+            val a = JSONObject(call.arguments)
+            val n = a.optString("content").length
+            a.put("content", "[$n characters, written to the file: read_file to see them]").toString()
+        }.getOrDefault(call.arguments)
+    }
+
+    /** The page a call wrote or opened, for its card's button. */
+    fun page(call: ToolCall): String? = when (call.name) {
+        "open_page" -> call.args.optString("path").takeIf { it.endsWith(".html", true) || it.endsWith(".htm", true) }?.let { runCatching { Files.clean(it) }.getOrNull() }
+        "browse" -> Files.pathOf(call.args.optString("url"))
+        else -> null
+    }
+
     /** One line for the card. */
     fun describe(call: ToolCall): String {
         val a = call.args
@@ -272,7 +310,7 @@ object Tools {
             "agent" -> "Agent: " + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it }
             "web_search" -> "Search: ${a.optString("query")}"
             "read_page" -> "Read ${short(a.optString("url"))}" + (a.optInt("offset").takeIf { it > 0 }?.let { " from $it" } ?: "")
-            "browse" -> "Browse ${short(a.optString("url"))}"
+            "browse" -> a.optString("url").let { u -> if (u.startsWith("data:")) "Open a page it wrote" else Files.pathOf(u)?.let { "Open page $it" } ?: "Browse ${short(u)}" }
             "browser_click" -> "Click " + (Browser.element(a.optInt("number"))?.label?.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: "[${a.optInt("number")}]")
             "browser_type" -> "Type “${a.optString("text")}”" + (Browser.element(a.optInt("number"))?.label?.takeIf { it.isNotBlank() }?.let { " into “$it”" } ?: "")
             "browser_screenshot" -> "Look at the page"
@@ -312,8 +350,11 @@ object Tools {
             "media" -> "Media: " + a.optString("action").replace('_', '/')
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
-            "save_note" -> (if (a.optString("text").isBlank()) "Delete note “" else "Save note “") + a.optString("name") + "”"
-            "read_note" -> a.optString("name").takeIf { it.isNotBlank() }?.let { n -> "Read note “$n”" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List notes"
+            "write_file" -> "Write ${a.optString("path")}" + (a.optString("content").length.takeIf { it > 0 }?.let { " · ${Files.size(it.toLong())}" } ?: "")
+            "edit_file" -> "Edit ${a.optString("path")}"
+            "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
+            "delete_file" -> "Delete ${a.optString("path")}"
+            "open_page" -> "Open page ${a.optString("path")}"
             else -> call.name
         }
     }
@@ -329,7 +370,7 @@ object Tools {
         "open_url" -> "Open"
         "schedule_task" -> "Schedule"
         "remind" -> "Remind me"
-        "delete_scheduled_task" -> "Delete"
+        "delete_scheduled_task", "delete_file" -> "Delete"
         "read_calendar" -> "Allow calendar"
         "read_notifications" -> "Give access"
         "do_not_disturb" -> if (Phone.dndGranted(app)) "Do it" else "Give access"
@@ -364,7 +405,7 @@ object Tools {
         }
         call.state = ToolCall.State.Running
         return try {
-            val result = if (call.name == "agent") agent(call, unattended) else execute(context, call)
+            val result = if (call.name == "agent") agent(call, unattended) else execute(context, call, unattended)
             call.state = ToolCall.State.Done
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -391,7 +432,7 @@ object Tools {
         }
     }
 
-    private suspend fun execute(context: Context, call: ToolCall): String {
+    private suspend fun execute(context: Context, call: ToolCall, unattended: Boolean): String {
         val a = call.args
         fun start(intent: Intent) {
             if (context === app) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -418,7 +459,7 @@ object Tools {
             "browser_screenshot" -> {
                 call.browser = true
                 call.images = listOf(Browser.screenshot())
-                "The screenshot follows."
+                "The screenshot follows. The user sees it as a small picture on this step."
             }
             "open_url" -> {
                 val url = a.optString("url").let { if (it.startsWith("http")) it else "https://$it" }
@@ -558,13 +599,27 @@ object Tools {
                 }
                 "Copied."
             }
-            "save_note" -> withContext(Dispatchers.Main) {
-                val name = a.optString("name").ifBlank { throw IllegalStateException("the note needs a name") }
-                val text = a.optString("text")
-                Notes.put(name, text)
-                if (text.isBlank()) "Deleted." else "Saved (${text.lines().size} lines)" + (if (text.length > Notes.MAX) ", cut at ${Notes.MAX} characters." else ".") + " The user can see it on the Notes screen."
+            "write_file" -> withContext(Dispatchers.IO) {
+                val text = a.optString("content")
+                val f = Files.write(a.optString("path"), text)
+                "Wrote ${f.path} (${Files.size(f.size)}, ${text.lines().size} lines)" + (if (text.length > Files.MAX) ", cut at ${Files.MAX} characters." else ".") +
+                    if (f.page) " Open it with open_page." else " The user sees it on the Files screen."
             }
-            "read_note" -> withContext(Dispatchers.Main) { Notes.read(a.optString("name"), a.optString("find")) }
+            "edit_file" -> withContext(Dispatchers.IO) {
+                val f = Files.edit(a.optString("path"), a.optString("find"), a.optString("replace"))
+                "Changed ${f.path} (${Files.size(f.size)})." + if (f.page) " Open it again with open_page to see the change." else ""
+            }
+            "read_file" -> withContext(Dispatchers.IO) { Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) }
+            "delete_file" -> withContext(Dispatchers.IO) { if (Files.delete(a.optString("path"))) "Deleted." else "There was no file “${a.optString("path")}”." }
+            "open_page" -> {
+                val path = Files.clean(a.optString("path"))
+                if (!withContext(Dispatchers.IO) { Files.exists(path) }) throw IllegalStateException("there is no file “$path”: write it first")
+                val page = Browser.open(Files.url(path))
+                call.browser = true
+                // The user asked to see it: it comes up on their screen (a scheduled run only reads it).
+                if (!unattended) withContext(Dispatchers.Main) { Browser.shown = true }
+                part(Page(page.url, page.title, page.text, true).also { pages[page.url] = it }, 0)
+            }
             else -> throw IllegalStateException("unknown tool ${call.name}")
         }
     }

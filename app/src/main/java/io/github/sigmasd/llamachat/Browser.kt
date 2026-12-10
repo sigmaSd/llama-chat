@@ -59,12 +59,24 @@ object Browser {
         settings.domStorageEnabled = true
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
+        // The model's pages keep their data in its files; other sites get nothing from it (Files.Bridge checks).
+        addJavascriptInterface(Files.Bridge, "llamachat")
         webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                Files.Bridge.onPage = Files.pathOf(url) != null
                 if (url.startsWith("http")) this@Browser.url = url
             }
 
+            // The model's files, at their own address.
+            // (A page's scripts may run before onPageStarted gets here: the bridge is opened as the page is served.)
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                val ours = request.url.host == Files.HOST
+                if (request.isForMainFrame) Files.Bridge.onPage = ours
+                return if (ours) Files.serve(request.url.toString()) else null
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
+                Files.Bridge.onPage = Files.pathOf(url) != null
                 loads++
                 if (!url.startsWith("http")) return // the start page
                 this@Browser.url = url
@@ -124,6 +136,14 @@ object Browser {
             else -> "https://duckduckgo.com/?q=" + java.net.URLEncoder.encode(t, "UTF-8")
         }
         url.also { this.url = it }.let { view().loadUrl(it) }
+    }
+
+    /** Opens one of the model's pages for the user. */
+    fun show(path: String) {
+        val u = Files.url(path)
+        if (web?.url != u) view().loadUrl(u)
+        url = u
+        shown = true
     }
 
     /** Goes back a page, if there is one. */
@@ -290,7 +310,7 @@ function number(c,kind){n++;c.setAttribute('data-llama',n);els.push({n:n,k:kind,
 function field(c){var t=c.tagName==='SELECT'?'choice':c.tagName==='TEXTAREA'?'text box':(c.type||'text')+' field';
  if(c.type==='submit'||c.type==='button'){out.push(' ['+number(c,'button')+': '+label(c)+'] ');return}
  var k=number(c,'field');var d=c.placeholder||c.getAttribute('aria-label')||c.name||'';
- var v=c.tagName==='SELECT'?(c.options[c.selectedIndex]||{}).text:c.value;
+ var v=c.tagName==='SELECT'?(c.options[c.selectedIndex]||{}).text:(c.type==='checkbox'||c.type==='radio')?(c.checked?'ticked':'not ticked'):c.value;
  out.push(' ['+k+': '+t+(d?' “'+d+'”':'')+(v?' = '+v:'')+'] ')}
 var main=document.querySelector('main,[role=main],article');
 var root=main&&(main.innerText||'').trim().length>400?main:document.body;

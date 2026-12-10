@@ -52,7 +52,7 @@ class App : Application() {
         Browser.init(this)
         Schedules.init(this)
         Answering.init(this)
-        Notes.init(this)
+        Files.init(this)
     }
 }
 

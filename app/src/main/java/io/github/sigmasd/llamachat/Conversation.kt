@@ -25,7 +25,9 @@ click through (its search box, filters, next pages), browse it. To show the user
 (alarm, timer, reminder, calendar event, message, call, directions, opening an app, music, Do Not Disturb,
 the flashlight), call the tool: the user confirms on screen before it happens. For something to do
 regularly ("every morning..."), schedule it. Keep what should last between chats and scheduled runs (a
-timetable, a list, what the user asked you to remember) in a note, and read the notes when they may help. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
+timetable, a list, what the user asked you to remember) in a file, and read the files when they may help. To
+show something visual or interactive (a chart, a table, a small app), write an HTML page and open it with
+open_page: the user opens it from the chat. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
 location rather than asking. Call tools only when the request needs them. Tool results may end with how full
 your context is: pages take room, so when it gets full, stop using tools and answer with what you have."""
 
@@ -133,7 +135,7 @@ class Msg(
         if (toolCalls.isNotEmpty()) {
             j.put("tool_calls", JSONArray().apply {
                 toolCalls.forEach {
-                    put(JSONObject().put("id", it.id).put("type", "function").put("function", JSONObject().put("name", it.name).put("arguments", it.arguments)))
+                    put(JSONObject().put("id", it.id).put("type", "function").put("function", JSONObject().put("name", it.name).put("arguments", Tools.sent(it))))
                 }
             })
         }
@@ -219,11 +221,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         scope.launch {
             try {
                 val b = StringBuilder()
+                // The chat goes in as quoted material: given it as a conversation, the model judges the answer
+                // ("The assistant's response appears to be…") instead of naming the topic.
                 Gateway.stream(
-                    "You name conversations. Reply with a title of 2 to 6 words, in the conversation's language: no quotes, no full stop.",
-                    listOf(Msg(Role.User, "Request: ${request.take(600)}\n\nAnswer: $answer")), thinking = false,
+                    "You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.",
+                    listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), thinking = false,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) }
-                b.toString().trim().trim('"', '“', '”', '.', '*').lineSequence().firstOrNull()?.take(60)?.takeIf { it.isNotBlank() }?.let {
+                b.toString().trim().removePrefix("Title:").trim().trim('"', '“', '”', '.', '*').lineSequence().firstOrNull()?.take(60)
+                    ?.takeIf { it.isNotBlank() && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.let {
                     name = it
                     save()
                 }

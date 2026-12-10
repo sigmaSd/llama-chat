@@ -56,7 +56,7 @@ object History {
                             .put("auto", m.auto)
                             .put("toolCalls", JSONArray().apply {
                                 m.toolCalls.forEach {
-                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result))
+                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser))
                                 }
                             }),
                     )
@@ -98,6 +98,7 @@ object History {
                             val t = calls.getJSONObject(k)
                             toolCalls += ToolCall(t.getString("id"), t.getString("name"), t.optString("arguments")).apply {
                                 result = t.optString("result")
+                                browser = t.optBoolean("browser")
                                 // A call still waiting when the app closed was never done.
                                 state = runCatching { ToolCall.State.valueOf(t.getString("state")) }.getOrDefault(ToolCall.State.Done)
                                     .let { s -> if (s == ToolCall.State.Done || s == ToolCall.State.Failed) s else ToolCall.State.Declined }
@@ -107,6 +108,12 @@ object History {
                     reasoning = m.optString("reasoning")
                     error = m.optString("error").takeIf { m.has("error") && !m.isNull("error") }
                     stats = m.optJSONArray("stats")?.let { a -> Event.Stats(a.optDouble(0), a.optInt(1), a.optInt(2), a.optInt(3)) }
+                }
+            }
+            // A screenshot is kept in the message that took it to the model: back on its step's card.
+            messages.forEachIndexed { i, m ->
+                m.toolCalls.filter { it.name == "browser_screenshot" }.forEach { c ->
+                    messages.drop(i + 1).firstOrNull { it.auto && it.images.isNotEmpty() }?.let { c.images = it.images }
                 }
             }
         }

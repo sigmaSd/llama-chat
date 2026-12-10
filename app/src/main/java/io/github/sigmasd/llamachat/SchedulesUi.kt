@@ -279,7 +279,7 @@ private fun SchedulesSection(askNotifications: () -> Unit) {
     Text("Scheduled tasks", style = MaterialTheme.typography.titleMedium)
     Text(
         "Requests that run by themselves, answered as a notification: “every morning, the weather and my calendar”. " +
-            "Ask for one in a chat, or add it here. Phone actions are never done on a schedule, except reminders and notes.",
+            "Ask for one in a chat, or add it here. Phone actions are never done on a schedule, except reminders and files.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.outline,
     )
