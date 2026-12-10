@@ -36,6 +36,8 @@ data class Settings(
     val dictationLanguage: String = defaultDictationLanguage(),
     /** Web search: empty for DuckDuckGo, else a SearXNG instance's address (with its JSON format on). */
     val searxng: String = "",
+    /** The models whose answers start with thinking on: the Thinking switch is remembered for each model. */
+    val thinking: Set<String> = emptySet(),
 )
 
 /** Cohere Transcribe's languages. */
@@ -79,6 +81,7 @@ object Prefs {
                 voice = j.optString("voice", d.voice),
                 dictationLanguage = j.optString("dictationLanguage", d.dictationLanguage),
                 searxng = j.optString("searxng", d.searxng),
+                thinking = j.optJSONArray("thinking")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.thinking,
             )
         } catch (_: Exception) {
             // The key is gone (app data restored elsewhere, keystore reset): start over.
@@ -98,8 +101,12 @@ object Prefs {
             .put("voice", s.voice)
             .put("dictationLanguage", s.dictationLanguage)
             .put("searxng", s.searxng)
+            .put("thinking", org.json.JSONArray(s.thinking.toList()))
         prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
     }
+
+    /** Whether a new chat with [model] starts with thinking on (the last choice made for that model). */
+    fun thinks(model: String = current.model) = model in current.thinking
 
     private fun prefs() = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 }

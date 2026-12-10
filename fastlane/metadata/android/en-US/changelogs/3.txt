@@ -1,0 +1,1 @@
+Files the model keeps between chats, and web pages it writes and opens on your screen (a chart, a checklist, a small app). A built-in browser the model drives. Edit a sent message. Agents for long research. Scheduled tasks (daily, weekly, monthly) and reminders, which can ring like an alarm. Calendar, notifications, music and Do Not Disturb tools. Live dictation. A blue theme.

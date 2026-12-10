@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Llama Chat: an Android app for your own AI models</title>
+    <meta
+      name="description"
+      content="Llama Chat is an Android app for your own AI models, on any OpenAI-compatible server. It searches the web, drives a browser, uses your phone's tools, keeps files and writes pages it opens on your screen. Free and open source."
+    />
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="style.css" />
+    <meta property="og:title" content="Llama Chat" />
+    <meta
+      property="og:description"
+      content="An Android app for your own AI models: web, phone tools, files and pages, scheduled tasks."
+    />
+    <meta property="og:image" content="https://sigmasd.github.io/llama-chat/screenshots/1-chat.webp" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#"><img src="icon.png" alt="" width="32" height="32" />Llama Chat</a>
+      <nav>
+        <a href="#features">Features</a><a href="#llamatop">Your own PC</a><a href="#download">Download</a
+        ><a href="https://github.com/sigmaSd/llama-chat">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <img src="icon.png" alt="" width="88" height="88" />
+        <h1>Your own AI models,<br />built into your phone.</h1>
+        <p class="lead">
+          Llama Chat talks to any OpenAI-compatible server: llama-server, Ollama, vLLM or a hosted API. The model
+          searches the web, drives a browser, sets alarms and reminders, keeps files, and writes pages it opens
+          on your screen.
+        </p>
+        <div class="cta">
+          <a class="button primary" id="primary" href="https://github.com/sigmaSd/llama-chat/releases/latest"
+            >Download the APK</a
+          >
+          <span class="note" id="primaryNote">Free and open source · Android 10 and newer</span>
+        </div>
+      </section>
+
+      <div class="phones">
+        <figure>
+          <img src="screenshots/1-chat.webp" alt="An answer with a table, from pages the model read" width="720" height="1640" />
+          <figcaption>Answers from the pages it read</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/2-page.webp" alt="A focus timer and checklist page the model wrote" width="720" height="1640" />
+          <figcaption>Pages it writes for you</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/3-3d.webp" alt="A 3D solar system page the model wrote" width="720" height="1640" />
+          <figcaption>Even small 3D apps</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/4-ask.webp" alt="Ask Llama Chat about text selected in another app" width="720" height="1640" />
+          <figcaption>Ask about any text</figcaption>
+        </figure>
+      </div>
+      <p class="note center">Screenshots from a phone, with Qwen running on a PC at home.</p>
+
+      <section id="features">
+        <h2>What it does</h2>
+        <div class="grid">
+          <div>
+            <h3>Web</h3>
+            <p>
+              The model searches (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by
+              scripts it drives a built-in browser, with clicks, search boxes and screenshots, that you can watch.
+            </p>
+          </div>
+          <div>
+            <h3>Files and pages</h3>
+            <p>
+              It keeps notes and data between chats, and writes web pages, like a chart, a checklist or a small
+              game, that it opens on your screen. Pages keep their own data.
+            </p>
+          </div>
+          <div>
+            <h3>Phone tools</h3>
+            <p>
+              Alarms, timers, reminders, your calendar, message drafts, maps, music, Do Not Disturb and your
+              notifications. Anything that leaves the app or changes the phone waits for your tap.
+            </p>
+          </div>
+          <div>
+            <h3>Scheduled tasks</h3>
+            <p>
+              Requests that run by themselves, daily, weekly or monthly, like a morning brief, answered as a
+              notification. Reminders can ring like an alarm, over the lock screen.
+            </p>
+          </div>
+          <div>
+            <h3>Everywhere on the phone</h3>
+            <p>
+              <b>Ask Llama Chat</b> in any app's text-selection menu. Share text, links, images and PDFs to it.
+              Make it your assistant: a long-press opens it over any app. A tile and a widget too.
+            </p>
+          </div>
+          <div>
+            <h3>Voice</h3>
+            <p>
+              Your server writes down what you say as you speak (the speech-to-text API), or the phone's own
+              recognizer does.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="llamatop">
+        <h2>Models on your own PC</h2>
+        <p>
+          <a href="https://sigmasd.github.io/llamatop/">llamatop</a> runs your GGUF models with llama.cpp on
+          your PC and serves them to the phone over Tailscale, wherever you are. It also writes down your speech.
+          You set Llama Chat up by scanning two of its QR codes.
+        </p>
+        <p>
+          Your chats stay between your phone and your server. The address and key are stored encrypted, with a
+          key in the Android Keystore. No Google Play Services, no trackers.
+        </p>
+      </section>
+
+      <section id="download">
+        <h2>Download</h2>
+        <p class="note" id="version">
+          Latest release on <a href="https://github.com/sigmaSd/llama-chat/releases/latest">GitHub</a>.
+        </p>
+        <div class="downloads">
+          <div class="os">
+            <h3>APK</h3>
+            <div class="links" id="dl-apk">
+              <a href="https://github.com/sigmaSd/llama-chat/releases/latest">Releases page</a>
+            </div>
+          </div>
+          <div class="os">
+            <h3>F-Droid</h3>
+            <p class="note">Submitted, and waiting for review.</p>
+          </div>
+        </div>
+        <p class="note">
+          The APK is reproducible: F-Droid builds the same one from the source. Its signing certificate's
+          SHA-256 is <code class="wrap">236ade208d179897a383f2ae69c86d4fe9e6e7dd7692f92831a83d51438e831a</code>.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      Llama Chat is free software under the
+      <a href="https://github.com/sigmaSd/llama-chat/blob/master/LICENSE">GPL-3.0</a> ·
+      <a href="https://github.com/sigmaSd/llama-chat">Source</a> · Made by
+      <a href="https://sigmasd.github.io/">sigmaSd</a> · No tracking, no cookies.
+    </footer>
+    <script src="downloads.js"></script>
+  </body>
+</html>

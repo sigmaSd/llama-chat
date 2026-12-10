@@ -105,7 +105,7 @@ class ChatModel : ViewModel() {
     fun startNew() = take(newChat())
 
     fun open(id: String) {
-        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
+        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id)?.also { it.thinking = Prefs.thinks() })?.let(::take)
     }
 
     fun delete(id: String) {
@@ -118,7 +118,7 @@ class ChatModel : ViewModel() {
     }
 }
 
-private fun newChat() = Conversation(Task.Chat).apply { persist = true }
+private fun newChat() = Conversation(Task.Chat).apply { persist = true; thinking = Prefs.thinks() }
 
 class MainActivity : ComponentActivity() {
     companion object {

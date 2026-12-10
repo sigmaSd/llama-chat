@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Web pages: the main text without menus, read in parts; a built-in browser the model drives (search boxes,
   clicks, screenshots) for script-built pages and sites behind a browser check, with a live view; `open_url`.
@@ -19,6 +19,8 @@
 - "Open" a site shows it on your screen in one step; each step's View page opens the page of that step.
 - In the browser, icon links show where they go and icon buttons their name, and the model is told to click
   links rather than guess addresses.
+- The Thinking switch is remembered for each model.
+- Pages sized to the screen (canvas games, 3D scenes) show in the app's browser; they were blank.
 - Tools for the calendar, notifications, music and Do Not Disturb.
 - Dictation shows the text as you speak.
 - The camera and photos in the sheet; a quick-settings tile and a home-screen widget.

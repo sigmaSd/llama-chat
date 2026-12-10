@@ -106,6 +106,9 @@ object Browser {
         val v = view()
         (v.parent as? ViewGroup)?.removeView(v)
         wrapper?.baseContext = context
+        // Compose adds it as wrap_content, and a WebView that wraps its height lays pages out 0 high: a page
+        // sized to the screen (html, body { height: 100%; overflow: hidden }, as canvas games are) shows nothing.
+        v.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         return v
     }
 

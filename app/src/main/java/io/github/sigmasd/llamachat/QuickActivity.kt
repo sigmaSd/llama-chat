@@ -104,7 +104,7 @@ fun translateRequest(text: String): String {
 class QuickModel : ViewModel() {
     var task by mutableStateOf(Task.Share)
         private set
-    var conversation by mutableStateOf(Conversation(Task.Share))
+    var conversation by mutableStateOf(Conversation(Task.Share).apply { thinking = Prefs.thinks() })
         private set
 
     /** The selected text (the text-selection menu). */
@@ -186,7 +186,7 @@ class QuickModel : ViewModel() {
         if (t == task && started && conversation.task == t) return
         conversation.close()
         task = t
-        conversation = Conversation(t)
+        conversation = Conversation(t).apply { thinking = Prefs.thinks() }
     }
 
     /**

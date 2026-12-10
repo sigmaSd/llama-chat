@@ -551,6 +551,11 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
     val s by Prefs.state.collectAsState()
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    // Remembered for the model, so its next chats start the same way.
+    fun think(on: Boolean) {
+        Prefs.update { it.copy(thinking = if (on) it.thinking + it.model else it.thinking - it.model) }
+        onThinking(on)
+    }
     Box {
         Row(
             Modifier
@@ -585,6 +590,7 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
                     trailingIcon = { if (m.id == s.model) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
                     onClick = {
                         Prefs.update { it.copy(model = m.id) }
+                        onThinking(Prefs.thinks(m.id))
                         open = false
                     },
                 )
@@ -597,8 +603,8 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
                         Text("Slower, for harder questions", style = MaterialTheme.typography.labelSmall, color = colors.outline)
                     }
                 },
-                trailingIcon = { Switch(checked = thinking, onCheckedChange = { onThinking(it) }) },
-                onClick = { onThinking(!thinking) },
+                trailingIcon = { Switch(checked = thinking, onCheckedChange = { think(it) }) },
+                onClick = { think(!thinking) },
             )
         }
     }
