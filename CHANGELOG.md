@@ -4,6 +4,8 @@
 
 - Web pages: the main text without menus, read in parts; a built-in browser the model drives (search boxes,
   clicks, screenshots) for script-built pages and sites behind a browser check, with a live view; `open_url`.
+- A browser button in the top bar, with an address field for an address or a search.
+- Searches go on in the browser when DuckDuckGo asks for a captcha; long research always ends in an answer.
 - Scheduled tasks, answered as notifications, and reminders.
 - Tools for the calendar, notifications, music and Do Not Disturb.
 - Dictation shows the text as you speak.

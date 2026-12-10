@@ -258,14 +258,13 @@ object Gateway {
                 .header("User-Agent", USER_AGENT)
                 .build(),
         ).execute()
-        val html = r.use {
-            if (!it.isSuccessful) throw GatewayError("search failed (${it.code})")
-            it.body!!.string()
-        }
+        val (ok, html) = r.use { it.isSuccessful to it.body!!.string() }
         val links = Regex("(?s)<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>").findAll(html).toList()
         val snippets = Regex("(?s)class=\"result__snippet\"[^>]*>(.*?)</a>").findAll(html).map { htmlToText(it.groupValues[1]) }.toList()
         if (links.isEmpty()) {
-            throw GatewayError(if (html.contains("anomaly", true) || html.contains("captcha", true)) "the search engine asked for a captcha" else "no results")
+            // After a few quick searches DuckDuckGo wants a captcha (or answers 202 with none): search in the browser.
+            if (!ok || html.contains("anomaly", true) || html.contains("captcha", true)) return@withContext Browser.search(query)
+            throw GatewayError("no results")
         }
         links.take(6).mapIndexed { i, m ->
             var url = android.text.Html.fromHtml(m.groupValues[1], 0).toString()

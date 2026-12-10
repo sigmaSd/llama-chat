@@ -54,6 +54,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import kotlin.math.roundToInt
@@ -566,7 +572,7 @@ fun BrowserView() {
     if (!Browser.shown) return
     val context = LocalContext.current
     androidx.compose.ui.window.Dialog(
-        onDismissRequest = { Browser.shown = false },
+        onDismissRequest = { if (!Browser.back()) Browser.shown = false }, // back goes back a page first
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
         val dialogView = androidx.compose.ui.platform.LocalView.current
@@ -578,13 +584,12 @@ fun BrowserView() {
             Column {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { Browser.shown = false }) { Ic(R.drawable.ic_close, "Close") }
-                    Column(Modifier.weight(1f)) {
-                        Text(Browser.title.ifBlank { "Page" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(Browser.url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    AddressField(Modifier.weight(1f))
+                    if (Browser.url.startsWith("http")) {
+                        IconButton(onClick = {
+                            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(Browser.url))) }
+                        }) { Ic(R.drawable.ic_open_in_new, "Open in your browser") }
                     }
-                    TextButton(onClick = {
-                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(Browser.url))) }
-                    }) { Text("Open in browser") }
                 }
                 androidx.compose.ui.viewinterop.AndroidView(
                     factory = { Browser.attach(it) },
@@ -593,6 +598,57 @@ fun BrowserView() {
                 )
             }
         }
+    }
+}
+
+/**
+ * The browser's address: the page's title and address while it's not being edited; tap to type an address
+ * or a search. Focused when no page is open yet.
+ */
+@Composable
+private fun AddressField(modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    var editing by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    LaunchedEffect(Unit) { if (Browser.url.isBlank()) { delay(150); focus.requestFocus() } }
+    Box(
+        modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainerHighest)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        androidx.compose.foundation.text.BasicTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.primary),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = {
+                Browser.go(text.text)
+                keyboard?.hide()
+                focusManager.clearFocus() // shows the page's title again
+            }),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged {
+                editing = it.isFocused
+                // Editing starts from the whole address, selected, so typing replaces it.
+                if (it.isFocused) text = androidx.compose.ui.text.input.TextFieldValue(Browser.url, androidx.compose.ui.text.TextRange(0, Browser.url.length))
+            },
+            decorationBox = { inner ->
+                if (editing) {
+                    Box {
+                        if (text.text.isEmpty()) Text("Search or type an address", style = MaterialTheme.typography.bodyMedium, color = colors.outline)
+                        inner()
+                    }
+                } else {
+                    Column {
+                        Text(Browser.title.ifBlank { Browser.url.ifBlank { "Search or type an address" } }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (Browser.title.isNotBlank()) Text(Browser.url, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
+        )
     }
 }
 

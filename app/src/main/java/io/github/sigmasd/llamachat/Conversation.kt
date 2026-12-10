@@ -228,12 +228,15 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
             val me = coroutineContext[Job]
             var reply: Msg? = null
             try {
-                for (round in 0 until 8) {
+                for (round in 0 until MAX_ROUNDS) {
+                    // The last round has no tools, so a long search still ends in an answer.
+                    val last = round == MAX_ROUNDS - 1
+                    if (last) messages += Msg(Role.User, "[That's enough tools for this request: answer now with what you found.]", auto = true)
                     val history = messages.toList()
                     val r = Msg(Role.Assistant)
                     reply = r
                     messages += r
-                    Gateway.stream(task.system, history, thinking, if (task.tools) Tools.definitions else null).collect { e ->
+                    Gateway.stream(task.system, history, thinking, if (task.tools && !last) Tools.definitions else null).collect { e ->
                         when (e) {
                             is Event.Text -> {
                                 e.reasoning?.let { r.reasoning += it }
@@ -276,6 +279,9 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 }
+
+/** Model turns per answer: each can call tools (searches, pages, clicks). */
+private const val MAX_ROUNDS = 25
 
 /** Hands a conversation from the sheet to the chat screen ("Open in chat"). */
 object Handoff {

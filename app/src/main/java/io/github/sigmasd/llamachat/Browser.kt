@@ -60,6 +60,10 @@ object Browser {
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                this@Browser.url = url
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 loads++
                 this@Browser.url = url
@@ -99,6 +103,21 @@ object Browser {
         v.offscreen()
     }
 
+    /** The user typed in the address field: an address opens, anything else is searched. */
+    fun go(input: String) {
+        val t = input.trim()
+        if (t.isEmpty()) return
+        val url = when {
+            Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE).containsMatchIn(t) -> t
+            !t.contains(' ') && Regex("^[^/]+\\.[a-z]{2,}(:\\d+)?(/.*)?$", RegexOption.IGNORE_CASE).matches(t) -> "https://$t"
+            else -> "https://duckduckgo.com/?q=" + java.net.URLEncoder.encode(t, "UTF-8")
+        }
+        url.also { this.url = it }.let { view().loadUrl(it) }
+    }
+
+    /** Goes back a page, if there is one. */
+    fun back(): Boolean = web?.takeIf { it.canGoBack() }?.let { it.goBack(); true } ?: false
+
     /** Opens a page and reads it once it settles. */
     suspend fun open(url: String): Page = withContext(Dispatchers.Main) {
         val v = view()
@@ -137,6 +156,27 @@ return true})()"""
         if (js(v, script) != "true") throw IllegalStateException("there is no field [$n] on the page any more: read it again")
         settle(before, navigation = false)
         read()
+    }
+
+    /**
+     * A web search in the browser, for when the plain one gets a captcha: DuckDuckGo's page, else Bing's.
+     * The results as numbered lines (title, link, snippet), like [Gateway.search].
+     */
+    suspend fun search(query: String): String = withContext(Dispatchers.Main) {
+        val q = java.net.URLEncoder.encode(query, "UTF-8")
+        for ((url, script) in listOf("https://duckduckgo.com/?q=$q&ia=web" to DDG_RESULTS, "https://www.bing.com/search?q=$q" to BING_RESULTS)) {
+            try {
+                open(url)
+            } catch (_: Exception) {
+                continue
+            }
+            repeat(4) { // results may come in after the page settles
+                val out = js(view(), script).unquote()
+                if (out.isNotBlank() && out != "null") return@withContext out
+                delay(700)
+            }
+        }
+        throw GatewayError("the search engines asked for a captcha; try again in a minute")
     }
 
     /** The live view's window, while it's open (screenshots are copied from it). */
@@ -275,3 +315,21 @@ var text=out.join('').replace(/[ \t ]+/g,' ').replace(/ *\n */g,'\n').replace(/
 return JSON.stringify({url:location.href,title:document.title,text:text,els:els,check:$CHECK.test(document.title)});
 })()"""
 }
+
+/** DuckDuckGo's results page: the top results as "1. title / link / snippet". */
+private const val DDG_RESULTS = """(function(){var o=[];
+document.querySelectorAll('article[data-testid="result"]').forEach(function(a){
+ var l=a.querySelector('a[data-testid="result-title-a"]');if(!l||o.length>=6)return;
+ var s=a.querySelector('[data-result="snippet"]');
+ o.push((o.length+1)+'. '+l.innerText.trim()+'\n   '+l.href+'\n   '+(s?s.innerText.replace(/\s+/g,' ').trim():''));
+});return o.join('\n');})()"""
+
+/** Bing's results page, with its redirect links turned back into the sites' own. */
+private const val BING_RESULTS = """(function(){var o=[];
+document.querySelectorAll('li.b_algo').forEach(function(a){
+ var l=a.querySelector('h2 a');if(!l||o.length>=6)return;
+ var h=l.href,m=h.match(/[?&]u=a1([^&]+)/);
+ if(m){try{h=atob(decodeURIComponent(m[1]).replace(/-/g,'+').replace(/_/g,'/'));}catch(e){}}
+ var s=a.querySelector('.b_caption p')||a.querySelector('p');
+ o.push((o.length+1)+'. '+l.innerText.trim()+'\n   '+h+'\n   '+(s?s.innerText.replace(/\s+/g,' ').trim():''));
+});return o.join('\n');})()"""
