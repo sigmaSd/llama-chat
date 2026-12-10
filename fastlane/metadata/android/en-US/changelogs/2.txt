@@ -1,0 +1,1 @@
+Works with any OpenAI-compatible server: llama-server, Ollama, vLLM or a hosted API. The API key can be left empty, and servers that refuse llama.cpp's chat template options get the request again without them.
