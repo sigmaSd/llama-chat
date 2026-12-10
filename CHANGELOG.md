@@ -8,7 +8,8 @@
 - Searches go on in the browser when DuckDuckGo asks for a captcha; long research always ends in an answer.
 - Agents: the model can hand a long task (research across many pages) to an agent with a context of its own, which reports back; its steps show under its card.
 - Answers keep going when you leave the app, and a notification says when one waits for your OK.
-- Scheduled tasks, answered as notifications, and reminders.
+- Scheduled tasks, answered as notifications, and reminders. Run now runs in the app; a run Android stops is tried again, and a time missed earlier today runs when the app next can.
+- Notes the model keeps between chats and scheduled runs (a timetable, a list), on a Notes screen of their own.
 - Tools for the calendar, notifications, music and Do Not Disturb.
 - Dictation shows the text as you speak.
 - The camera and photos in the sheet; a quick-settings tile and a home-screen widget.

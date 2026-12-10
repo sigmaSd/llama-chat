@@ -38,6 +38,8 @@ data class Schedule(
     /** ISO days, 1 (Monday) to 7; empty for every day. */
     val days: Set<Int> = emptySet(),
     val enabled: Boolean = true,
+    /** When it last ran to its end (or was set up): a time missed since then still runs that day. */
+    val lastRun: Long = 0,
 ) {
     /** The request's start, cut at a word. */
     val title: String
@@ -53,6 +55,13 @@ data class Schedule(
         if (!t.isAfter(after)) t = t.plusDays(1)
         while (days.isNotEmpty() && t.dayOfWeek.value !in days) t = t.plusDays(1)
         return t
+    }
+
+    /** Today's time if it has passed without a run (the phone was off, or Android didn't let it run). */
+    fun missed(now: LocalDateTime = LocalDateTime.now()): Boolean {
+        if (!enabled || days.isNotEmpty() && now.dayOfWeek.value !in days) return false
+        val due = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+        return !due.isAfter(now) && lastRun < due.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 }
 
@@ -83,7 +92,7 @@ object Schedules {
                 for (i in 0 until a.length()) {
                     val s = a.getJSONObject(i)
                     val d = s.optJSONArray("days") ?: JSONArray()
-                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true))
+                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()))
                 }
             }
             j.optJSONArray("reminders")?.let { a ->
@@ -107,7 +116,7 @@ object Schedules {
         val j = JSONObject()
             .put("schedules", JSONArray().apply {
                 list.forEach { s ->
-                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled))
+                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun))
                 }
             })
             .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at)) } })
@@ -116,11 +125,70 @@ object Schedules {
         tmp.renameTo(file)
     }
 
-    fun put(s: Schedule) {
+    /** Adds or changes a schedule; a time that passed earlier today doesn't count as missed. */
+    fun put(schedule: Schedule) {
+        val s = schedule.copy(lastRun = System.currentTimeMillis())
         val i = list.indexOfFirst { it.id == s.id }
         if (i >= 0) list[i] = s else list += s
         persist()
         arm(s)
+    }
+
+    private fun ranToTheEnd(id: String) {
+        val i = list.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return
+        list[i] = list[i].copy(lastRun = System.currentTimeMillis())
+        persist()
+    }
+
+    /** The chats of the runs going on now, by schedule: opening one shows it as it's written. */
+    val live = mutableMapOf<String, Conversation>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /**
+     * One run: a new chat with the prompt, answered with the tools, then a notification that opens it. A
+     * run stopped halfway leaves no chat (the next try makes its own) and throws the cancellation on.
+     */
+    suspend fun execute(s: Schedule) {
+        val c = Conversation(Task.Chat).apply {
+            persist = true
+            unattended = true
+            name = "⏰ " + s.title
+        }
+        live[s.id] = c
+        try {
+            c.send(Msg(Role.User, s.prompt))
+            try {
+                c.awaitIdle()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                c.persist = false // its last save would bring it back
+                History.delete(c.id)
+                throw e
+            }
+            ranToTheEnd(s.id)
+            val answer = c.lastAnswer
+            val text = answer?.error?.let { "Couldn't run: $it" } ?: answer?.content?.ifBlank { null } ?: "No answer."
+            notify(CHANNEL_RESULTS, s.id.hashCode(), s.title, text, Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_CHAT, c.id))
+        } finally {
+            live.remove(s.id)
+            c.close()
+        }
+    }
+
+    /** Run now, pressed in the app: it runs here, kept going by the answering notification like any chat. */
+    fun runHere(id: String) {
+        val s = list.firstOrNull { it.id == id } ?: return
+        if (id in live) return
+        scope.launch { execute(s) }
+    }
+
+    /** Android stopped a run: try again in a couple of minutes, a few times. */
+    fun retry(id: String, tries: Int) {
+        if (tries >= 3) return
+        at(System.currentTimeMillis() + 2 * 60_000, PendingIntent.getBroadcast(
+            app, id.hashCode() + 1,
+            Intent(app, Alarms::class.java).setAction(Alarms.ACTION_RETRY).putExtra("id", id).putExtra("tries", tries + 1),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        ))
     }
 
     fun remove(id: String) {
@@ -146,6 +214,8 @@ object Schedules {
     /** After a reboot, an update or a clock change: alarms are gone or wrong, so set them all again. */
     fun rearm() {
         list.forEach(::arm)
+        // A time that passed today with no run (the phone was off, or Android held the app back) runs now.
+        list.filter { it.missed() }.forEach { run(it.id) }
         val now = System.currentTimeMillis()
         reminders.toList().forEach { if (it.at < now - 60_000) fire(it) else arm(it) }
     }
@@ -175,13 +245,13 @@ object Schedules {
     private fun arm(r: Reminder) = at(r.at, pending(Alarms.ACTION_REMIND, r.id))
 
     /** Runs a scheduled task now (its time came, or the user pressed Run now). */
-    fun run(id: String) {
+    fun run(id: String, tries: Int = 0) {
         val js = app.getSystemService(JobScheduler::class.java)
         val jobId = id.hashCode()
-        if (js.getPendingJob(jobId) != null) return // already waiting or running
+        if (id in live || js.getPendingJob(jobId) != null) return // already waiting or running
         fun job(expedited: Boolean) = JobInfo.Builder(jobId, ComponentName(app, ScheduledRun::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-            .setExtras(PersistableBundle().apply { putString("id", id) })
+            .setExtras(PersistableBundle().apply { putString("id", id); putInt("tries", tries) })
             .apply { if (expedited && Build.VERSION.SDK_INT >= 31) setExpedited(true) }
             .build()
         // Expedited runs right away; when Android has none left for the app, a plain job runs soon after.
@@ -220,6 +290,7 @@ class Alarms : BroadcastReceiver() {
     companion object {
         const val ACTION_RUN = "io.github.sigmasd.llamachat.RUN"
         const val ACTION_REMIND = "io.github.sigmasd.llamachat.REMIND"
+        const val ACTION_RETRY = "io.github.sigmasd.llamachat.RETRY"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -230,6 +301,7 @@ class Alarms : BroadcastReceiver() {
                 Schedules.ran(id)
             }
             ACTION_REMIND -> id?.let(Schedules::reminder)?.let(Schedules::fire)
+            ACTION_RETRY -> if (id != null) Schedules.run(id, intent.getIntExtra("tries", 1))
             else -> Schedules.rearm()
         }
     }
@@ -247,45 +319,28 @@ class ScheduledRun : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val s = Schedules.list.firstOrNull { it.id == params.extras.getString("id") } ?: return false
         running[params.jobId] = scope.launch {
-            var again = false
+            var stopped = false
             try {
-                val c = Conversation(Task.Chat).apply {
-                    persist = true
-                    unattended = true
-                    name = "⏰ " + s.title
-                    send(Msg(Role.User, s.prompt))
-                }
-                try {
-                    try {
-                        c.awaitIdle()
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        History.delete(c.id) // stopped halfway: the next try makes its own chat
-                        throw e
-                    }
-                    val answer = c.lastAnswer
-                    val text = answer?.error?.let { "Couldn't run: $it" } ?: answer?.content?.ifBlank { null } ?: "No answer."
-                    Schedules.notify(
-                        Schedules.CHANNEL_RESULTS, s.id.hashCode(), s.title, text,
-                        Intent(applicationContext, MainActivity::class.java).putExtra(MainActivity.EXTRA_CHAT, c.id),
-                    )
-                } finally {
-                    c.close()
-                }
+                Schedules.execute(s)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                again = true
+                stopped = true
                 throw e
             } finally {
                 running.remove(params.jobId)
-                if (!again) jobFinished(params, false)
+                if (!stopped) jobFinished(params, false)
             }
         }
         return true
     }
 
-    /** Android stopped the job (its time ran out, or the network went): try again later. */
+    /**
+     * Android stopped the job (its time ran out, the network went, or it cancelled it): try again soon.
+     * Android's own retry doesn't come after a cancel, so the app sets its own.
+     */
     override fun onStopJob(params: JobParameters): Boolean {
         running.remove(params.jobId)?.cancel()
-        return true
+        params.extras.getString("id")?.let { Schedules.retry(it, params.extras.getInt("tries")) }
+        return false
     }
 
     override fun onDestroy() {

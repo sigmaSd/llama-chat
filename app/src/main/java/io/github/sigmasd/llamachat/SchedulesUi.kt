@@ -196,7 +196,7 @@ private fun SchedulesSection(askNotifications: () -> Unit) {
     Text("Scheduled tasks", style = MaterialTheme.typography.titleMedium)
     Text(
         "Requests that run by themselves, answered as a notification: “every morning, the weather and my calendar”. " +
-            "Ask for one in a chat, or add it here. Phone actions are never done on a schedule.",
+            "Ask for one in a chat, or add it here. Phone actions are never done on a schedule, except reminders and notes.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.outline,
     )
@@ -213,7 +213,7 @@ private fun SchedulesSection(askNotifications: () -> Unit) {
                 Switch(checked = s.enabled, onCheckedChange = { Schedules.put(s.copy(enabled = it)) })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Run now") { askNotifications(); Schedules.run(s.id) }
+                Pill("Run now") { askNotifications(); Schedules.runHere(s.id) }
                 Pill("Edit") { editing = s }
                 Pill("Delete") { Schedules.remove(s.id) }
             }

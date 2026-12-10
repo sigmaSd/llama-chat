@@ -184,7 +184,7 @@ object Tools {
         put(
             fn(
                 "schedule_task",
-                "Schedule a request to run by itself at a time of day, every day or on some days (\"every morning: the weather\"). Its answer arrives as a notification. It can use the tools that need no confirmation.",
+                "Schedule a request to run by itself at a time of day, every day or on some days (\"every morning: the weather\"). Its answer arrives as a notification. It can use the tools that need no confirmation, set reminders, and read and save notes.",
                 JSONObject()
                     .put("prompt", p("string", "The request, written to stand on its own"))
                     .put("time", p("string", "HH:MM, 24-hour"))
@@ -211,6 +211,22 @@ object Tools {
         put(fn("do_not_disturb", "Turn Do Not Disturb on (priority only) or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
         put(fn("flashlight", "Turn the flashlight on or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
         put(fn("copy_text", "Copy text to the clipboard.", JSONObject().put("text", p("string", "The text")), listOf("text")))
+        put(
+            fn(
+                "save_note",
+                "Keep a note that lasts between chats and scheduled runs (a list, a timetable such as the month's prayer times, one line per day). It replaces the note of that name; empty text deletes it.",
+                JSONObject().put("name", p("string", "A short name, e.g. “Fajr times Tunis 2026-12”")).put("text", p("string", "The whole note")),
+                listOf("name", "text"),
+            ),
+        )
+        put(
+            fn(
+                "read_note",
+                "Read a note. With no name: the list of notes. With find: only the note's lines that contain it (a date, a word).",
+                JSONObject().put("name", p("string", "The note's name")).put("find", p("string", "Optional: text the lines must contain")),
+                emptyList(),
+            ),
+        )
     }
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
@@ -278,6 +294,8 @@ object Tools {
             "media" -> "Media: " + a.optString("action").replace('_', '/')
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
+            "save_note" -> (if (a.optString("text").isBlank()) "Delete note “" else "Save note “") + a.optString("name") + "”"
+            "read_note" -> a.optString("name").takeIf { it.isNotBlank() }?.let { n -> "Read note “$n”" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List notes"
             else -> call.name
         }
     }
@@ -306,11 +324,11 @@ object Tools {
      */
     suspend fun run(call: ToolCall, unattended: Boolean = false): String {
         val context: Context
-        if (needsConfirm(call) && unattended) {
+        if (needsConfirm(call) && unattended && call.name != "remind") {
             call.state = ToolCall.State.Declined
             return "Not done: this is a scheduled run, with nobody there to confirm it. Tell the user what to do instead."
         }
-        if (needsConfirm(call)) {
+        if (needsConfirm(call) && !unattended) {
             call.state = ToolCall.State.Confirm
             Answering.waitingFor(describe(call))
             val decided = try {
@@ -507,6 +525,13 @@ object Tools {
                 }
                 "Copied."
             }
+            "save_note" -> withContext(Dispatchers.Main) {
+                val name = a.optString("name").ifBlank { throw IllegalStateException("the note needs a name") }
+                val text = a.optString("text")
+                Notes.put(name, text)
+                if (text.isBlank()) "Deleted." else "Saved (${text.lines().size} lines)" + (if (text.length > Notes.MAX) ", cut at ${Notes.MAX} characters." else ".") + " The user can see it on the Notes screen."
+            }
+            "read_note" -> withContext(Dispatchers.Main) { Notes.read(a.optString("name"), a.optString("find")) }
             else -> throw IllegalStateException("unknown tool ${call.name}")
         }
     }

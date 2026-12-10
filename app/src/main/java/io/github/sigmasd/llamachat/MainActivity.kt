@@ -97,14 +97,15 @@ class ChatModel : ViewModel() {
 
     fun take(c: Conversation) {
         if (c === conversation) return
-        conversation.close()
+        // A scheduled run's chat goes on when the user leaves it.
+        if (conversation !in Schedules.live.values) conversation.close()
         conversation = c
     }
 
     fun startNew() = take(newChat())
 
     fun open(id: String) {
-        if (id != conversation.id) History.load(id)?.let(::take)
+        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
     }
 
     fun delete(id: String) {
@@ -112,7 +113,9 @@ class ChatModel : ViewModel() {
         if (conversation.id == id) startNew()
     }
 
-    override fun onCleared() = conversation.close()
+    override fun onCleared() {
+        if (conversation !in Schedules.live.values) conversation.close()
+    }
 }
 
 private fun newChat() = Conversation(Task.Chat).apply { persist = true }
@@ -160,14 +163,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    // "chat", "settings" or "reminders"
+    // "chat", "settings", "reminders" or "notes"
     var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
     BackHandler(screen != "chat") { screen = "chat" }
     Surface(color = MaterialTheme.colorScheme.background) {
         when (screen) {
             "settings" -> SettingsScreen(vm) { screen = "chat" }
             "reminders" -> RemindersScreen { screen = "chat" }
-            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" })
+            "notes" -> NotesScreen { screen = "chat" }
+            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "notes" })
         }
     }
 }
@@ -183,7 +187,7 @@ private fun greeting(): String {
 }
 
 @Composable
-private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: () -> Unit) {
+private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: () -> Unit, openNotes: () -> Unit) {
     val c = vm.conversation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -209,6 +213,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 onDelete = vm::delete,
                 onSettings = { closeDrawer(); openSettings() },
                 onReminders = { closeDrawer(); openReminders() },
+                onNotes = { closeDrawer(); openNotes() },
             )
         },
     ) {
@@ -284,7 +289,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit) {
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -362,6 +367,13 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                 selected = false,
                 onClick = onReminders,
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
+            )
+            NavigationDrawerItem(
+                label = { Text("Notes") },
+                icon = { Ic(R.drawable.ic_note, null) },
+                selected = false,
+                onClick = onNotes,
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
             NavigationDrawerItem(
                 label = { Text("Settings") },
