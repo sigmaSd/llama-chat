@@ -6,7 +6,8 @@
   ("every morning: the weather and my calendar", "Friday evening: summarize the week's news on X"), with the
   tools, the answer arriving as a notification that opens the chat. WorkManager for the schedule; phone
   actions stay confirm-only, so a scheduled run can't do them unasked.
-- **Better web pages for the model** (0.2.0, next to scheduled tasks), smallest first:
+- **Better web pages for the model** (0.2.0, next to scheduled tasks), smallest first. The goal: the model
+  can search a shop like mytek.tn and answer questions about its products (prices, stock, comparisons).
   1. Smarter page text: drop `<nav>`, `<header>`, menus and the big lists of links, prefer `<main>` or
      `<article>`. Shops (a category menu first, the products after) lose most of `read_page`'s 12,000
      characters to the menu today, and the list gets cut off.
