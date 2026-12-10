@@ -25,7 +25,8 @@ click through (its search box, filters, next pages), browse it. To show the user
 (alarm, timer, reminder, calendar event, message, call, directions, opening an app, music, Do Not Disturb,
 the flashlight), call the tool: the user confirms on screen before it happens. For something to do
 regularly ("every morning..."), schedule it. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
-location rather than asking. Call tools only when the request needs them."""
+location rather than asking. Call tools only when the request needs them. Tool results may end with how full
+your context is: pages take room, so when it gets full, stop using tools and answer with what you have."""
 
 enum class Task(val title: String, val system: String, val tools: Boolean = false) {
     Chat(
@@ -213,6 +214,21 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 
+    /**
+     * How full the model's context is after a round of tools, for the model to see (it stops browsing and
+     * answers before it runs out): the answer's own count plus the results added since, at ~3 characters a token.
+     */
+    private fun budget(r: Msg): String? {
+        val size = Models.list.firstOrNull { it.id == Prefs.current.model }?.context?.takeIf { it > 0 } ?: return null
+        val used = (r.stats?.total ?: return null) + messages.takeLastWhile { it !== r }.sumOf { it.content.length + it.images.size * 3000 } / 3
+        val percent = used * 100 / size
+        return when {
+            percent >= 85 -> "[Context: about $used of $size tokens used ($percent%). It is nearly full: use no more tools, answer now with what you have.]"
+            percent >= 40 -> "[Context: about $used of $size tokens used ($percent%). A page takes 3,000 to 4,000.]"
+            else -> null
+        }
+    }
+
     /** Tokens the conversation takes in the model's context, as of the last answer (0 before one). */
     val tokens: Int get() = messages.lastOrNull { it.stats != null }?.stats?.total ?: 0
 
@@ -259,6 +275,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                         call.result = Tools.run(call, unattended)
                         messages += Msg(Role.Tool, call.result, toolCallId = call.id)
                     }
+                    budget(r)?.let { note -> messages.last().let { it.content = it.content + "\n\n" + note } }
                     // Tool results carry text only: images (a page's screenshot) follow as a message of their own.
                     r.toolCalls.flatMap { it.images }.takeIf { it.isNotEmpty() }?.let {
                         messages += Msg(Role.User, "[The screenshot you asked for.]", it, auto = true)
