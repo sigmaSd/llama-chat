@@ -252,7 +252,7 @@ object Tools {
         put(
             fn(
                 "open_page",
-                "Show a page on the user's screen, in the app's browser, and read its text back like browse (scripts run, links numbered): a site the user asks to open or see, or an HTML file you wrote. To see how it looks, call browser_screenshot after.",
+                "Show a page on the user's screen, in the app's browser, and read its text back like browse (scripts run, links numbered; for your own pages, with any script errors and files that didn't load): a site the user asks to open or see, or an HTML file you wrote. To see how it looks, call browser_screenshot after.",
                 JSONObject().put("page", p("string", "A web address (reddit.com/r/LocalLLaMA), or your file's path (fajr/index.html)")),
                 listOf("page"),
             ),
@@ -648,7 +648,7 @@ object Tools {
         }
 
     /** Pages read lately, by address, so reading on doesn't fetch again. */
-    private class Page(val url: String, val title: String, val text: String, val browser: Boolean)
+    private class Page(val url: String, val title: String, val text: String, val browser: Boolean, val errors: List<String> = emptyList())
 
     private val pages = object : LinkedHashMap<String, Page>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Page>?) = size > 8
@@ -664,7 +664,9 @@ object Tools {
         call.browser = true
         call.page = p.url
         if (p.check) return null
-        return Page(p.url, p.title, p.text, true).also { pages[p.url] = it }
+        // Its errors are told once, not again when it's read on.
+        pages[p.url] = Page(p.url, p.title, p.text, true)
+        return Page(p.url, p.title, p.text, true, p.errors)
     }
 
     /** One part of a page for the model, ending at a line break when one is near, with how to read on. */
@@ -676,6 +678,10 @@ object Tools {
         return buildString {
             append("Title: ").append(page.title).append("\nAddress: ").append(page.url).append('\n')
             if (page.browser) append("(In the browser: browser_click and browser_type take the [numbers].)\n")
+            if (from == 0 && page.errors.isNotEmpty()) {
+                append("\nErrors on the page (fix them in your files, then open it again):\n")
+                page.errors.forEach { append("- ").append(it).append('\n') }
+            }
             append('\n').append(text, from, to)
             if (to < text.length) append("\n\n[Characters $from-$to of ${text.length}. To read on: read_page with offset $to.]")
             else if (from > 0) append("\n\n[End of the page.]")

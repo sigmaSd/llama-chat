@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The model sees what went wrong on the pages it writes (script errors, files that didn't load) when it
+  opens them, so it can fix them.
+
 ## 0.2.0
 
 - Web pages: the main text without menus, read in parts; a built-in browser the model drives (search boxes,

@@ -4,7 +4,7 @@ An Android app for your own AI models. It works with any OpenAI-compatible serve
 vLLM or a hosted API), and it is built into Android rather than being a chat screen alone.
 
 To run the models on your own PC, use [llamatop](https://github.com/sigmaSd/llamatop). It serves them over
-Tailscale and writes down your speech on the PC. You set the app up by scanning two of its QR codes.
+Tailscale and writes down your speech on the PC, with Cohere Transcribe running locally. You set the app up by scanning two of its QR codes.
 
 <p>
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-chat.png" width="200" alt="An answer with a table, from pages the model read">
@@ -19,7 +19,8 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
 - **Share** text, links, images and PDFs to it.
 - **Assistant**: a long-press opens it over any app, with what's on the screen as context. Also a
   quick-settings tile and a home-screen widget.
-- **Voice**: your server writes down what you say as you speak (`/v1/audio/transcriptions`), or the phone does.
+- **Voice**: your server writes down what you say as you speak (`/v1/audio/transcriptions`; llamatop runs Cohere
+  Transcribe on your PC, so your voice doesn't leave it), or the phone does.
 - **Web**: the model searches and reads pages, and drives a built-in browser for shops and script-built sites.
 - **Phone tools**: alarms, reminders, calendar, messages, maps, music, Do Not Disturb, notifications and your
   location. Actions that change something wait for you to tap.

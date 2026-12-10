@@ -7,7 +7,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
@@ -37,6 +43,19 @@ object Browser {
     private var web: WebView? = null
     private var elements = mapOf<Int, Element>()
     private var loads = 0
+
+    /**
+     * What went wrong on the model's own pages since they were last read (script errors, files that didn't
+     * load), so it sees its mistakes rather than only a page without them. Main thread.
+     */
+    private val errors = LinkedHashSet<String>()
+
+    private fun error(text: String) {
+        if (Files.Bridge.onPage && errors.size < 15) errors += text.take(300)
+    }
+
+    /** A script's or file's address, as the model's path when it's one of its files. */
+    private fun where(url: String) = Files.pathOf(url) ?: url
 
     /** The page shown, for the live view's title bar. */
     var url by mutableStateOf("")
@@ -86,6 +105,29 @@ object Browser {
             // Links that leave the web (intent:, mailto:, market:) stay unopened.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 request.url.scheme !in setOf("http", "https")
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (!request.isForMainFrame) error("Couldn't load ${where(request.url.toString())} (${response.statusCode} ${response.reasonPhrase.orEmpty()})".trim())
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, e: WebResourceError) {
+                if (!request.isForMainFrame) error("Couldn't load ${where(request.url.toString())}: ${e.description}")
+            }
+        }
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    val at = m.sourceId()?.takeIf { it.isNotBlank() }?.let { " (${where(it)} line ${m.lineNumber()})" }.orEmpty()
+                    error(m.message() + at)
+                }
+                return false
+            }
+
+            // Dialogs stay unshown, as with no client: nobody may be looking, and the view may be off screen.
+            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult) = true.also { result.cancel() }
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult) = true.also { result.cancel() }
+            override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult) = true.also { result.cancel() }
+            override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult) = true.also { result.confirm() }
         }
         web = this
         offscreen()
@@ -156,6 +198,7 @@ object Browser {
     suspend fun open(url: String, show: Boolean = false): Page = withContext(Dispatchers.Main) {
         val v = view()
         val before = loads
+        errors.clear()
         v.loadUrl(url)
         // Shown as it loads, with its address in the bar (an empty bar would take the keyboard).
         if (show) {
@@ -256,7 +299,8 @@ return true})()"""
         return "data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
-    class Page(val url: String, val title: String, val text: String, val check: Boolean)
+    /** A page read: [errors] are what went wrong on the model's own page since it was last read. */
+    class Page(val url: String, val title: String, val text: String, val check: Boolean, val errors: List<String> = emptyList())
 
     /**
      * Waits for the page to load and its text to stop changing (scripts filling it in). A browser check
@@ -289,7 +333,8 @@ return true})()"""
         }
         url = j.optString("url")
         title = j.optString("title")
-        return Page(url, title, j.optString("text"), j.optBoolean("check"))
+        val found = errors.toList().also { errors.clear() }
+        return Page(url, title, j.optString("text"), j.optBoolean("check"), found)
     }
 
     private suspend fun js(v: WebView, script: String): String = suspendCancellableCoroutine { cont ->

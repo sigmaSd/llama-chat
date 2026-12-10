@@ -1,12 +1,12 @@
 <p>Llama Chat is an Android app for your own AI models. It works with any OpenAI-compatible server, such as llama-server, Ollama, vLLM or a hosted API.</p>
 
-<p>To run the models on your own PC, use <a href="https://github.com/sigmaSd/llamatop">llamatop</a> (Linux). It serves them over your Tailscale network and writes down your speech on the PC. You set the app up by scanning two of its QR codes.</p>
+<p>To run the models on your own PC, use <a href="https://github.com/sigmaSd/llamatop">llamatop</a> (Linux). It serves them over your Tailscale network and writes down your speech on the PC, with Cohere Transcribe running locally. You set the app up by scanning two of its QR codes.</p>
 
 <ul>
 <li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the selected text, or ask about it. Rewrite and Translate can replace the selection.</li>
 <li><b>Share to it</b>: text, links (it reads the page), images and PDFs.</li>
 <li><b>Assistant</b>: make it your phone's digital assistant, and a long-press opens it over any app with the screen as context.</li>
-<li><b>Voice</b>: your server writes down what you say, as you speak (the speech-to-text API, which llamatop provides), or the phone's own recognizer does.</li>
+<li><b>Voice</b>: your server writes down what you say, as you speak (the speech-to-text API; llamatop runs Cohere Transcribe on your PC, so your voice doesn't leave it), or the phone's own recognizer does.</li>
 <li><b>Web</b>: the model searches the web (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by scripts, it drives a built-in browser (search boxes, links, screenshots) that you can watch.</li>
 <li><b>Phone tools</b>: alarms, timers and reminders, calendar events, message drafts, the dialer and maps, apps, music, Do Not Disturb, the flashlight, your calendar, your notifications (with your permission) and your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
 <li><b>Files and pages</b>: the model keeps notes and data between chats, and writes web pages (a chart, a checklist, a small app or game) that it opens on your screen. A Files screen lists them.</li>
