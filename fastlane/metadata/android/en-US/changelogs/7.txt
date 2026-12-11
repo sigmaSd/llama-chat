@@ -1,0 +1,1 @@
+Ask the model to go on in a new chat when one gets long: it writes a brief of the goal, what was decided and what's left, and the new chat starts from it. Long chats keep room: once half the context is used, older pages and search results are cut to their start.

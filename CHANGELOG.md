@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3
+
+- "Go on in a new chat": when a chat gets long, ask the model to continue in a new one. It writes a brief of
+  the goal, what was decided and what's left, and the new chat opens from it in place of the old one, which
+  stays in the history.
+- Long chats keep room: once a chat takes half the model's context, older tool results (pages, searches,
+  files) are cut to their start, with a note on what to call again, and older screenshots are dropped. The
+  last three results stay whole.
+
 ## 0.3.2
 
 - A calculator for the model: it runs a short JavaScript (no web, no files, stopped after 5 seconds) to

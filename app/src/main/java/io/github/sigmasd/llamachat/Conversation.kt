@@ -268,7 +268,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), thinking = false,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) }
                 b.toString().trim().removePrefix("Title:").trim().trim('"', '“', '”', '.', '*').lineSequence().firstOrNull()?.take(60)
-                    ?.takeIf { it.isNotBlank() && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.let {
+                    ?.takeIf { it.firstOrNull()?.isLetterOrDigit() == true && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.let {
                     name = it
                     save()
                 }
@@ -281,7 +281,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
         val watch = launch { watchStart(r, round) }
         try {
-            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
+            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null).collect { e ->
                 watch.cancel()
                 r.status = null
                 take(r, round, e)
@@ -342,6 +342,39 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         return Regex("exceeds the available context|maximum context length|context length exceeded|too many tokens", RegexOption.IGNORE_CASE).containsMatchIn(m)
     }
 
+    /** Opens a new chat that starts from [brief], in place of this one (Main takes it from [Handoff]). */
+    private fun continueIn(brief: String) {
+        val from = title
+        val c = Conversation(Task.Chat).also { it.persist = true; it.thinking = thinking; it.name = "$from (continued)" }
+        c.send(Msg(Role.User, "[Going on from the chat “$from”. The brief written there:]\n$brief", shown = "Going on from “$from”:\n\n$brief"))
+        Handoff.conversation = c
+    }
+
+    /** About how many tokens the chat takes, and the model's context: the last answer's count plus what came since, at ~3 characters a token. */
+    private fun usage(): Pair<Int, Int>? {
+        val size = Models.list.firstOrNull { it.id == Prefs.current.model }?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
+        val last = messages.lastOrNull { it.stats != null } ?: return null
+        val used = last.stats!!.total + messages.takeLastWhile { it !== last }.sumOf { it.content.length + it.images.size * 3000 } / 3
+        return used to size
+    }
+
+    /**
+     * Once the chat takes half the context, clears all but the last few tool results to their start, with
+     * what to call again for the rest, and drops all but the last screenshot: results are what fills a long
+     * chat. Each result is cleared once, so the server's prompt cache is read again only then.
+     */
+    private fun clearOld() {
+        val (used, size) = usage() ?: return
+        if (used * 2 < size) return
+        val calls = messages.flatMap { it.toolCalls }.associateBy { it.id }
+        messages.filter { it.role == Role.Tool }.dropLast(KEEP_RESULTS).filter { it.content.length > 1200 }.forEach { m ->
+            val call = calls[m.toolCallId]?.let { "${it.name} ${Tools.sent(it)}".take(300) } ?: "the tool"
+            m.content = m.content.take(300).trimEnd() + "\n[…cleared to make room in the context: call $call again if you need the rest]"
+        }
+        val shots = messages.filter { it.auto && it.images.isNotEmpty() }
+        messages.removeAll(shots.dropLast(1).toSet())
+    }
+
     /** Cuts every tool result to its start, and drops screenshots: what's left of a full context. */
     private fun cutResults() {
         messages.removeAll { it.auto && it.images.isNotEmpty() }
@@ -355,8 +388,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
      * answers before it runs out): the answer's own count plus the results added since, at ~3 characters a token.
      */
     private fun budget(r: Msg): String? {
-        val size = Models.list.firstOrNull { it.id == Prefs.current.model }?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
-        val used = (r.stats?.total ?: return null) + messages.takeLastWhile { it !== r }.sumOf { it.content.length + it.images.size * 3000 } / 3
+        if (r.stats == null) return null
+        val (used, size) = usage() ?: return null
         val percent = used * 100 / size
         // Room for two more results the size of the biggest so far, and the answer.
         val biggest = messages.filter { it.role == Role.Tool }.maxOfOrNull { it.content.length / 3 } ?: 0
@@ -406,12 +439,15 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         job = scope.launch {
             val me = coroutineContext[Job]
             var reply: Msg? = null
+            // The brief of a new chat to go on in (new_chat), opened once this answer ends.
+            var next: String? = null
             Answering.started()
             try {
                 // Set when the context filled up: older results were cut, and the next round answers without tools.
                 var cut = false
                 var round = 0
                 while (round < MAX_ROUNDS) {
+                    if (!cut) clearOld()
                     // The last round has no tools, so a long search still ends in an answer.
                     val last = cut || round == MAX_ROUNDS - 1
                     if (round == MAX_ROUNDS - 1 && !cut) messages += Msg(Role.User, "[That's enough tools for this request: answer now with what you found.]", auto = true)
@@ -439,6 +475,11 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                         call.result = Tools.run(call, unattended)
                         messages += Msg(Role.Tool, call.result, toolCallId = call.id)
                     }
+                    val handover = r.toolCalls.firstOrNull { it.name == "new_chat" && it.state == ToolCall.State.Done }
+                    if (handover != null) {
+                        next = handover.args.optString("brief")
+                        break
+                    }
                     budget(r)?.let { note -> messages.last().let { it.content = it.content + "\n\n" + note } }
                     // Tool results carry text only: images (a page's screenshot) follow as a message of their own.
                     r.toolCalls.flatMap { it.images }.takeIf { it.isNotEmpty() }?.let {
@@ -463,10 +504,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 if (job === me || job == null) busy = false
                 save()
                 if (job === me && reply?.error == null) nameIt()
+                next?.let(::continueIn)
             }
         }
     }
 }
+
+/** Tool results kept whole when older ones are cleared (the ones an answer is working with). */
+private const val KEEP_RESULTS = 3
 
 /** Model turns per answer: each can call tools (searches, pages, clicks). */
 private const val MAX_ROUNDS = 25
@@ -476,5 +521,6 @@ private var learnedContext = 0
 
 /** Hands a conversation from the sheet to the chat screen ("Open in chat"). */
 object Handoff {
-    var conversation: Conversation? = null
+    /** A chat for the main screen to take: from the sheet, or one a chat went on in (new_chat). */
+    var conversation by mutableStateOf<Conversation?>(null)
 }

@@ -182,6 +182,16 @@ private fun Main(vm: ChatModel) {
     // "chat", "settings", "reminders", "files" or "artifacts"
     var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
     BackHandler(screen != "chat") { screen = "chat" }
+    // A chat that went on in a new one (new_chat) hands it over here.
+    Handoff.conversation?.let { c ->
+        LaunchedEffect(c) {
+            Handoff.conversation = null
+            c.persist = true
+            c.save()
+            vm.take(c)
+            screen = "chat"
+        }
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         when (screen) {
             "settings" -> SettingsScreen(vm) { screen = "chat" }
@@ -605,7 +615,7 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             var showSystem by rememberSaveable { mutableStateOf(false) }
             OutlinedButton(onClick = { showSystem = !showSystem }) { Text(if (showSystem) "Hide the system prompt" else "Show the system prompt") }
             if (showSystem) {
-                val tools = remember { estimateTokens(Tools.definitions(agent = true).toString()) }
+                val tools = remember { estimateTokens(Tools.definitions(agent = true, newChat = true).toString()) }
                 OutlinedTextField(
                     // The source's line breaks joined, its paragraphs kept: the model gets the same text.
                     Task.Chat.system.replace(Regex("(?<!\n)\n(?!\n)"), " "), {}, Modifier.fillMaxWidth(), readOnly = true,

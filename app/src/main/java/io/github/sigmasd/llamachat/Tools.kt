@@ -87,8 +87,25 @@ object Tools {
     private fun p(type: String, description: String) = JSONObject().put("type", type).put("description", description)
 
     /** The same every time, so llama-server's prompt cache keeps it. */
-    /** The tools for a conversation: with `agent` for the user's chats, without it for agents themselves. */
-    fun definitions(agent: Boolean): JSONArray = if (agent) withAgent else definitions
+    /**
+     * The tools for a conversation: with `agent` for the user's chats, without it for agents themselves;
+     * with `newChat` for a chat of the main screen, which can go on in a new one.
+     */
+    fun definitions(agent: Boolean, newChat: Boolean = false): JSONArray = if (newChat) withNewChat else if (agent) withAgent else definitions
+
+    private val withNewChat: JSONArray by lazy {
+        JSONArray().apply {
+            for (i in 0 until withAgent.length()) put(withAgent.get(i))
+            put(
+                fn(
+                    "new_chat",
+                    "Go on in a new chat, when the user asks for one (this one is long, or its context is filling up). It starts from your brief and opens in place of this chat, which stays in the history.",
+                    JSONObject().put("brief", p("string", "All the new chat needs, as it sees nothing of this one: the goal, what was decided and the user's answers, what's done (files, tasks, reminders), and what's left to do next.")),
+                    listOf("brief"),
+                ),
+            )
+        }
+    }
 
     private val withAgent: JSONArray by lazy {
         JSONArray().apply {
@@ -389,6 +406,7 @@ object Tools {
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
             "calculate" -> "Calculate"
+            "new_chat" -> "Continue in a new chat"
             "write_file" -> "Write ${a.optString("path")}" + (a.optString("content").length.takeIf { it > 0 }?.let { " · ${Files.size(it.toLong())}" } ?: "")
             "edit_file" -> "Edit ${a.optString("path")}"
             "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
@@ -642,6 +660,8 @@ object Tools {
                 "Flashlight " + (if (a.optBoolean("on")) "on." else "off.")
             }
             "calculate" -> Calc.run(context, a.optString("code"))
+            // Conversation opens the new chat once this answer ends.
+            "new_chat" -> "The new chat is open with your brief and carries on from there."
             "copy_text" -> {
                 withContext(Dispatchers.Main) {
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Llama Chat", a.optString("text")))
