@@ -8,6 +8,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -128,6 +130,8 @@ class Msg(
     var reasoning by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var stats by mutableStateOf<Event.Stats?>(null)
+    /** What an answer waits for before its first word (the model starting, the chat being read): not kept. */
+    var status by mutableStateOf<String?>(null)
 
     fun toJson(): JSONObject {
         val j = JSONObject().put("role", role.name.lowercase())
@@ -261,22 +265,58 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     }
 
     /** Streams one answer of the model into [r]: its text, thinking and tool calls. */
-    private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) {
-        Gateway.stream(task.system, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
-            when (e) {
-                is Event.Text -> {
-                    e.reasoning?.let { r.reasoning += it }
-                    e.content?.let { r.content += it }
-                }
-                is Event.ToolDelta -> {
-                    while (r.toolCalls.size <= e.index) r.toolCalls += ToolCall("call_${round}_${r.toolCalls.size}", "")
-                    val call = r.toolCalls[e.index]
-                    e.id?.let { call.id = it }
-                    e.name?.let { call.name += it }
-                    e.arguments?.let { call.arguments += it }
-                }
-                is Event.Stats -> r.stats = e
+    private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
+        val watch = launch { watchStart(r, round) }
+        try {
+            Gateway.stream(task.system, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
+                watch.cancel()
+                r.status = null
+                take(r, round, e)
             }
+        } finally {
+            watch.cancel()
+            r.status = null
+        }
+    }
+
+    /**
+     * Until the first word, says what the answer waits for: the model starting (llamatop lists it as not
+     * ready while it loads), then the server reading the chat. Quiet for answers that start at once.
+     */
+    private suspend fun watchStart(r: Msg, round: Int) {
+        delay(800)
+        val id = Prefs.current.model
+        var started = false
+        while (true) {
+            val m = try {
+                Gateway.models().firstOrNull { it.id == id }
+            } catch (_: Exception) {
+                null
+            }
+            if (m == null || m.ready) break
+            started = true
+            r.status = "Starting ${shortModel(id)}…"
+            delay(2000)
+        }
+        // The chip's list says it's running now.
+        if (started) Models.load()
+        r.status = if (round == 0) "Reading the chat…" else "Reading the results…"
+    }
+
+    private fun take(r: Msg, round: Int, e: Event) {
+        when (e) {
+            is Event.Text -> {
+                e.reasoning?.let { r.reasoning += it }
+                e.content?.let { r.content += it }
+            }
+            is Event.ToolDelta -> {
+                while (r.toolCalls.size <= e.index) r.toolCalls += ToolCall("call_${round}_${r.toolCalls.size}", "")
+                val call = r.toolCalls[e.index]
+                e.id?.let { call.id = it }
+                e.name?.let { call.name += it }
+                e.arguments?.let { call.arguments += it }
+            }
+            is Event.Stats -> r.stats = e
         }
     }
 
@@ -315,6 +355,29 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 
+    /**
+     * Mends what a stopped answer left (also in chats saved before this was done): calls whose arguments
+     * were cut off are dropped, as the server can't read them, and calls that never ran get a result saying
+     * so, as servers want one for each call.
+     */
+    private fun mend() {
+        var i = 0
+        while (i < messages.size) {
+            val m = messages[i++]
+            if (m.role != Role.Assistant || m.toolCalls.isEmpty()) continue
+            m.toolCalls.removeAll { it.arguments.isNotBlank() && runCatching { JSONObject(it.arguments) }.isFailure }
+            var end = i
+            while (end < messages.size && messages[end].role == Role.Tool) end++
+            val answered = messages.subList(i, end).mapNotNull { it.toolCallId }.toSet()
+            m.toolCalls.filter { it.id !in answered }.forEach {
+                if (it.state != ToolCall.State.Done && it.state != ToolCall.State.Failed) it.state = ToolCall.State.Declined
+                if (it.result.isBlank()) it.result = "Not done: the user stopped the answer before it ran."
+                messages.add(end++, Msg(Role.Tool, it.result, toolCallId = it.id))
+            }
+            i = end
+        }
+    }
+
     /** Tokens the conversation takes in the model's context, as of the last answer (0 before one). */
     val tokens: Int get() = messages.lastOrNull { it.stats != null }?.stats?.total ?: 0
 
@@ -325,6 +388,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
      * the next answer with their results, until one calls none.
      */
     private fun answer() {
+        mend()
         busy = true
         job = scope.launch {
             val me = coroutineContext[Job]
@@ -370,7 +434,13 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     save()
                 }
             } catch (e: CancellationException) {
-                reply?.toolCalls?.forEach { if (it.state in setOf(ToolCall.State.Confirm, ToolCall.State.Running, ToolCall.State.Waiting)) it.state = ToolCall.State.Declined }
+                reply?.let { r ->
+                    // Calls cut off while being written: their half arguments would make the server refuse the chat.
+                    r.toolCalls.removeAll { it.state == ToolCall.State.Streaming }
+                    r.toolCalls.forEach { if (it.state in setOf(ToolCall.State.Confirm, ToolCall.State.Running, ToolCall.State.Waiting)) it.state = ToolCall.State.Declined }
+                }
+                // A newer answer mended the chat when it started, and its own calls are still being written.
+                if (job === me || job == null) mend()
                 throw e
             } catch (e: Exception) {
                 reply?.error = e.message ?: e.toString()

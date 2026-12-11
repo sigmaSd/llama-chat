@@ -296,6 +296,12 @@ class QuickActivity : ComponentActivity() {
         setContent { AppTheme { Sheet(vm, this); BrowserView() } }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // For the dot on the model chip: does the server answer?
+        Models.load()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         if (isFinishing && vm.task == Task.Assist) ScreenContext.session?.hide()

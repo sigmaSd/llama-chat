@@ -7,6 +7,11 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -36,49 +43,49 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.delay
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // Warm neutrals and a clay accent, light and dark.
 // Blue like the app's icon, on cool grays.
@@ -187,7 +194,10 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
                 msg.toolCalls.forEach { ToolCard(it) }
             }
         } else if (msg.content.isEmpty() && busy && msg.reasoning.isEmpty() && msg.error == null) {
-            CircularProgressIndicator(Modifier.padding(vertical = 6.dp).size(18.dp), strokeWidth = 2.dp, color = colors.primary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.padding(vertical = 6.dp).size(18.dp), strokeWidth = 2.dp, color = colors.primary)
+                msg.status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.outline) }
+            }
         }
         msg.error?.let {
             Text(
@@ -311,6 +321,14 @@ fun Composer(
         }
         voice.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
         notice?.let { Text(it, color = Color(0xFFE0A030), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
+        if (Models.status == Models.Status.Unreachable) {
+            Text(
+                "${Models.error} · Tap to try again",
+                color = colors.error,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { Models.load() }.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = tools)
             // The mic, when something can write speech down: the server's speech model, or the phone's own.
@@ -558,6 +576,37 @@ fun ToolButton(icon: Int, description: String, onClick: () -> Unit) {
     ) { Ic(icon, description, Modifier.size(20.dp)) }
 }
 
+/** Whether the server answers: green when it does, red when it can't be reached, grey (pulsing) while checking. */
+@Composable
+fun ServerDot() {
+    val colors = MaterialTheme.colorScheme
+    val status = Models.status
+    val pulse by rememberInfiniteTransition().animateFloat(
+        0.3f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse),
+    )
+    Box(
+        Modifier
+            .padding(end = 8.dp)
+            .size(8.dp)
+            .alpha(if (status == Models.Status.Checking) pulse else 1f)
+            .clip(CircleShape)
+            .background(
+                when (status) {
+                    Models.Status.Connected -> Color(0xFF4CAF50)
+                    Models.Status.Unreachable -> colors.error
+                    Models.Status.Checking -> colors.outline
+                },
+            )
+            .semantics {
+                contentDescription = when (status) {
+                    Models.Status.Connected -> "Server connected"
+                    Models.Status.Unreachable -> "Server unreachable"
+                    Models.Status.Checking -> "Checking the server"
+                }
+            },
+    )
+}
+
 /** The model and thinking, as one chip that opens the server's list of models. */
 @Composable
 fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
@@ -577,6 +626,7 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            ServerDot()
             Text(
                 shortModel(s.model) + if (thinking) " · Thinking" else "",
                 style = MaterialTheme.typography.labelLarge,

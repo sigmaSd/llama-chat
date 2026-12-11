@@ -1,15 +1,17 @@
 package io.github.sigmasd.llamachat
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,6 +20,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 /** A model the server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. */
@@ -53,13 +56,15 @@ object Gateway {
     }
 
     suspend fun models(s: Settings = Prefs.current): List<Model> = withContext(Dispatchers.IO) {
-        friendly(s) {
-            modelList(s)
+        stoppable {
+            friendly(s) {
+                modelList(s)
+            }
         }
     }
 
-    private fun modelList(s: Settings): List<Model> =
-        http.newCall(request(s, "/models").build()).execute().use { r ->
+    private fun Stoppable.modelList(s: Settings): List<Model> =
+        call(request(s, "/models").build()).execute().use { r ->
             if (!r.isSuccessful) throw failure(r)
             val data = JSONObject(r.body!!.string()).getJSONArray("data")
             (0 until data.length()).map {
@@ -69,14 +74,44 @@ object Gateway {
             }
         }
 
-    /** Says what to check when the gateway can't be reached at all. */
+    /** The calls [stoppable] makes, to cancel. */
+    private class Stoppable {
+        val calls = CopyOnWriteArrayList<Call>()
+        fun call(r: Request): Call = http.newCall(r).also { calls += it }
+    }
+
+    /**
+     * Runs [f], cancelling the calls it makes as soon as the coroutine is cancelled. A call blocks its thread
+     * until the server answers (minutes while llamatop starts a model) and doesn't notice the coroutine
+     * stopping, so without this Stop waits for the answer to start.
+     */
+    private suspend fun <T> stoppable(f: suspend Stoppable.() -> T): T = coroutineScope {
+        val s = Stoppable()
+        val stopper = launch {
+            try {
+                awaitCancellation()
+            } finally {
+                s.calls.forEach { it.cancel() }
+            }
+        }
+        try {
+            s.f()
+        } catch (e: IOException) {
+            // A cancelled call fails ("Canceled", "Socket closed"): that's the stop, not an error to show.
+            if (s.calls.any { it.isCanceled() }) throw CancellationException("Stopped", e) else throw e
+        } finally {
+            stopper.cancel()
+        }
+    }
+
+    /** Says what to check when the gateway can't be reached at all (and the status shows it). */
     private inline fun <T> friendly(s: Settings, f: () -> T): T =
         try {
-            f()
+            f().also { Models.reached() }
         } catch (e: java.net.UnknownHostException) {
-            throw GatewayError("Can't find ${host(s)}: check the address (and Tailscale, for an address on your tailnet)")
+            throw GatewayError("Can't find ${host(s)}: check the address (and Tailscale, for an address on your tailnet)").also { Models.unreachable(it.message!!) }
         } catch (e: java.net.ConnectException) {
-            throw GatewayError("Can't reach ${host(s)}: is the server running, and reachable from this phone?")
+            throw GatewayError("Can't reach ${host(s)}: is the server running, and reachable from this phone?").also { Models.unreachable(it.message!!) }
         } catch (e: java.net.SocketTimeoutException) {
             throw GatewayError("${host(s)} didn't answer in time")
         }
@@ -107,52 +142,54 @@ object Gateway {
         // refuse unknown fields (OpenAI's own API) get the request again without it.
         if (s.baseUrl !in noTemplateKwargs) body.put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
         if (tools != null) body.put("tools", tools)
-        suspend fun call() = http.newCall(
-            request(s, "/chat/completions")
-                .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .build(),
-        ).also { c -> currentCoroutineContext()[Job]?.invokeOnCompletion { c.cancel() } }
-        var r = friendly(s) { call().execute() }
-        if (r.code in 400..422 && body.has("chat_template_kwargs")) {
-            val text = r.body?.string().orEmpty()
-            r.close()
-            if (!text.contains("chat_template_kwargs")) throw failure(r.code, text)
-            noTemplateKwargs += s.baseUrl
-            body.remove("chat_template_kwargs")
-            r = friendly(s) { call().execute() }
-        }
-        r.use { r ->
-            if (!r.isSuccessful) throw failure(r)
-            val source = r.body!!.source()
-            while (true) {
-                val line = source.readUtf8Line() ?: break
-                if (!line.startsWith("data:")) continue
-                val data = line.removePrefix("data:").trim()
-                if (data == "[DONE]") break
-                val j = JSONObject(data)
-                j.optJSONObject("error")?.let { throw GatewayError(it.optString("message", data)) }
-                val delta = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
-                if (delta != null) {
-                    val reasoning = delta.optStringOrNull("reasoning_content")
-                    val content = delta.optStringOrNull("content")
-                    if (reasoning != null || content != null) emit(Event.Text(reasoning, content))
-                    delta.optJSONArray("tool_calls")?.let { calls ->
-                        for (k in 0 until calls.length()) {
-                            val t = calls.getJSONObject(k)
-                            val f = t.optJSONObject("function")
-                            emit(Event.ToolDelta(t.optInt("index", k), t.optStringOrNull("id"), f?.optStringOrNull("name"), f?.optStringOrNull("arguments")))
+        stoppable {
+            fun send() = call(
+                request(s, "/chat/completions")
+                    .post(body.toString().toRequestBody("application/json".toMediaType()))
+                    .build(),
+            )
+            var r = friendly(s) { send().execute() }
+            if (r.code in 400..422 && body.has("chat_template_kwargs")) {
+                val text = r.body?.string().orEmpty()
+                r.close()
+                if (!text.contains("chat_template_kwargs")) throw failure(r.code, text)
+                noTemplateKwargs += s.baseUrl
+                body.remove("chat_template_kwargs")
+                r = friendly(s) { send().execute() }
+            }
+            r.use { r ->
+                if (!r.isSuccessful) throw failure(r)
+                val source = r.body!!.source()
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+                    val j = JSONObject(data)
+                    j.optJSONObject("error")?.let { throw GatewayError(it.optString("message", data)) }
+                    val delta = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                    if (delta != null) {
+                        val reasoning = delta.optStringOrNull("reasoning_content")
+                        val content = delta.optStringOrNull("content")
+                        if (reasoning != null || content != null) emit(Event.Text(reasoning, content))
+                        delta.optJSONArray("tool_calls")?.let { calls ->
+                            for (k in 0 until calls.length()) {
+                                val t = calls.getJSONObject(k)
+                                val f = t.optJSONObject("function")
+                                emit(Event.ToolDelta(t.optInt("index", k), t.optStringOrNull("id"), f?.optStringOrNull("name"), f?.optStringOrNull("arguments")))
+                            }
                         }
                     }
-                }
-                j.optJSONObject("timings")?.let {
-                    emit(
-                        Event.Stats(
-                            it.optDouble("predicted_per_second", 0.0),
-                            it.optInt("cache_n"),
-                            it.optInt("prompt_n"),
-                            it.optInt("predicted_n"),
-                        ),
-                    )
+                    j.optJSONObject("timings")?.let {
+                        emit(
+                            Event.Stats(
+                                it.optDouble("predicted_per_second", 0.0),
+                                it.optInt("cache_n"),
+                                it.optInt("prompt_n"),
+                                it.optInt("predicted_n"),
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -324,20 +361,44 @@ object Models {
     /** Listed at least once (so a missing speech model means there is none). */
     var loaded by androidx.compose.runtime.mutableStateOf(false)
         private set
+    /** Why the server couldn't be reached or listed, kept while it's checked again. */
     var error by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
     var loading by androidx.compose.runtime.mutableStateOf(false)
         private set
     private val scope = kotlinx.coroutines.MainScope()
 
+    enum class Status { Checking, Connected, Unreachable }
+
+    /** Whether the server answers, for the dot on the model chip. */
+    val status
+        get() = when {
+            loading -> Status.Checking
+            error != null -> Status.Unreachable
+            loaded -> Status.Connected
+            else -> Status.Checking
+        }
+
+    /** A request got through to the server (a chat, a transcription): it's back if it was away. */
+    fun reached() = scope.launch {
+        if (error != null) {
+            error = null
+            if (!loaded) load()
+        }
+    }
+
+    /** A request couldn't reach the server. */
+    fun unreachable(message: String) = scope.launch { error = message }
+
     fun load() {
-        if (loading) return
+        // No server yet (Settings asks for one): nothing to check.
+        if (loading || Prefs.current.baseUrl.isBlank()) return
         loading = true
-        error = null
         scope.launch {
             try {
                 list = Gateway.models()
                 loaded = true
+                error = null
                 val current = Prefs.current.model
                 if (current.isBlank() || chat.none { it.id == current }) {
                     (chat.firstOrNull { it.ready } ?: chat.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id) } }

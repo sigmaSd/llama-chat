@@ -133,8 +133,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         takeHandoff()
         openChat()
-        Models.load()
         setContent { AppTheme { Main(vm); BrowserView() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Checked each time the chat shows: the server or the phone's network may have come or gone meanwhile.
+        Models.load()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -517,7 +522,7 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                 if (Models.loading) Text("Connecting…")
                 else if (Models.error == null && Models.chat.isNotEmpty()) Text("Connected", color = MaterialTheme.colorScheme.primary)
             }
-            Models.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (!Models.loading) Models.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             if (Models.chat.isNotEmpty()) {
                 HorizontalDivider()

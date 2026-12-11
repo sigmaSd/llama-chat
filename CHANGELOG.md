@@ -7,6 +7,11 @@
 - The assistant, Ask Llama Chat and share sheets float at the bottom like the phone's assistant, without a
   title bar, with a button that opens the app (with the chat). The assistant sends the screen only after
   "Ask about screen". Copying shows a tick.
+- A dot on the model chip says whether the server answers (checked each time the app shows); when it can't
+  be reached, the message box says why, and a tap tries again.
+- While an answer waits for its first word, it says what for: the model starting, then the chat being read.
+- Stop works at once, also while a model starts. A stopped answer no longer leaves a half-written tool
+  call that made the next message fail ("Failed to parse tool call arguments as JSON").
 
 ## 0.2.0
 
