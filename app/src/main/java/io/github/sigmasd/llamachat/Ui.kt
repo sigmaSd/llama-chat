@@ -21,6 +21,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -72,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -289,6 +293,14 @@ fun Composer(
         if (granted) voice.start { onText(if (text.isBlank()) it else "$text $it") }
     }
     DisposableEffect(voice) { onDispose { voice.cancel() } }
+    // The box lets go of focus when the keyboard closes (back, leaving the app): Compose shows the keyboard
+    // again for a focused field whenever the window comes back, so it popped up on return and moved the screen.
+    val focusManager = LocalFocusManager.current
+    @OptIn(ExperimentalLayoutApi::class) val keyboard = WindowInsets.isImeVisible
+    var hadKeyboard by remember { mutableStateOf(false) }
+    LaunchedEffect(keyboard) {
+        if (keyboard) hadKeyboard = true else if (hadKeyboard) { hadKeyboard = false; focusManager.clearFocus() }
+    }
     Column(
         modifier
             .fillMaxWidth()

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- The keyboard no longer pops up by itself when you come back to the app, which moved the screen under your
+  finger: the message box lets go when the keyboard closes.
+- Pages in the browser follow the phone's dark mode, as artifacts do.
+
 ## 0.3.0
 
 - The model sees what went wrong on the pages it writes (script errors, files that didn't load) when it

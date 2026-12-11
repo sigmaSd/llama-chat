@@ -1,0 +1,1 @@
+The keyboard no longer pops up by itself when you come back to the app. Pages in the browser follow the phone's dark mode, as artifacts do.

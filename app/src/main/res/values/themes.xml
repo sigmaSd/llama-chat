@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.LlamaChat" parent="android:Theme.Material.Light.NoActionBar">
+    <!-- Light or dark with the phone, like the Compose screens: the browser's WebView tells pages which one
+         (prefers-color-scheme), and system dialogs follow it. -->
+    <style name="Theme.LlamaChat" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
         <item name="android:windowBackground">@color/window</item>
     </style>
     <!-- An artifact: light or dark with the phone, as its WebView tells the page (prefers-color-scheme). -->
