@@ -11,7 +11,8 @@ Tailscale and writes down your speech on the PC, with Cohere Transcribe running 
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-page.png" width="200" alt="A focus timer and checklist page the model wrote">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-3d.png" width="200" alt="A 3D solar system page the model wrote">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-ask.png" width="200" alt="Ask Llama Chat about text selected in another app">
-<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-artifact.png" width="200" alt="Flashcards, an artifact whose cards the model wrote">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-save.png" width="200" alt="The model makes a water tracker and saves it as an artifact">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6-artifact.png" width="200" alt="The water tracker artifact, full screen">
 </p>
 
 Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). It has also been submitted to F-Droid. Website: [sigmasd.github.io/llama-chat](https://sigmasd.github.io/llama-chat/).
