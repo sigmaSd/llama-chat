@@ -1,0 +1,1 @@
+Your own instructions in Settings ("I live in Tunis"), with the system prompt shown and token counts. The model checks your notes and scheduled tasks first, keeps "every day" reminders going each month, and works out times exactly with a small calculator. Medicine reminders are plain notifications; only waking up and prayer times ring.

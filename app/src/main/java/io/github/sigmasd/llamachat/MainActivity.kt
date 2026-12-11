@@ -594,6 +594,27 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             }
 
             HorizontalDivider()
+            Text("Instructions", style = MaterialTheme.typography.titleMedium)
+            var instructions by rememberSaveable { mutableStateOf(s.instructions) }
+            OutlinedTextField(
+                instructions, { instructions = it; Prefs.update { p -> p.copy(instructions = it) } }, Modifier.fillMaxWidth(),
+                label = { Text("Your instructions") }, minLines = 3, maxLines = 10,
+                placeholder = { Text("e.g. I live in Tunis. Answer in Tunisian Arabic.") },
+                supportingText = { Text("Put on top of the system prompt in chats, the assistant and scheduled tasks. ≈ ${estimateTokens(instructions)} tokens") },
+            )
+            var showSystem by rememberSaveable { mutableStateOf(false) }
+            OutlinedButton(onClick = { showSystem = !showSystem }) { Text(if (showSystem) "Hide the system prompt" else "Show the system prompt") }
+            if (showSystem) {
+                val tools = remember { estimateTokens(Tools.definitions(agent = true).toString()) }
+                OutlinedTextField(
+                    // The source's line breaks joined, its paragraphs kept: the model gets the same text.
+                    Task.Chat.system.replace(Regex("(?<!\n)\n(?!\n)"), " "), {}, Modifier.fillMaxWidth(), readOnly = true,
+                    label = { Text("System prompt (read only)") }, textStyle = MaterialTheme.typography.bodySmall,
+                    supportingText = { Text("≈ ${estimateTokens(Task.Chat.system)} tokens, and ≈ $tools for the tools' descriptions sent with it") },
+                )
+            }
+
+            HorizontalDivider()
             Text("Text tasks", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 lang, { lang = it; save() }, Modifier.fillMaxWidth(), label = { Text("Translate into") }, singleLine = true,

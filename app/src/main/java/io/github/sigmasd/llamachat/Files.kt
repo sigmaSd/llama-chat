@@ -142,7 +142,9 @@ object Files {
     }
 
     /** What read_file returns: the list of files, a part of one, or its lines that contain [find]. */
-    fun read(path: String, find: String, offset: Int): String {
+    fun read(asked: String, find: String, offset: Int): String {
+        // ".", "/" or "./": the whole storage.
+        val path = if (asked.replace(Regex("[./\\s]"), "").isEmpty()) "" else asked
         if (path.isBlank() || path.trim().trimEnd('/').let { p -> runCatching { file(p).isDirectory }.getOrDefault(false) }) {
             val under = path.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { clean(it) + "/" } ?: ""
             val files = all().filter { it.path.startsWith(under) }.sortedBy { it.path }

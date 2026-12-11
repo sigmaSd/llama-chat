@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.2
+
+- A calculator for the model: it runs a short JavaScript (no web, no files, stopped after 5 seconds) to
+  work out sums, dates and lists of times exactly instead of in its head.
+- Your own instructions, in Settings, go on top of the system prompt in chats, the assistant and scheduled
+  tasks ("I live in Tunis. Answer in Tunisian Arabic."). Settings also shows the system prompt, read only,
+  and roughly how many tokens each takes.
+- The model looks at what you set up before (your notes, scheduled tasks and reminders) before asking you or
+  searching: "remind me to take my medicine after Fajr" uses the Fajr times in your notes.
+- "Every day" reminders keep going: the model sets them to the month's end and has a monthly task set the
+  next month's.
+- The model can change a scheduled task instead of only adding or deleting one.
+- Reminders like medicine are plain notifications: only waking up and prayer times ring, and the clock's
+  alarms are for waking up.
+- The model knows it can read an API's data (JSON) directly, without a browser.
+- Listing the files works when the model asks for "." or "/".
+
 ## 0.3.1
 
 - The keyboard no longer pops up by itself when you come back to the app, which moved the screen under your

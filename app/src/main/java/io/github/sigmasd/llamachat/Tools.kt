@@ -109,7 +109,7 @@ object Tools {
         put(
             fn(
                 "read_page",
-                "Read a web page's main text (menus left out), in parts of 12000 characters: to read on, call again with the offset it gives. Pages that need a browser open in the browser by themselves.",
+                "Read a web page's main text (menus left out), or an API's JSON as it is, in parts of 12000 characters: to read on, call again with the offset it gives. Pages that need a browser open in the browser by themselves.",
                 JSONObject().put("url", p("string", "The page's address")).put("offset", p("integer", "Where to start reading (default 0)")),
                 listOf("url"),
             ),
@@ -135,7 +135,7 @@ object Tools {
         put(fn("open_url", "Open a link in the user's web browser app, for them to see.", JSONObject().put("url", p("string", "The address")), listOf("url")))
         put(
             fn(
-                "set_alarm", "Set an alarm in the phone's clock.",
+                "set_alarm", "Set an alarm in the phone's clock, to wake up at a fixed time. For reminders (medicine, prayer times), use remind.",
                 JSONObject()
                     .put("hour", p("integer", "0-23"))
                     .put("minute", p("integer", "0-59"))
@@ -186,22 +186,24 @@ object Tools {
         put(
             fn(
                 "schedule_task",
-                "Schedule a request to run by itself at a time of day, every day or on some days (\"every morning: the weather\"). Its answer arrives as a notification. It can use the tools that need no confirmation, set reminders, and read and write files.",
+                "Schedule a request to run by itself at a time of day, every day or on some days (\"every morning: the weather\"). Its answer arrives as a notification. It can use the tools that need no confirmation, set reminders, and read and write files. If a task like it exists (list_scheduled_tasks), change that one.",
                 JSONObject()
                     .put("prompt", p("string", "The request, written to stand on its own"))
                     .put("time", p("string", "HH:MM, 24-hour"))
                     .put("days", JSONObject().put("type", "array").put("description", "Optional: only on these days").put("items", JSONObject().put("type", "string").put("enum", JSONArray(DAY_NAMES))))
-                    .put("day_of_month", p("integer", "Optional: run once a month, on this day (1 to 28), instead of every day")),
+                    .put("day_of_month", p("integer", "Optional: run once a month, on this day (1 to 28), instead of every day"))
+                    .put("id", p("string", "Only to change a task that exists: its id, from list_scheduled_tasks. Leave it out for a new task")),
                 listOf("prompt", "time"),
             ),
         )
-        put(fn("list_scheduled_tasks", "The scheduled tasks: their ids, times and requests.", JSONObject(), emptyList()))
+        put(fn("list_scheduled_tasks", "The scheduled tasks (their ids, times and requests) and the reminders set.", JSONObject(), emptyList()))
         put(fn("delete_scheduled_task", "Delete a scheduled task (the user confirms).", JSONObject().put("id", p("string", "Its id, from list_scheduled_tasks")), listOf("id")))
         put(
             fn(
-                "remind", "Show the user reminder notifications at times (no calendar event). Several at once (a month of prayer times): list them all in reminders, in one call.",
+                "remind", "Show the user reminder notifications at times (no calendar event). Several at once (a month of prayer times): list them all in reminders, in one call. " +
+                    "For every day: set them to the month's end, and have a monthly scheduled task set the next month's (add it to one that exists, by its id).",
                 JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM"))
-                    .put("alarm", p("boolean", "Ring like an alarm until dismissed (to wake up, a prayer time, anything not to miss); default false"))
+                    .put("alarm", p("boolean", "Ring like an alarm until dismissed: only to wake up or for a prayer time; default false"))
                     .put("label", p("string", "For several reminders: a short name for the batch, e.g. “Fajr, January”; the user sees them as one group"))
                     .put(
                         "reminders",
@@ -222,6 +224,14 @@ object Tools {
         )
         put(fn("do_not_disturb", "Turn Do Not Disturb on (priority only) or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
         put(fn("flashlight", "Turn the flashlight on or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
+        put(
+            fn(
+                "calculate",
+                "Run JavaScript to work something out exactly (sums, dates, a list of times): the last expression's value comes back, with what console.log printed. No web or files; stopped after 5 seconds. Use it rather than counting in your head.",
+                JSONObject().put("code", p("string", "The script, e.g. times.map(t => …)")),
+                listOf("code"),
+            ),
+        )
         put(fn("copy_text", "Copy text to the clipboard.", JSONObject().put("text", p("string", "The text")), listOf("text")))
         put(
             fn(
@@ -363,7 +373,7 @@ object Tools {
             "open_app" -> "Open ${a.optString("name")}"
             "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
-            "schedule_task" -> schedule(a)?.let { "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
+            "schedule_task" -> schedule(a)?.let { (if (Schedules.list.any { s -> s.id == it.id }) "Change to " else "") + "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
             "remind" -> reminders(a).let { list ->
                 when {
                     list.size > 1 -> (a.optString("label").takeIf { it.isNotBlank() }?.let { "$it: " } ?: "") + "${list.size} reminders, ${list.first().second.replace('T', ' ')} to ${list.last().second.replace('T', ' ')}: " +
@@ -378,6 +388,7 @@ object Tools {
             "media" -> "Media: " + a.optString("action").replace('_', '/')
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
+            "calculate" -> "Calculate"
             "write_file" -> "Write ${a.optString("path")}" + (a.optString("content").length.takeIf { it > 0 }?.let { " · ${Files.size(it.toLong())}" } ?: "")
             "edit_file" -> "Edit ${a.optString("path")}"
             "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
@@ -575,12 +586,19 @@ object Tools {
                 lastPlace?.takeIf { System.currentTimeMillis() - it.second < 86_400_000 }?.let { "${it.first} (found earlier today)" } ?: throw e
             }
             "schedule_task" -> {
+                if (a.optString("id").isNotBlank() && Schedules.list.none { it.id == a.optString("id") }) {
+                    throw IllegalStateException("no scheduled task has the id “${a.optString("id")}”. Leave id out for a new task, or change one of these:\n" + withContext(Dispatchers.Main) { taskList() })
+                }
                 val sc = schedule(a) ?: throw IllegalStateException("the time must be HH:MM")
                 Schedules.put(sc)
                 "Scheduled (id ${sc.id}): ${sc.whenText}. The user can change or remove it on the Reminders screen (in the menu)."
             }
             "list_scheduled_tasks" -> withContext(Dispatchers.Main) {
-                Schedules.list.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
+                val f = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ENGLISH)
+                taskList() +
+                    "\n\nReminders:\n" + Schedules.reminders.sortedBy { it.at }.groupBy { it.group.ifBlank { it.id } }.values.joinToString("\n") { g ->
+                        "- “${g[0].group.ifBlank { g[0].text }}”: " + (if (g.size > 1) "${g.size}, ${f.format(g[0].at)} to ${f.format(g.last().at)}" else f.format(g[0].at)) + if (g[0].alarm) ", rings" else ""
+                    }.ifEmpty { "none" }
             }
             "delete_scheduled_task" -> withContext(Dispatchers.Main) {
                 val s = Schedules.list.firstOrNull { it.id == a.optString("id") } ?: throw IllegalStateException("no scheduled task has that id")
@@ -623,6 +641,7 @@ object Tools {
                 cm.setTorchMode(id, a.optBoolean("on"))
                 "Flashlight " + (if (a.optBoolean("on")) "on." else "off.")
             }
+            "calculate" -> Calc.run(context, a.optString("code"))
             "copy_text" -> {
                 withContext(Dispatchers.Main) {
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Llama Chat", a.optString("text")))
@@ -639,7 +658,9 @@ object Tools {
                 val f = Files.edit(a.optString("path"), a.optString("find"), a.optString("replace"))
                 "Changed ${f.path} (${Files.size(f.size)})." + if (f.page) " Open it again with open_page to see the change." else ""
             }
-            "read_file" -> withContext(Dispatchers.IO) { Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) }
+            "read_file" -> withContext(Dispatchers.IO) { Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) } +
+                // Listing everything: point at the rest of what the user set up.
+                if (a.optString("path").replace(Regex("[./\\s]"), "").isEmpty()) withContext(Dispatchers.Main) { setUp() } else ""
             "delete_file" -> withContext(Dispatchers.IO) { if (Files.delete(a.optString("path"))) "Deleted." else "There was no file “${a.optString("path")}”." }
             "save_artifact" -> {
                 val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null })
@@ -709,13 +730,21 @@ object Tools {
     }
 
     /** A schedule_task call's schedule, or null when its time doesn't parse. */
+    private fun setUp() = Schedules.list.size.let { t ->
+        val r = Schedules.reminders.size
+        if (t + r == 0) "" else "\n\nAlso set up: $t scheduled task${if (t == 1) "" else "s"}, $r reminder${if (r == 1) "" else "s"} (list_scheduled_tasks)."
+    }
+
+    private fun taskList() = Schedules.list.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
+
     private fun schedule(a: JSONObject): Schedule? {
         val (h, m) = a.optString("time").split(':').mapNotNull { it.trim().toIntOrNull() }.takeIf { it.size >= 2 }?.let { it[0] to it[1] } ?: return null
         if (h !in 0..23 || m !in 0..59) return null
         val d = a.optJSONArray("days")
         val days = if (d == null) emptySet() else (0 until d.length()).mapNotNull { DAY_NAMES.indexOf(d.getString(it).take(3).lowercase()).takeIf { i -> i >= 0 }?.plus(1) }.toSet()
         val month = a.optInt("day_of_month").takeIf { it in 1..31 }?.coerceAtMost(28) ?: 0
-        return Schedule(java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, if (month > 0) emptySet() else days, monthDay = month)
+        val old = Schedules.list.firstOrNull { it.id == a.optString("id") }
+        return Schedule(old?.id ?: java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, if (month > 0) emptySet() else days, old?.enabled ?: true, monthDay = month)
     }
 
     private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").removePrefix("www.").take(60)

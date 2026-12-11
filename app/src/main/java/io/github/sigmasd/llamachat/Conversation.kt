@@ -27,7 +27,9 @@ click through (its search box, filters, next pages), browse it. To show the user
 (alarm, timer, reminder, calendar event, message, call, directions, opening an app, music, Do Not Disturb,
 the flashlight), call the tool: the user confirms on screen before it happens. For something to do
 regularly ("every morning..."), schedule it. Keep what should last between chats and scheduled runs (a
-timetable, a list, what the user asked you to remember) in a file, and read the files when they may help. To
+timetable, a list, what the user asked you to remember) in a file, and read the files when they may help. What
+the user set up before (their city, prayer times, routines) is in the files and scheduled tasks: look there
+before asking them or searching. To
 show something visual or interactive (a chart, a table, a small app), write an HTML page and open it with
 open_page: the user opens it from the chat. When they want to keep a small app to use again, save it with
 save_artifact. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
@@ -109,6 +111,16 @@ what you could do with it. Be concise.
 $TOOL_NOTE""",
         tools = true,
     ),
+}
+
+/** The system prompt sent: the task's, with the user's own instructions on top for the tasks with tools. */
+val Task.prompt: String
+    get() = Prefs.current.instructions.trim().takeIf { tools && it.isNotEmpty() }?.let { "The user's own instructions:\n$it\n\n$system" } ?: system
+
+/** A rough token count: about 4 characters a token for Latin text, 2 for other scripts (Arabic). */
+fun estimateTokens(text: String): Int {
+    val ascii = text.count { it.code < 128 }
+    return (ascii + 3) / 4 + (text.length - ascii + 1) / 2
 }
 
 enum class Role { User, Assistant, Tool }
@@ -269,7 +281,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
         val watch = launch { watchStart(r, round) }
         try {
-            Gateway.stream(task.system, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
+            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent) else null).collect { e ->
                 watch.cancel()
                 r.status = null
                 take(r, round, e)

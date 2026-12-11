@@ -38,6 +38,8 @@ data class Settings(
     val searxng: String = "",
     /** The models whose answers start with thinking on: the Thinking switch is remembered for each model. */
     val thinking: Set<String> = emptySet(),
+    /** The user's own instructions, put on top of the system prompt of the tasks with tools. */
+    val instructions: String = "",
 )
 
 /** Cohere Transcribe's languages. */
@@ -83,6 +85,7 @@ object Prefs {
                 dictationLanguage = j.optString("dictationLanguage", d.dictationLanguage),
                 searxng = j.optString("searxng", d.searxng),
                 thinking = j.optJSONArray("thinking")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.thinking,
+                instructions = j.optString("instructions", d.instructions),
             )
         } catch (_: Exception) {
             // The key is gone (app data restored elsewhere, keystore reset): start over.
@@ -103,6 +106,7 @@ object Prefs {
             .put("dictationLanguage", s.dictationLanguage)
             .put("searxng", s.searxng)
             .put("thinking", org.json.JSONArray(s.thinking.toList()))
+            .put("instructions", s.instructions)
         prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
     }
 
