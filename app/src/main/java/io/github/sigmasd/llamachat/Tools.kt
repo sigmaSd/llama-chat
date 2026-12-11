@@ -227,7 +227,8 @@ object Tools {
             fn(
                 "write_file",
                 "Write a file in the app's storage, which lasts between chats and scheduled runs: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS) to show with open_page. It replaces the file of that path. " +
-                    "A page's relative links load its other files, and its scripts can use llamachat.read(path), llamachat.write(path, text), llamachat.list() and llamachat.remove(path) to keep data in the files; it can also fetch the web.",
+                    "A page's relative links load its other files, and its scripts can use llamachat.read(path), llamachat.write(path, text), llamachat.list() and llamachat.remove(path) to keep data in the files, " +
+                    "and await llamachat.ask(prompt, {system}) to have you answer something for it (your reply's text); it can also fetch the web.",
                 JSONObject().put("path", p("string", "Like notes/shopping.md or fajr/index.html")).put("content", p("string", "The whole file")),
                 listOf("path", "content"),
             ),
@@ -249,6 +250,19 @@ object Tools {
             ),
         )
         put(fn("delete_file", "Delete a file, or a folder with its files. The user confirms.", JSONObject().put("path", p("string", "The file or folder")), listOf("path")))
+        put(
+            fn(
+                "save_artifact",
+                "Keep a page you made as an artifact: a small app the user opens again from Artifacts in the menu, full screen, and can put on their home screen. " +
+                    "It saves the page's folder as it is now (all its files: keep each app in a folder of its own, like tasbih/index.html); saving from the same folder again makes a new version. " +
+                    "Its scripts keep data with llamachat.write/read (in the files, so you can read it too) or localStorage (its own for each artifact). Check the page with open_page first.",
+                JSONObject().put("page", p("string", "The page that opens first, like tasbih/index.html"))
+                    .put("name", p("string", "Its short name, for the home screen (Tasbih)"))
+                    .put("icon", p("string", "One emoji for its icon"))
+                    .put("color", p("string", "Optional: the icon's background color, as #rrggbb")),
+                listOf("page", "name", "icon"),
+            ),
+        )
         put(
             fn(
                 "open_page",
@@ -369,6 +383,7 @@ object Tools {
             "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
             "delete_file" -> "Delete ${a.optString("path")}"
             "open_page" -> target(a).let { u -> "Open " + (Files.pathOf(u) ?: short(u)) }
+            "save_artifact" -> "Save artifact “${a.optString("name").ifBlank { a.optString("page") }}”"
             else -> call.name
         }
     }
@@ -626,6 +641,11 @@ object Tools {
             }
             "read_file" -> withContext(Dispatchers.IO) { Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) }
             "delete_file" -> withContext(Dispatchers.IO) { if (Files.delete(a.optString("path"))) "Deleted." else "There was no file “${a.optString("path")}”." }
+            "save_artifact" -> {
+                val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null })
+                (if (new) "Saved “${art.name}” as an artifact." else "Saved version ${art.version} of the artifact “${art.name}”.") +
+                    " The user opens it from this step's card or from Artifacts in the menu, where they can also put it on their home screen."
+            }
             "open_page" -> {
                 val url = target(a).ifEmpty { throw IllegalStateException("give the page: a web address or your file's path") }
                 Files.pathOf(url)?.let { path ->

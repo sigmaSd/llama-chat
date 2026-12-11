@@ -55,6 +55,7 @@ class App : Application() {
         Schedules.init(this)
         Answering.init(this)
         Files.init(this)
+        Artifacts.init(this)
     }
 }
 

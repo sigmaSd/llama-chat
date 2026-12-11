@@ -1,0 +1,209 @@
+package io.github.sigmasd.llamachat
+
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * The artifacts the user kept: open one full screen, put it on the home screen, have Llama Chat change it
+ * ([change]), go back to an earlier version, or delete it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
+    val context = LocalContext.current
+    val pin = rememberPin()
+    var deleting by remember { mutableStateOf<Artifact?>(null) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Artifacts") },
+                navigationIcon = { IconButton(onClick = close) { Ic(R.drawable.ic_back, "Back") } },
+            )
+        },
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (Artifacts.list.isEmpty()) {
+                Text(
+                    "No artifacts yet. Ask Llama Chat for a small app (a tasbih counter, a habit tracker, a quiz) and to save it: it shows here, opens full screen, and can go on your home screen.",
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+            if (!Artifacts.hasExample) Example()
+            val date = remember { SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()) }
+            Artifacts.list.forEach { a ->
+                var menu by remember { mutableStateOf(false) }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                        .clickable { Artifacts.open(context, a) }
+                        .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArtifactIcon(a, 48.dp)
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(a.name, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Version ${a.version}" + (if (a.version < a.latest) " of ${a.latest}" else "") + " · ${date.format(Date(a.updated))}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Ic(R.drawable.ic_more, "More") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Add to home screen") }, onClick = {
+                                menu = false
+                                pin(a)
+                            })
+                            DropdownMenuItem(text = { Text("Change with Llama Chat") }, onClick = { menu = false; change(a) })
+                            val versions = Artifacts.versions(a).filter { it != a.version }
+                            if (versions.isNotEmpty()) {
+                                HorizontalDivider()
+                                versions.forEach { v ->
+                                    DropdownMenuItem(
+                                        text = { Text("Use version $v" + if (v == a.latest) " (latest)" else "") },
+                                        onClick = { menu = false; Artifacts.use(a, v) },
+                                    )
+                                }
+                                HorizontalDivider()
+                            }
+                            DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Ic(R.drawable.ic_delete, null) }, onClick = { menu = false; deleting = a })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    deleting?.let { a ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete “${a.name}”?") },
+            text = { Text("Its versions and what it kept in its own storage go, and its home-screen icon stops working. Its files (${a.source}) stay in Files.") },
+            confirmButton = { TextButton(onClick = { Artifacts.delete(a); deleting = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** The example that comes with the app, to add: an artifact that asks the model. */
+@Composable
+private fun Example() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var adding by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Example: Flashcards", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Name a topic and your model writes the cards, then you study them. It shows what an artifact can do: ask your model, and keep its data.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Pill(if (adding) "Adding…" else "Add and open", filled = true, enabled = !adding) {
+            adding = true
+            scope.launch {
+                try {
+                    Artifacts.open(context, Artifacts.addExample())
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Couldn't add it: ${e.message}", Toast.LENGTH_LONG).show()
+                } finally {
+                    adding = false
+                }
+            }
+        }
+    }
+}
+
+/** An artifact's icon, as on the home screen. */
+@Composable
+fun ArtifactIcon(a: Artifact, size: Dp) {
+    val bitmap = remember(a.icon, a.color, a.name) { Artifacts.icon(a, 144).asImageBitmap() }
+    Image(bitmap, null, Modifier.size(size).clip(RoundedCornerShape(size / 4)))
+}
+
+/**
+ * "Add to home screen": says when the icon is there, and when the phone dropped the request (Xiaomi
+ * phones do without their permission for home-screen icons), where to allow it.
+ */
+@Composable
+fun rememberPin(): (Artifact) -> Unit {
+    val context = LocalContext.current
+    var dropped by remember { mutableStateOf<Artifact?>(null) }
+    dropped?.let { a ->
+        AlertDialog(
+            onDismissRequest = { dropped = null },
+            title = { Text("Not on your home screen?") },
+            text = {
+                Text(
+                    "Your phone may not let Llama Chat add icons. Allow it (on Xiaomi phones: Other permissions, " +
+                        "Home screen shortcuts), then add “${a.name}” again.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { dropped = null; Artifacts.openShortcutSettings(context) }) { Text("Open settings") } },
+            dismissButton = { TextButton(onClick = { dropped = null }) { Text("Close") } },
+        )
+    }
+    return remember(context) {
+        { a: Artifact ->
+            Artifacts.pin(
+                context, a,
+                added = {
+                    dropped = null
+                    Toast.makeText(context, "“${a.name}” is on your home screen", Toast.LENGTH_SHORT).show()
+                },
+                noAnswer = { dropped = a },
+            )
+        }
+    }
+}

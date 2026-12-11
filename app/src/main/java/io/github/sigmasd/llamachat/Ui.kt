@@ -477,6 +477,17 @@ fun ToolCard(call: ToolCall) {
             }
             if (big) call.images.firstOrNull()?.let { Picture(it) { big = false } }
         }
+        // A saved artifact: open it, or put it on the home screen.
+        if (call.name == "save_artifact" && call.state == ToolCall.State.Done) {
+            val pin = rememberPin()
+            Artifacts.forPage(call.args.optString("page"))?.let { art ->
+                Row(Modifier.padding(start = 28.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ArtifactIcon(art, 36.dp)
+                    Pill("Open", filled = true) { Artifacts.open(context, art) }
+                    Pill("Add to home screen") { pin(art) }
+                }
+            }
+        }
         call.agent?.let { AgentSteps(it, call.state == ToolCall.State.Running) }
         if (call.state == ToolCall.State.Waiting) Text("Waiting", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))

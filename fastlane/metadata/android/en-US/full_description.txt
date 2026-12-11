@@ -10,6 +10,7 @@
 <li><b>Web</b>: the model searches the web (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by scripts, it drives a built-in browser (search boxes, links, screenshots) that you can watch.</li>
 <li><b>Phone tools</b>: alarms, timers and reminders, calendar events, message drafts, the dialer and maps, apps, music, Do Not Disturb, the flashlight, your calendar, your notifications (with your permission) and your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
 <li><b>Files and pages</b>: the model keeps notes and data between chats, and writes web pages (a chart, a checklist, a small app or game) that it opens on your screen. A Files screen lists them.</li>
+<li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, and can ask your model things. Flashcards, whose cards your model writes, comes as an example.</li>
 <li><b>Scheduled tasks</b>: requests that run by themselves daily, weekly or monthly (a morning brief, a notification digest), answered as a notification. Reminders can ring like an alarm.</li>
 <li><b>Chat</b> with a searchable history, Markdown, photos from the camera, the model's thinking shown separately, and a gauge of how full the context is. Edit a message you sent to take the chat another way.</li>
 <li>A quick-settings tile and a home-screen widget.</li>

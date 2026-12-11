@@ -7,6 +7,8 @@ import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.WebResourceResponse
 import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -70,6 +72,9 @@ object Files {
 
     private fun file(path: String) = File(root, clean(path))
 
+    /** Where a file or folder is on disk (for artifacts, which copy a page's folder). */
+    fun local(path: String) = file(path)
+
     fun exists(path: String) = runCatching { file(path).isFile }.getOrDefault(false)
 
     fun text(path: String): String? = runCatching { file(path).takeIf { it.isFile }?.readText() }.getOrNull()
@@ -127,7 +132,7 @@ object Files {
             .map { StoredFile(it.relativeTo(root).invariantSeparatorsPath, it.length(), it.lastModified()) }
             .sortedByDescending { it.updated }.toList()
 
-    private fun refresh() {
+    fun refresh() {
         val now = all()
         if (Looper.myLooper() == Looper.getMainLooper()) {
             list.clear(); list.addAll(now)
@@ -170,29 +175,59 @@ object Files {
         val path = pathOf(url) ?: return null
         val f = runCatching { file(path) }.getOrNull()?.let { if (it.isDirectory) File(it, "index.html") else it }
         if (f == null || !f.isFile) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, "Not found".byteInputStream())
-        val ext = f.extension.lowercase()
-        val mime = when (ext) {
-            "html", "htm" -> "text/html"
-            "js", "mjs" -> "text/javascript"
-            "css" -> "text/css"
-            "json" -> "application/json"
-            "svg" -> "image/svg+xml"
-            "md", "txt", "csv" -> "text/plain"
-            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-        }
-        return WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "*"), f.inputStream())
+        return response(f, mime(f))
+    }
+
+    /** A file as the browser's answer; a page gets [SHIM] first, so its scripts find `window.llamachat`. */
+    fun response(f: File, mime: String): WebResourceResponse {
+        val headers = mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "*")
+        if (mime != "text/html") return WebResourceResponse(mime, "utf-8", 200, "OK", headers, f.inputStream())
+        val html = f.readText()
+        // After <head> (or <html>, or the doctype): a script before the doctype would put the page in quirks mode.
+        val at = Regex("(?i)<head\\b[^>]*>|<html\\b[^>]*>|<!doctype[^>]*>").find(html)?.range?.last?.plus(1) ?: 0
+        val page = html.substring(0, at) + "<script>$SHIM</script>" + html.substring(at)
+        return WebResourceResponse(mime, "utf-8", 200, "OK", headers, page.byteInputStream())
+    }
+
+    fun mime(f: File): String = when (val ext = f.extension.lowercase()) {
+        "html", "htm" -> "text/html"
+        "js", "mjs" -> "text/javascript"
+        "css" -> "text/css"
+        "json" -> "application/json"
+        "svg" -> "image/svg+xml"
+        "md", "txt", "csv" -> "text/plain"
+        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 
     /**
-     * `window.llamachat` in the model's pages: read, write, list and delete the files, so a page keeps its
-     * data (a tracker, a list it edits). Other sites get nothing from it.
+     * `window.llamachat` for the model's pages, over the app's [Bridge] (`llamachatNative`): the files, and
+     * `ask`, which answers with a Promise (a bridge call can't wait for the model).
      */
-    object Bridge {
-        /** The browser is on one of the model's pages (set by the browser as pages load). */
-        @Volatile
-        var onPage = false
+    private const val SHIM = """(function(){var n=window.llamachatNative;if(!n||window.llamachat)return;
+var waiting={},next=0;
+window.__llamachatAnswer=function(id,text,error){var w=waiting[id];if(!w)return;delete waiting[id];if(error!=null)w[1](new Error(error));else w[0](text)};
+window.llamachat={read:function(p){return n.read(String(p))},write:function(p,t){return n.write(String(p),String(t))},
+list:function(){return n.list()},remove:function(p){return n.remove(String(p))},
+ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.ask(id,String(prompt),String(o.system||''))})}};
+})();"""
 
-        private fun <T> guard(f: () -> T): T? = if (onPage) runCatching(f).getOrNull() else null
+    /**
+     * `llamachatNative` in a WebView showing the model's pages (the browser, an artifact): read, write, list
+     * and delete the files, so a page keeps its data (a tracker, a list it edits), and ask the model. Only
+     * while [allowed]: other sites get nothing from it.
+     */
+    class Bridge(private val allowed: () -> Boolean) {
+        companion object {
+            /** The browser is on one of the model's pages (set by the browser as pages load). */
+            @Volatile
+            var onPage = false
+        }
+
+        /** Where answers to [ask] go. */
+        var web: android.webkit.WebView? = null
+        private val scope = kotlinx.coroutines.MainScope()
+
+        private fun <T> guard(f: () -> T): T? = if (allowed()) runCatching(f).getOrNull() else null
 
         @JavascriptInterface
         fun read(path: String): String? = guard { text(path) }
@@ -205,5 +240,34 @@ object Files {
 
         @JavascriptInterface
         fun remove(path: String): Boolean = guard { delete(path) } ?: false
+
+        /** Asks the model (without thinking, for speed); the answer goes to the page's Promise for [id]. */
+        @JavascriptInterface
+        fun ask(id: String, prompt: String, system: String) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            scope.launch {
+                try {
+                    val b = StringBuilder()
+                    Gateway.stream(system.ifBlank { ASK_SYSTEM }, listOf(Msg(Role.User, prompt)), thinking = false)
+                        .collect { if (it is Event.Text) it.content?.let(b::append) }
+                    answer(id, b.toString().trim(), null)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    answer(id, null, e.message ?: e.toString())
+                }
+            }
+        }
+
+        private fun answer(id: String, text: String?, error: String?) {
+            val js = "window.__llamachatAnswer(${JSONObject.quote(id)},${text?.let(JSONObject::quote) ?: "null"},${error?.let(JSONObject::quote) ?: "null"})"
+            main.post { web?.evaluateJavascript(js, null) }
+        }
+
+        /** Stops the answers still coming (the page is gone). */
+        fun close() = scope.cancel()
     }
 }
+
+/** What a page's `llamachat.ask` gets as instructions when it gives none. */
+private const val ASK_SYSTEM = "You answer requests from a small app on the user's phone. Reply with exactly what the request asks for, with no introduction or comments."

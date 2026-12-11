@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - The model sees what went wrong on the pages it writes (script errors, files that didn't load) when it
   opens them, so it can fix them.
@@ -10,6 +10,10 @@
 - A dot on the model chip says whether the server answers (checked each time the app shows); when it can't
   be reached, the message box says why, and a tap tries again.
 - While an answer waits for its first word, it says what for: the model starting, then the chat being read.
+- Artifacts: the model saves a small app it made (save_artifact) to use again. It opens full screen with its
+  own storage, can go on the home screen, can ask the model (`llamachat.ask`), and keeps its last versions.
+  "Change with Llama Chat" starts a chat that changes it. An example comes with the app: Flashcards, whose
+  cards your model writes on any topic. Artifacts follow the phone's light or dark mode.
 - Stop works at once, also while a model starts. A stopped answer no longer leaves a half-written tool
   call that made the next message fail ("Failed to parse tool call arguments as JSON").
 

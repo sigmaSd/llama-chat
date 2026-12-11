@@ -95,14 +95,25 @@ class ChatModel : ViewModel() {
     var conversation by mutableStateOf(newChat())
         private set
 
+    /** The artifact the next message asks to change (from Artifacts' "Change with Llama Chat"). */
+    var changing by mutableStateOf<Artifact?>(null)
+
     fun take(c: Conversation) {
         if (c === conversation) return
+        changing = null
         // A scheduled run's chat goes on when the user leaves it.
         if (conversation !in Schedules.live.values) conversation.close()
         conversation = c
     }
 
     fun startNew() = take(newChat())
+
+    /** A new chat about changing [a], its files ready in its folder. */
+    fun change(a: Artifact) {
+        Artifacts.prepareChange(a)
+        startNew()
+        changing = a
+    }
 
     fun open(id: String) {
         if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id)?.also { it.thinking = Prefs.thinks() })?.let(::take)
@@ -168,7 +179,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    // "chat", "settings", "reminders" or "files"
+    // "chat", "settings", "reminders", "files" or "artifacts"
     var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
     BackHandler(screen != "chat") { screen = "chat" }
     Surface(color = MaterialTheme.colorScheme.background) {
@@ -176,9 +187,17 @@ private fun Main(vm: ChatModel) {
             "settings" -> SettingsScreen(vm) { screen = "chat" }
             "reminders" -> RemindersScreen { screen = "chat" }
             "files" -> FilesScreen { screen = "chat" }
-            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "files" })
+            "artifacts" -> ArtifactsScreen(close = { screen = "chat" }, change = { vm.change(it); screen = "chat" })
+            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "files" }, openArtifacts = { screen = "artifacts" })
         }
     }
+}
+
+/** What the model is told along with a request to change an artifact: where its files are. */
+private fun changeNote(a: Artifact): String {
+    val page = if (a.source == a.entry) a.source else "${a.source}/${a.entry}"
+    return "[The user wants to change their artifact “${a.name}” (it opens $page; its files are in ${a.source}). " +
+        "Change the files, check the page with open_page, then save it again with save_artifact (page $page) for a new version.]\n"
 }
 
 private fun greeting(): String {
@@ -192,7 +211,7 @@ private fun greeting(): String {
 }
 
 @Composable
-private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: () -> Unit, openNotes: () -> Unit) {
+private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: () -> Unit, openNotes: () -> Unit, openArtifacts: () -> Unit) {
     val c = vm.conversation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -206,8 +225,11 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
     fun send() {
         if (text.isBlank() && attach.images.isEmpty()) return
         val old = editing
+        val changing = vm.changing
         if (old != null && c.rewind(old) != null) c.send(c.replacing(old, text.trim(), attach.take()))
+        else if (changing != null) c.send(Msg(Role.User, changeNote(changing) + text.trim(), attach.take(), shown = text.trim()))
         else c.send(Msg(Role.User, text.trim(), attach.take()))
+        vm.changing = null
         editing = null
         text = ""
     }
@@ -224,6 +246,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 onSettings = { closeDrawer(); openSettings() },
                 onReminders = { closeDrawer(); openReminders() },
                 onNotes = { closeDrawer(); openNotes() },
+                onArtifacts = { closeDrawer(); openArtifacts() },
             )
         },
     ) {
@@ -287,6 +310,18 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     }
                 }
             }
+            vm.changing?.let { a ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ArtifactIcon(a, 24.dp)
+                    Text(
+                        "Changing “${a.name}”: say what to change.",
+                        Modifier.weight(1f).padding(start = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.primary,
+                    )
+                    Pill("Cancel") { vm.changing = null }
+                }
+            }
             editing?.let { m ->
                 val after = c.messages.size - c.messages.indexOf(m) - 1
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -322,7 +357,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit) {
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -400,6 +435,14 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                 selected = false,
                 onClick = onReminders,
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
+            )
+            NavigationDrawerItem(
+                label = { Text("Artifacts") },
+                icon = { Ic(R.drawable.ic_apps, null) },
+                badge = { if (Artifacts.list.isNotEmpty()) Text(Artifacts.list.size.toString()) },
+                selected = false,
+                onClick = onArtifacts,
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
             NavigationDrawerItem(
                 label = { Text("Files") },

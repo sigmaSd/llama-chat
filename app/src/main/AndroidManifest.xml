@@ -117,6 +117,16 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
+        <!-- An artifact, full screen: each one a task of its own in the recent apps, opened from the
+             Artifacts screen or its home-screen icon. -->
+        <activity
+            android:name=".ArtifactActivity"
+            android:theme="@style/Theme.LlamaChat.Artifact"
+            android:exported="false"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name=".QuickActivity"
             android:exported="true"

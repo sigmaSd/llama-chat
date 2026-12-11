@@ -1,0 +1,1 @@
+Artifacts: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data and can ask your model; Flashcards comes as an example. A dot shows whether the server answers, and an answer says when the model is starting. Stop works at once, and a stopped answer no longer breaks the next message.

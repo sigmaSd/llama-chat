@@ -11,6 +11,7 @@ Tailscale and writes down your speech on the PC, with Cohere Transcribe running 
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-page.png" width="200" alt="A focus timer and checklist page the model wrote">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-3d.png" width="200" alt="A 3D solar system page the model wrote">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-ask.png" width="200" alt="Ask Llama Chat about text selected in another app">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-artifact.png" width="200" alt="Flashcards, an artifact whose cards the model wrote">
 </p>
 
 Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). It has also been submitted to F-Droid. Website: [sigmasd.github.io/llama-chat](https://sigmasd.github.io/llama-chat/).
@@ -26,6 +27,8 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
   location. Actions that change something wait for you to tap.
 - **Files and pages**: the model keeps notes between chats and writes web pages (a chart, a checklist, a
   small app) that it opens on your screen.
+- **Artifacts**: a small app the model made can be kept. It opens full screen, can go on your home screen,
+  keeps its data, and can ask your model things.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
 

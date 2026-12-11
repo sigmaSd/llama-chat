@@ -29,7 +29,8 @@ the flashlight), call the tool: the user confirms on screen before it happens. F
 regularly ("every morning..."), schedule it. Keep what should last between chats and scheduled runs (a
 timetable, a list, what the user asked you to remember) in a file, and read the files when they may help. To
 show something visual or interactive (a chart, a table, a small app), write an HTML page and open it with
-open_page: the user opens it from the chat. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
+open_page: the user opens it from the chat. When they want to keep a small app to use again, save it with
+save_artifact. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
 location rather than asking. Call tools only when the request needs them. Tool results may end with how full
 your context is: pages take room, so when it gets full, stop using tools and answer with what you have."""
 
