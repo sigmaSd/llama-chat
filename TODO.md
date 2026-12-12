@@ -21,3 +21,9 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   its account, then say its events show in a minute or two. Google Calendar's own Sync switch can show on
   while Android has it off: cab-zahrouni did (2026-12-12), and only setting those two values over adb and a
   Sync now brought its 173 events in.
+- `llamachat.calendar(from, to)` for the model's pages: read only, the same list `read_calendar` gives, with
+  the user's OK the first time a page uses it. Asked for a page that lists each month's money transfers from
+  the calendar as they are (2026-12-12); today pages reach only their files and `ask`, so the model can only
+  copy what it read once into the page.
+- The model added up money from calendar events in its head and the user didn't trust it: tell it in the
+  system prompt to use `calculate` for any total, or not to total at all unless asked.
