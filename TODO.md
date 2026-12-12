@@ -16,3 +16,8 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   draw on the GPU, and scheduled runs can take them too. Check it on the phone.
 - `open_page` brings the page up full screen even when the model only checks its own work: a `show` option,
   so it's shown only when the user asked to see it (the step's View page stays).
+- An "Allow syncing" button on the calendar step when `read_calendar` names a calendar whose sync is off:
+  set its `sync_events` and `visible` to 1 (apps with calendar access may) and `ContentResolver.requestSync`
+  its account, then say its events show in a minute or two. Google Calendar's own Sync switch can show on
+  while Android has it off: cab-zahrouni did (2026-12-12), and only setting those two values over adb and a
+  Sync now brought its 173 events in.
