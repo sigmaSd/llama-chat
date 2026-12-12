@@ -87,6 +87,8 @@ class Shared {
     val images = mutableListOf<String>()
     val docs = mutableListOf<Doc>()
     val files = mutableListOf<Pair<String, String>>()
+    /** Files kept in the chat's own folder (any type): the name, and what the model is told about it. */
+    val stored = mutableListOf<Pair<String, String>>()
 
     val label: String
         get() = buildList {
@@ -95,6 +97,7 @@ class Shared {
             if (images.isNotEmpty()) add(if (images.size == 1) "1 image" else "${images.size} images")
             docs.forEach { add("${it.name} (${it.pageCount} pages${if (it.text.isEmpty()) ", read as images" else ""})") }
             files.forEach { add(it.first) }
+            stored.filter { s -> files.none { it.first == s.first } }.forEach { add(it.first) }
         }.joinToString(" · ")
 }
 
@@ -175,10 +178,23 @@ class QuickModel : ViewModel() {
                     when {
                         type == "application/pdf" -> shared.docs += Attach.pdf(context, uri)
                         type.startsWith("image/") -> shared.images += Attach.image(context, uri)
-                        type.startsWith("text/") -> withContext(Dispatchers.IO) {
-                            context.contentResolver.openInputStream(uri)?.use {
-                                shared.files += Attach.name(context, uri) to it.readBytes().decodeToString().take(MAX_DOC)
-                            }
+                        // Text is read into the message, and kept in the chat's folder too (a SKILL.md to install);
+                        // any other file is only kept there, and a zip unpacked, for the model's file tools.
+                        else -> withContext(Dispatchers.IO) {
+                            val name = Attach.name(context, uri)
+                            val bytes = context.contentResolver.openInputStream(uri)?.use { s ->
+                                val out = java.io.ByteArrayOutputStream()
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = s.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    if (out.size() > Files.MAX_SHARED) throw IllegalStateException("$name is over ${Files.size(Files.MAX_SHARED.toLong())}")
+                                }
+                                out.toByteArray()
+                            } ?: return@withContext
+                            if (type.startsWith("text/")) shared.files += name to bytes.decodeToString().take(MAX_DOC)
+                            shared.stored += name to Files.saveShared(conversation.id, name, bytes)
                         }
                     }
                 }
@@ -247,12 +263,18 @@ class QuickModel : ViewModel() {
         }
         s.text?.takeIf { it.trim() != s.url }?.let { b.append("\n<text>\n").append(it).append("\n</text>\n") }
         s.files.forEach { (name, text) -> b.append("\n<file name=\"").append(name).append("\">\n").append(text).append("\n</file>\n") }
+        if (s.stored.isNotEmpty()) {
+            b.append("\nShared files, kept in this chat's folder (read_file reads them, install_skill adds a skill from one):\n")
+            s.stored.forEach { (name, about) -> b.append("- ").append(name).append(": ").append(about).append('\n') }
+        }
         s.docs.forEach { d ->
             b.append("\n<document name=\"").append(d.name).append("\" pages=\"").append(d.pageCount).append("\">\n")
             b.append(d.text.ifEmpty { "(its first ${d.pages.size} pages are attached as images)" }).append("\n</document>\n")
         }
-        b.append('\n').append(request.ifEmpty { "Summarize it." })
-        return Msg(Role.User, b.toString().trim(), s.images + s.docs.flatMap { it.pages }, shown = request.ifEmpty { "Summarize it." })
+        val asked = request.ifEmpty { if (s.stored.isNotEmpty() && s.files.isEmpty() && s.text == null) "What's in it?" else "Summarize it." }
+        b.append('\n').append(asked)
+        val clips = s.stored.joinToString("") { "\n📎 " + it.first }
+        return Msg(Role.User, b.toString().trim(), s.images + s.docs.flatMap { it.pages }, shown = asked + clips)
     }
 
     private suspend fun assistMessage(request: String): Msg {
@@ -272,7 +294,11 @@ class QuickModel : ViewModel() {
     }
 
     override fun onCleared() {
-        if (!handedOff) conversation.close()
+        // A sheet that wasn't moved to the chat is gone, and so are the files shared into it.
+        if (!handedOff) {
+            conversation.close()
+            Files.deleteChat(conversation.id)
+        }
     }
 }
 

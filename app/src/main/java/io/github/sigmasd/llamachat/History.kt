@@ -138,6 +138,7 @@ object History {
 
     fun delete(id: String) {
         chats.removeAll { it.id == id }
+        Files.deleteChat(id)
         val index = indexJson()
         io.launch {
             lock.withLock {

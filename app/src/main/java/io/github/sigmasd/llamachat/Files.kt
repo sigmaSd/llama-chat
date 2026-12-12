@@ -40,6 +40,10 @@ object Files {
     fun init(context: Context) {
         root = File(context.filesDir, "files").apply { mkdirs() }
         migrateNotes(context)
+        // Files of chats that are gone: a share sheet the app was stopped in (it couldn't clean up), or a chat
+        // deleted before this. At start no sheet is open yet, so any folder not in the history is one of those.
+        val kept = History.chats.map { it.id }.toSet()
+        File(root, CHATS).listFiles()?.filter { it.name !in kept }?.forEach { runCatching { it.deleteRecursively() } }
         refresh()
     }
 
@@ -127,10 +131,76 @@ object Files {
 
     private fun others() = all().takeIf { it.isNotEmpty() }?.let { ". The files are: " + it.take(30).joinToString(", ") { f -> f.path } } ?: ". There are no files yet."
 
-    private fun all(): List<StoredFile> =
+    /** The model's files, without the chats' own ([CHATS]). */
+    private fun all(): List<StoredFile> = walk().filter { !it.path.startsWith("$CHATS/") }
+
+    private fun walk(): List<StoredFile> =
         root.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }
             .map { StoredFile(it.relativeTo(root).invariantSeparatorsPath, it.length(), it.lastModified()) }
             .sortedByDescending { it.updated }.toList()
+
+    /**
+     * Files shared into a chat live in .chats/<chat id>/: the model reads them like its own, but they stay off
+     * the Files screen and go when the chat is deleted (or a share sheet closes without being kept).
+     */
+    const val CHATS = ".chats"
+
+    /** The most one shared file may be. */
+    const val MAX_SHARED = 20_000_000
+
+    /** Saves a file shared into chat [chat], and unpacks it next to it if it's a zip. Returns what the model is told. */
+    fun saveShared(chat: String, name: String, bytes: ByteArray): String {
+        val safe = name.replace('/', '-').replace(Regex("[#?\\\\]"), "-").trim().ifEmpty { "file" }.take(100)
+        val path = clean("$CHATS/$chat/$safe")
+        val f = file(path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(bytes)
+        val saved = "$path (${size(bytes.size.toLong())})"
+        if (!isZip(bytes)) return "saved as $saved" + if (binary(f)) ", not text: it can't be read here" else ""
+        val folder = path.substringBeforeLast('.').takeIf { it != path && !it.endsWith("/") } ?: "$path-unpacked"
+        return try {
+            val entries = unzip(bytes)
+            // A zip of one folder (tea-timer/SKILL.md, as Export makes) unpacks its contents, not a folder in a folder.
+            val top = entries.keys.map { it.substringBefore('/', "") }.distinct().singleOrNull()?.takeIf { it.isNotEmpty() }
+            val paths = entries.map { (p, b) ->
+                val rel = clean(if (top != null) p.removePrefix("$top/") else p)
+                val out = file("$folder/$rel")
+                out.parentFile?.mkdirs()
+                out.writeBytes(b)
+                "$folder/$rel"
+            }
+            "saved as $saved and unpacked: " + paths.take(40).joinToString(", ") + if (paths.size > 40) ", …" else ""
+        } catch (e: Exception) {
+            "saved as $saved (couldn't unpack it: ${e.message})"
+        }
+    }
+
+    /** Deletes the files shared into chat [chat]. */
+    fun deleteChat(chat: String) {
+        runCatching { File(root, "$CHATS/$chat").deleteRecursively() }
+    }
+
+    fun isZip(bytes: ByteArray) = bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() && bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
+
+    /** A zip's files by path (folders and macOS's extra files left out), within limits a phone can take. */
+    fun unzip(bytes: ByteArray): Map<String, ByteArray> {
+        val out = linkedMapOf<String, ByteArray>()
+        java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+            var total = 0L
+            while (true) {
+                val e = zip.nextEntry ?: break
+                if (e.isDirectory || e.name.startsWith("__MACOSX/")) continue
+                val b = zip.readBytes()
+                total += b.size
+                if (total > 20_000_000 || out.size >= 200) throw IllegalStateException("the zip is too big (over 20 MB or 200 files unpacked)")
+                out[e.name.replace('\\', '/').trimStart('/')] = b
+            }
+        }
+        return out
+    }
+
+    /** Not text: a NUL byte in its start. */
+    private fun binary(f: File) = runCatching { f.inputStream().use { s -> val b = ByteArray(8192); val n = s.read(b); (0 until maxOf(n, 0)).any { b[it] == 0.toByte() } } }.getOrDefault(false)
 
     fun refresh() {
         val now = all()
@@ -147,9 +217,12 @@ object Files {
         val path = if (asked.replace(Regex("[./\\s]"), "").isEmpty()) "" else asked
         if (path.isBlank() || path.trim().trimEnd('/').let { p -> runCatching { file(p).isDirectory }.getOrDefault(false) }) {
             val under = path.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { clean(it) + "/" } ?: ""
-            val files = all().filter { it.path.startsWith(under) }.sortedBy { it.path }
+            val files = (if (under.startsWith("$CHATS/")) walk() else all()).filter { it.path.startsWith(under) }.sortedBy { it.path }
             return if (files.isEmpty()) "There are no files" + (if (under.isEmpty()) " yet." else " in $under.")
             else files.joinToString("\n") { "- ${it.path} (${size(it.size)})" }
+        }
+        runCatching { file(path) }.getOrNull()?.takeIf { it.isFile && binary(it) }?.let {
+            return "“${clean(path)}” isn't text (${size(it.length())}): it can't be read here."
         }
         val text = text(path) ?: throw IllegalStateException("there is no file “${clean(path)}”" + others())
         if (find.isNotBlank()) {

@@ -1,0 +1,1 @@
+Share any file to Llama Chat, not only text, images and PDFs. Files stay with the chat they're shared into, a .zip is unpacked so the model can read what's inside, and deleting the chat deletes them. Share a skill's .zip and say "this is a skill, import it": the model adds it after you tap Add skill.

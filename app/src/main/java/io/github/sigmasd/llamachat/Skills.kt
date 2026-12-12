@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
@@ -125,15 +124,34 @@ disable-model-invocation: true in the front matter."""
      */
     fun import(context: Context, uri: Uri): Skill {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("couldn't read the file")
+        return add(bytes)
+    }
+
+    /** Adds a skill from the model's storage: a .zip, a SKILL.md, or a folder that holds one (install_skill). */
+    fun install(path: String): Skill {
+        val f = Files.local(path)
+        if (f.isDirectory) {
+            val files = f.walkTopDown().filter { it.isFile }.associate { it.relativeTo(f).invariantSeparatorsPath to it.readBytes() }
+            if (files.values.sumOf { it.size.toLong() } > 20_000_000 || files.size > 200) throw IllegalStateException("the folder is too big for a skill")
+            return add(files, f.name)
+        }
+        if (!f.isFile) throw IllegalStateException("there is no file or folder “${Files.clean(path)}”")
+        return add(f.readBytes())
+    }
+
+    private fun add(bytes: ByteArray): Skill {
         if (bytes.size > 5_000_000) throw IllegalStateException("the file is too big for a skill")
-        val files = if (bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) unzip(bytes) else mapOf("SKILL.md" to bytes)
+        return add(if (Files.isZip(bytes)) Files.unzip(bytes) else mapOf("SKILL.md" to bytes), "")
+    }
+
+    private fun add(files: Map<String, ByteArray>, fallback: String): Skill {
         // SKILL.md at the top, or in one folder.
         val md = files.keys.filter { it == "SKILL.md" || it.endsWith("/SKILL.md") }.minByOrNull { it.count { c -> c == '/' } }
             ?: throw IllegalStateException("there is no SKILL.md in it")
         val base = md.removeSuffix("SKILL.md")
         val (name, description) = header(files.getValue(md).decodeToString())
         if (description == null) throw IllegalStateException("its SKILL.md has no description in its front matter")
-        val folder = slug(name ?: base.trimEnd('/').substringAfterLast('/')).ifEmpty { throw IllegalStateException("its SKILL.md has no name") }
+        val folder = slug(name ?: base.trimEnd('/').substringAfterLast('/').ifEmpty { fallback }).ifEmpty { throw IllegalStateException("its SKILL.md has no name") }
         Files.delete("$DIR/$folder")
         files.filterKeys { it.startsWith(base) }.forEach { (p, b) ->
             val f = Files.local("$DIR/$folder/" + Files.clean(p.removePrefix(base)))
@@ -141,22 +159,6 @@ disable-model-invocation: true in the front matter."""
             f.writeBytes(b)
         }
         Files.refresh()
-        return Skill(folder, description)
-    }
-
-    private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
-        val out = linkedMapOf<String, ByteArray>()
-        ZipInputStream(bytes.inputStream()).use { zip ->
-            var total = 0L
-            while (true) {
-                val e = zip.nextEntry ?: break
-                if (e.isDirectory || e.name.startsWith("__MACOSX/")) continue
-                val b = zip.readBytes()
-                total += b.size
-                if (total > 20_000_000 || out.size > 200) throw IllegalStateException("the zip is too big for a skill")
-                out[e.name.replace('\\', '/').trimStart('/')] = b
-            }
-        }
-        return out
+        return list().firstOrNull { it.name == folder } ?: Skill(folder, description)
     }
 }

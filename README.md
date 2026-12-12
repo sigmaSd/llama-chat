@@ -18,7 +18,7 @@ Tailscale and writes down your speech on the PC, with Cohere Transcribe running 
 Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). It has also been submitted to F-Droid. Website: [sigmasd.github.io/llama-chat](https://sigmasd.github.io/llama-chat/).
 
 - **Ask Llama Chat** in any app's text-selection menu: explain, translate or rewrite the text, or ask about it.
-- **Share** text, links, images and PDFs to it.
+- **Share** text, links, images, PDFs or any file to it. Share a skill's .zip and ask the model to import it.
 - **Assistant**: a long-press opens it over any app, with what's on the screen as context. Also a
   quick-settings tile and a home-screen widget.
 - **Voice**: your server writes down what you say as you speak (`/v1/audio/transcriptions`; llamatop runs Cohere

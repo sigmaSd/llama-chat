@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.5
+
+- Share any file to Llama Chat, not only text, images and PDFs. Other files are kept with the chat they're
+  shared into, and a .zip is unpacked, so the model can read what's inside. Deleting the chat deletes them,
+  and so does closing a share sheet you didn't keep.
+- Share a skill's .zip and say "this is a skill, import it": the model adds it after you tap Add skill
+  (`install_skill`, which also takes a skill the model downloaded or wrote).
+
 ## 0.3.4
 
 - Skills: ask the model to make something a skill ("make this a skill") and it writes the steps, with every

@@ -284,6 +284,12 @@ object Tools {
             ),
         )
         put(fn("delete_file", "Delete a file, or a folder with its files. The user confirms.", JSONObject().put("path", p("string", "The file or folder")), listOf("path")))
+        put(fn(
+            "install_skill",
+            "Add a skill from your files: a .zip, a SKILL.md, or a folder with one (a skill the user shared into the chat, one you downloaded). One of the same name is replaced. The user confirms.",
+            JSONObject().put("path", p("string", "The .zip, SKILL.md or folder, e.g. .chats/…/tea-timer.zip")),
+            listOf("path"),
+        ))
         put(
             fn(
                 "save_artifact",
@@ -309,7 +315,7 @@ object Tools {
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
-        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "delete_file", "remind", "do_not_disturb") ||
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "delete_file", "install_skill", "remind", "do_not_disturb") ||
             (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
             (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
             // The location is asked for once, with Android's own prompt; after that it's just read (unless
@@ -418,6 +424,7 @@ object Tools {
             "edit_file" -> "Edit ${a.optString("path")}"
             "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
             "delete_file" -> "Delete ${a.optString("path")}"
+            "install_skill" -> "Add the skill " + a.optString("path").trimEnd('/').substringAfterLast('/').removeSuffix(".zip").removeSuffix(".md")
             "open_page" -> target(a).let { u -> "Open " + (Files.pathOf(u) ?: short(u)) }
             "save_artifact" -> "Save artifact “${a.optString("name").ifBlank { a.optString("page") }}”"
             else -> call.name
@@ -436,6 +443,7 @@ object Tools {
         "schedule_task" -> "Schedule"
         "remind" -> "Remind me"
         "delete_scheduled_task", "delete_file" -> "Delete"
+        "install_skill" -> "Add skill"
         "read_calendar" -> "Allow calendar"
         "read_notifications" -> "Give access"
         "do_not_disturb" -> if (Phone.dndGranted(app)) "Do it" else "Give access"
@@ -696,6 +704,10 @@ object Tools {
                 // Listing everything: point at the rest of what the user set up.
                 if (a.optString("path").replace(Regex("[./\\s]"), "").isEmpty()) withContext(Dispatchers.Main) { setUp() } else ""
             "delete_file" -> withContext(Dispatchers.IO) { if (Files.delete(a.optString("path"))) "Deleted." else "There was no file “${a.optString("path")}”." }
+            "install_skill" -> withContext(Dispatchers.IO) {
+                val s = Skills.install(a.optString("path"))
+                "Added the skill ${s.name} (${s.path}): ${s.description}" + if (s.manual) " It runs only when the user types /${s.name}." else ""
+            }
             "save_artifact" -> {
                 val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null })
                 (if (new) "Saved “${art.name}” as an artifact." else "Saved version ${art.version} of the artifact “${art.name}”.") +
