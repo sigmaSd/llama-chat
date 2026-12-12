@@ -33,3 +33,5 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   on port 9932 beside llamatop's 9931: ../acp-chat/docs/plans/gateway.md), and for a second PC. Once llamatop
   and the gateway let the user's own devices in without a key, a server needs only its address (the phone
   can't list tailnet devices itself: no `tailscale` command on Android).
+  For the gateway, each request also sends the chat's id (`x-conversation: Conversation.id`, one line in
+  Gateway.kt) so the agent's session follows the chat.
