@@ -275,15 +275,20 @@ object Files {
     }
 
     /**
-     * `window.llamachat` for the model's pages, over the app's [Bridge] (`llamachatNative`): the files, and
-     * `ask`, which answers with a Promise (a bridge call can't wait for the model).
+     * `window.llamachat` for the model's pages, over the app's [Bridge] (`llamachatNative`): the files, `ask`
+     * and `tool`, which answer with a Promise (a bridge call can't wait), and `notify`. The web's
+     * Notification, which WebView doesn't have, shows through `notify`.
      */
     private const val SHIM = """(function(){var n=window.llamachatNative;if(!n||window.llamachat)return;
 var waiting={},next=0;
 window.__llamachatAnswer=function(id,text,error){var w=waiting[id];if(!w)return;delete waiting[id];if(error!=null)w[1](new Error(error));else w[0](text)};
 window.llamachat={read:function(p){return n.read(String(p))},write:function(p,t){return n.write(String(p),String(t))},
 list:function(){return n.list()},remove:function(p){return n.remove(String(p))},
-ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.ask(id,String(prompt),String(o.system||''))})}};
+ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.ask(id,String(prompt),String(o.system||''))})},
+tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.tool(id,String(name),JSON.stringify(args||{}))})},
+notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))}};
+if(!window.Notification){var N=function(title,o){o=o||{};n.notify(String(title),String(o.body||''))};N.permission='granted';
+N.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('granted')};window.Notification=N}
 })();"""
 
     /**
@@ -291,7 +296,15 @@ ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(
      * and delete the files, so a page keeps its data (a tracker, a list it edits), and ask the model. Only
      * while [allowed]: other sites get nothing from it.
      */
-    class Bridge(private val allowed: () -> Boolean) {
+    class Bridge(private val allowed: () -> Boolean, private val host: Host? = null) {
+        /** What only a page the user opened (an artifact) can do: ask the user, and show notifications. */
+        interface Host {
+            /** The user's OK for [call]: the context to run it with, or null for no. */
+            suspend fun ask(call: ToolCall): android.content.Context?
+
+            fun notify(title: String, text: String)
+        }
+
         companion object {
             /** The browser is on one of the model's pages (set by the browser as pages load). */
             @Volatile
@@ -332,6 +345,31 @@ ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(
                     answer(id, null, e.message ?: e.toString())
                 }
             }
+        }
+
+        /** Runs one of the model's tools; the result's text goes to the page's Promise, or why it wasn't done. */
+        @JavascriptInterface
+        fun tool(id: String, name: String, args: String) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            scope.launch {
+                try {
+                    val call = Tools.fromPage(name, args, host?.let { h -> h::ask })
+                    if (call.state == ToolCall.State.Done) answer(id, call.result, null) else answer(id, null, call.result.removePrefix("Failed: "))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    answer(id, null, e.message ?: e.toString())
+                }
+            }
+        }
+
+        /** A notification now (not while the model checks the page in the chat). */
+        @JavascriptInterface
+        fun notify(title: String, text: String): Boolean {
+            val h = host ?: return false
+            if (!allowed()) return false
+            main.post { h.notify(title, text) }
+            return true
         }
 
         private fun answer(id: String, text: String?, error: String?) {

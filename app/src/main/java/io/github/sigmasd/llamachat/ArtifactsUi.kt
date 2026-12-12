@@ -55,6 +55,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
     val context = LocalContext.current
     val pin = rememberPin()
     var deleting by remember { mutableStateOf<Artifact?>(null) }
+    var allowedOf by remember { mutableStateOf<String?>(null) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -102,6 +103,9 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                                 pin(a)
                             })
                             DropdownMenuItem(text = { Text("Change with Llama Chat") }, onClick = { menu = false; change(a) })
+                            if (a.allowed.isNotEmpty()) {
+                                DropdownMenuItem(text = { Text("Allowed without asking") }, onClick = { menu = false; allowedOf = a.id })
+                            }
                             val versions = Artifacts.versions(a).filter { it != a.version }
                             if (versions.isNotEmpty()) {
                                 HorizontalDivider()
@@ -119,6 +123,24 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                 }
             }
         }
+    }
+    allowedOf?.let(Artifacts::get)?.let { a ->
+        AlertDialog(
+            onDismissRequest = { allowedOf = null },
+            title = { Text("“${a.name}” may, without asking") },
+            text = {
+                Column {
+                    if (a.allowed.isEmpty()) Text("Nothing: it asks each time.")
+                    a.allowed.sorted().forEach { tool ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(Tools.title(tool), Modifier.weight(1f))
+                            TextButton(onClick = { Artifacts.allow(a, tool, false) }) { Text("Ask again") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { allowedOf = null }) { Text("Close") } },
+        )
     }
     deleting?.let { a ->
         AlertDialog(

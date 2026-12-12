@@ -3,9 +3,11 @@ package io.github.sigmasd.llamachat
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -18,10 +20,32 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * An artifact, full screen: its page in a WebView of its own, at the artifact's own address. Each artifact
@@ -30,6 +54,51 @@ import androidx.core.view.WindowInsetsCompat
 class ArtifactActivity : ComponentActivity() {
     private var web: WebView? = null
     private var bridge: Files.Bridge? = null
+    private var id = ""
+    private val scope = MainScope()
+
+    /** A tool call waiting for the user's OK: its answer is no (null), once (false), or always (true). */
+    private class Asking(val call: ToolCall, val answer: CompletableDeferred<Boolean?>)
+
+    private var asking by mutableStateOf<Asking?>(null)
+    private val oneAtATime = Mutex()
+    private var permission: CompletableDeferred<Boolean>? = null
+    private val permit = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permission?.complete(it) }
+
+    private suspend fun permitted(name: String): Boolean {
+        val d = CompletableDeferred<Boolean>().also { permission = it }
+        permit.launch(name)
+        return d.await()
+    }
+
+    /**
+     * The page's tool calls ask the user here, as in a chat, unless they told it not to ask again for that
+     * tool; Android's permissions (the calendar, the location) are asked for each time they're missing.
+     */
+    private val host = object : Files.Bridge.Host {
+        override suspend fun ask(call: ToolCall): Context? = oneAtATime.withLock {
+            val a = Artifacts.get(id) ?: return null
+            val p = Tools.permission(call)
+            if (call.name !in a.allowed || p != null) {
+                val d = CompletableDeferred<Boolean?>()
+                asking = Asking(call, d)
+                val always = try {
+                    d.await()
+                } finally {
+                    asking = null
+                } ?: return null
+                if (always) Artifacts.allow(a, call.name)
+            }
+            if (p != null && !permitted(p.first) && p.second) return null
+            this@ArtifactActivity
+        }
+
+        override fun notify(title: String, text: String) {
+            val a = Artifacts.get(id) ?: return
+            if (Schedules.canNotify() || Build.VERSION.SDK_INT < 33) return Artifacts.notify(a, title, text)
+            scope.launch { if (oneAtATime.withLock { permitted(android.Manifest.permission.POST_NOTIFICATIONS) }) Artifacts.notify(a, title, text) }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +111,7 @@ class ArtifactActivity : ComponentActivity() {
             return
         }
         describe(a)
+        id = a.id
         val frame = FrameLayout(this)
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val plain = if (night) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
@@ -56,7 +126,7 @@ class ArtifactActivity : ComponentActivity() {
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         w.settings.mediaPlaybackRequiresUserGesture = false
-        bridge = Files.Bridge { true }.also { it.web = w }
+        bridge = Files.Bridge({ true }, host).also { it.web = w }
         w.addJavascriptInterface(bridge!!, "llamachatNative")
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -84,11 +154,34 @@ class ArtifactActivity : ComponentActivity() {
         w.webChromeClient = WebChromeClient()
         frame.addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
+        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask() } } })
         web = w
         if (savedInstanceState == null || w.restoreState(savedInstanceState) == null) w.loadUrl(Artifacts.url(a))
         onBackPressedDispatcher.addCallback(this) {
             if (w.canGoBack()) w.goBack() else finish()
         }
+    }
+
+    /** The OK a tool call waits for, with the page's name: once, or from now on for this tool. */
+    @androidx.compose.runtime.Composable
+    private fun Ask() {
+        val q = asking ?: return
+        var always by remember(q) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { q.answer.complete(null) },
+            title = { Text(Artifacts.get(id)?.name.orEmpty()) },
+            text = {
+                Column {
+                    Text(Tools.describe(q.call))
+                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(always, { always = it })
+                        Text("Don't ask again for “${Tools.title(q.call.name)}” in this page")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { q.answer.complete(always) }) { Text(Tools.verb(q.call)) } },
+            dismissButton = { TextButton(onClick = { q.answer.complete(null) }) { Text("Cancel") } },
+        )
     }
 
     /**
@@ -124,6 +217,7 @@ class ArtifactActivity : ComponentActivity() {
 
     override fun onDestroy() {
         bridge?.close()
+        scope.cancel()
         web?.destroy()
         super.onDestroy()
     }

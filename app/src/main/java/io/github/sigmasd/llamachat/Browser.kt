@@ -79,7 +79,7 @@ object Browser {
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         // The model's pages keep their data in its files; other sites get nothing from it (Files.Bridge checks).
-        addJavascriptInterface(Files.Bridge { Files.Bridge.onPage }.also { it.web = this }, "llamachatNative")
+        addJavascriptInterface(Files.Bridge({ Files.Bridge.onPage }).also { it.web = this }, "llamachatNative")
         webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 Files.Bridge.onPage = Files.pathOf(url) != null

@@ -1,0 +1,1 @@
+Artifacts can use the model's tools: a page you keep can set reminders and alarms, read the calendar, search the web and more. What needs your OK in a chat asks in the artifact too, with "Don't ask again" for that page. Pages can also show notifications, which did nothing before.

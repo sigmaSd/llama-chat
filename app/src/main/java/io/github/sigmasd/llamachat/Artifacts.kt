@@ -42,6 +42,8 @@ data class Artifact(
     val version: Int,
     val latest: Int,
     val updated: Long,
+    /** Tools its page may use without asking each time ("Always for this page"). */
+    val allowed: Set<String> = emptySet(),
 )
 
 object Artifacts {
@@ -76,6 +78,7 @@ object Artifacts {
             list += Artifact(
                 j.getString("id"), j.getString("name"), j.optString("icon"), j.optInt("color"), j.getString("source"),
                 j.getString("entry"), j.getInt("version"), j.getInt("latest"), j.optLong("updated"),
+                j.optJSONArray("allowed")?.let { l -> (0 until l.length()).map(l::getString).toSet() } ?: emptySet(),
             )
         }
     }
@@ -85,7 +88,8 @@ object Artifacts {
         list.forEach {
             a.put(
                 JSONObject().put("id", it.id).put("name", it.name).put("icon", it.icon).put("color", it.color).put("source", it.source)
-                    .put("entry", it.entry).put("version", it.version).put("latest", it.latest).put("updated", it.updated),
+                    .put("entry", it.entry).put("version", it.version).put("latest", it.latest).put("updated", it.updated)
+                    .put("allowed", JSONArray(it.allowed.sorted())),
             )
         }
         val tmp = File(root, "index.json.tmp")
@@ -126,6 +130,7 @@ object Artifacts {
             icon.trim().ifBlank { old?.icon ?: "" }.take(16),
             parseColor(color) ?: old?.color ?: palette(id),
             source, entry, version, version, System.currentTimeMillis(),
+            old?.allowed ?: emptySet(), // like an app's permissions after an update
         )
         list.removeAll { it.id == id }
         list.add(0, a)
@@ -174,6 +179,18 @@ object Artifacts {
         list[i] = a.copy(version = version)
         store()
     }
+
+    /** Its page may use [tool] without asking ([allow] false: it asks again). */
+    fun allow(a: Artifact, tool: String, allow: Boolean = true) {
+        val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
+        val now = list[i]
+        list[i] = now.copy(allowed = if (allow) now.allowed + tool else now.allowed - tool)
+        store()
+    }
+
+    /** A notification from its page (`llamachat.notify`), which opens it. */
+    fun notify(a: Artifact, title: String, text: String) =
+        Schedules.notify(Schedules.CHANNEL_REMINDERS, (a.id + System.nanoTime()).hashCode(), title.ifBlank { a.name }, text, intent(app, a))
 
     /**
      * Before the model changes it: its folder in the files holds the version in use (it may have been

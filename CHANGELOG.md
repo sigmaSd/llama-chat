@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.6
+
+- Artifacts can use the model's tools: `llamachat.tool(name, args)` sets reminders and alarms, reads the
+  calendar, searches the web, and so on. What needs your OK in a chat asks in the artifact too, with "Don't
+  ask again" for that page, and the Artifacts screen lists what each page may do without asking.
+- `llamachat.notify(title, text)` shows a notification from a page, which opens it. The web's
+  `Notification` works too: Android's WebView doesn't have one, so a page's notifications used to do nothing.
+
 ## 0.3.5
 
 - Share any file to Llama Chat, not only text, images and PDFs. Other files are kept with the chat they're

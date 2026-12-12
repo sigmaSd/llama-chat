@@ -29,7 +29,7 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
 - **Files and pages**: the model keeps notes between chats and writes web pages (a chart, a checklist, a
   small app) that it opens on your screen.
 - **Artifacts**: a small app the model made can be kept. It opens full screen, can go on your home screen,
-  keeps its data, and can ask your model things.
+  keeps its data, can ask your model things, and can use its tools (reminders, notifications, the calendar…).
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
 - **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you

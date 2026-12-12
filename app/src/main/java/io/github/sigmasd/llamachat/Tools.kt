@@ -262,7 +262,10 @@ object Tools {
                 "write_file",
                 "Write a file in the app's storage, which lasts between chats and scheduled runs: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS) to show with open_page. It replaces the file of that path. " +
                     "A page's relative links load its other files, and its scripts can use llamachat.read(path), llamachat.write(path, text), llamachat.list() and llamachat.remove(path) to keep data in the files, " +
-                    "and await llamachat.ask(prompt, {system}) to have you answer something for it (your reply's text); it can also fetch the web.",
+                    "and await llamachat.ask(prompt, {system}) to have you answer something for it (your reply's text); it can also fetch the web. " +
+                    "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
+                    "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
+                    "the web's Notification doesn't exist here, and a page's timers stop when it's closed, so for later use the remind tool.",
                 JSONObject().put("path", p("string", "Like notes/shopping.md or fajr/index.html")).put("content", p("string", "The whole file")),
                 listOf("path", "content"),
             ),
@@ -295,7 +298,7 @@ object Tools {
                 "save_artifact",
                 "Keep a page you made as an artifact: a small app the user opens again from Artifacts in the menu, full screen, and can put on their home screen. " +
                     "It saves the page's folder as it is now (all its files: keep each app in a folder of its own, like tasbih/index.html); saving from the same folder again makes a new version. " +
-                    "Its scripts keep data with llamachat.write/read (in the files, so you can read it too) or localStorage (its own for each artifact). Check the page with open_page first.",
+                    "Its scripts keep data with llamachat.write/read (in the files, so you can read it too) or localStorage (its own for each artifact), and can use your tools (llamachat.tool). Check the page with open_page first.",
                 JSONObject().put("page", p("string", "The page that opens first, like tasbih/index.html"))
                     .put("name", p("string", "Its short name, for the home screen (Tasbih)"))
                     .put("icon", p("string", "One emoji for its icon"))
@@ -451,17 +454,52 @@ object Tools {
         else -> "Do it"
     }
 
+    /** Tools that belong to a chat: a page's `llamachat.tool` can't use them. */
+    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "open_page", "browser_screenshot")
+
+    /** Tools that use the app's browser, where the model checks its own pages (a page there would go away). */
+    private val browsing = setOf("browse", "browser_click", "browser_type", "read_page")
+
+    private val names: Set<String> by lazy { (0 until definitions.length()).map { definitions.getJSONObject(it).getJSONObject("function").getString("name") }.toSet() }
+
+    /** A tool's name for people: "set_alarm" → "Set alarm". */
+    fun title(name: String) = name.replace('_', ' ').replaceFirstChar { it.uppercase() }
+
+    /**
+     * A call from a page's script (`llamachat.tool`), with what the model has. What needs the user's OK goes
+     * through [ask] (the artifact's dialog: the context to run it with, or null when they said no); without
+     * one (the model checking its page in the browser) it isn't done. The call's state says how it went.
+     */
+    suspend fun fromPage(name: String, arguments: String, ask: (suspend (ToolCall) -> Context?)?): ToolCall {
+        val call = ToolCall("page", name, arguments)
+        fun not(state: ToolCall.State, why: String) = call.also { it.state = state; it.result = why }
+        if (name in chatOnly || name !in names) return not(ToolCall.State.Failed, "Pages can't use “$name”.")
+        if (runCatching { JSONObject(arguments.ifBlank { "{}" }) }.isFailure) return not(ToolCall.State.Failed, "The arguments aren't a JSON object.")
+        if (ask == null && (needsConfirm(call) || name in browsing)) {
+            return not(ToolCall.State.Declined, "Not done while the page is checked in the chat: it runs when the user opens the artifact.")
+        }
+        call.result = if (needsConfirm(call)) {
+            val context = ask!!(call) ?: return not(ToolCall.State.Declined, "The user said no.")
+            run(call, confirmed = context)
+        } else {
+            run(call)
+        }
+        return call
+    }
+
     /**
      * Runs a call (asking first when [needsConfirm]) and returns what to tell the model. [unattended] (a
-     * scheduled run): nobody can confirm, so whatever needs it isn't done.
+     * scheduled run): nobody can confirm, so whatever needs it isn't done. [confirmed]: the user already
+     * said yes (in an artifact), with this context to run it with.
      */
-    suspend fun run(call: ToolCall, unattended: Boolean = false): String {
+    suspend fun run(call: ToolCall, unattended: Boolean = false, confirmed: Context? = null): String {
         val context: Context
-        if (needsConfirm(call) && unattended && call.name != "remind") {
+        if (confirmed != null) {
+            context = confirmed
+        } else if (needsConfirm(call) && unattended && call.name != "remind") {
             call.state = ToolCall.State.Declined
             return "Not done: this is a scheduled run, with nobody there to confirm it. Tell the user what to do instead."
-        }
-        if (needsConfirm(call) && !unattended) {
+        } else if (needsConfirm(call) && !unattended) {
             call.state = ToolCall.State.Confirm
             Answering.waitingFor(describe(call))
             val decided = try {
