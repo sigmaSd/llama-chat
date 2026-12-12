@@ -107,6 +107,36 @@ fun translateRequest(text: String): String {
     return "Into: ${s.translateTo}$elseLine\n\n$text"
 }
 
+/**
+ * The assistant's last chat, kept for a while after its sheet closes: a long-press soon after goes on with it
+ * (an answer still being written goes on too) instead of starting over.
+ */
+object LastAssist {
+    private const val KEEP = 10 * 60_000L
+    private var conversation: Conversation? = null
+    private var closed = 0L
+
+    /** The kept chat if it's recent (or still answering), taken out; an old one is let go. */
+    fun take(): Conversation? {
+        val c = conversation ?: return null
+        conversation = null
+        if (c.busy || System.currentTimeMillis() - closed < KEEP) return c
+        drop(c)
+        return null
+    }
+
+    fun keep(c: Conversation) {
+        conversation?.takeIf { it !== c }?.let(::drop)
+        conversation = c
+        closed = System.currentTimeMillis()
+    }
+
+    private fun drop(c: Conversation) {
+        c.close()
+        Files.deleteChat(c.id)
+    }
+}
+
 class QuickModel : ViewModel() {
     var task by mutableStateOf(Task.Share)
         private set
@@ -141,7 +171,16 @@ class QuickModel : ViewModel() {
                 source = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
                 editable = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
             }
-            QuickActivity.ACTION_ASSIST -> use(Task.Assist)
+            QuickActivity.ACTION_ASSIST -> {
+                val last = LastAssist.take()
+                if (last != null) {
+                    conversation.close()
+                    task = Task.Assist
+                    conversation = last
+                } else {
+                    use(Task.Assist)
+                }
+            }
             // The quick-settings tile and the widget: a quick question, nothing shared.
             QuickActivity.ACTION_QUICK -> use(Task.Chat)
             else -> {
@@ -288,14 +327,27 @@ class QuickModel : ViewModel() {
         return Msg(Role.User, b.toString(), listOfNotNull(image), shown = request.ifEmpty { "What's on my screen?" })
     }
 
+    /** The assistant's New: a fresh chat in place of the one it went on with. */
+    fun startOver() {
+        if (conversation.messages.isEmpty()) return
+        conversation.close()
+        Files.deleteChat(conversation.id)
+        conversation = Conversation(Task.Assist).apply { thinking = Prefs.thinks() }
+        withScreen = false
+        screenSent = false
+    }
+
     fun handOff() {
         handedOff = true
         Handoff.conversation = conversation
     }
 
     override fun onCleared() {
-        // A sheet that wasn't moved to the chat is gone, and so are the files shared into it.
-        if (!handedOff) {
+        // The assistant's chat waits for the next long-press; any other sheet that wasn't moved to the chat is
+        // gone, and so are the files shared into it.
+        if (!handedOff && task == Task.Assist && conversation.messages.isNotEmpty()) {
+            LastAssist.keep(conversation)
+        } else if (!handedOff) {
             conversation.close()
             Files.deleteChat(conversation.id)
         }
@@ -426,6 +478,9 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     ) {
                         if (vm.task == Task.Assist) ScreenChips(vm, s.translateTo)
                         if (c.messages.isEmpty()) Starters(vm, s.translateTo) else Actions(vm, activity)
+                    }
+                    if (vm.task == Task.Assist && c.messages.isNotEmpty()) {
+                        IconButton(onClick = vm::startOver) { Ic(R.drawable.ic_edit, "New chat") }
                     }
                     IconButton(onClick = activity::openInChat) { Ic(R.drawable.ic_open_in_full, "Open in Llama Chat") }
                 }

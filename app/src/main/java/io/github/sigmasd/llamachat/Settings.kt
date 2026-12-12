@@ -40,6 +40,9 @@ data class Settings(
     val thinking: Set<String> = emptySet(),
     /** The user's own instructions, put on top of the system prompt of the tasks with tools. */
     val instructions: String = "",
+    /** The Gmail the model may read, and its app password (empty: none). */
+    val mailAddress: String = "",
+    val mailPassword: String = "",
 )
 
 /** Cohere Transcribe's languages. */
@@ -90,6 +93,8 @@ object Prefs {
                 searxng = j.optString("searxng", d.searxng),
                 thinking = j.optJSONArray("thinking")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.thinking,
                 instructions = j.optString("instructions", d.instructions),
+                mailAddress = j.optString("mailAddress", d.mailAddress),
+                mailPassword = j.optString("mailPassword", d.mailPassword),
             )
         } catch (_: Exception) {
             // The key is gone (app data restored elsewhere, keystore reset): start over.
@@ -111,6 +116,8 @@ object Prefs {
             .put("searxng", s.searxng)
             .put("thinking", org.json.JSONArray(s.thinking.toList()))
             .put("instructions", s.instructions)
+            .put("mailAddress", s.mailAddress)
+            .put("mailPassword", s.mailPassword)
         prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
     }
 

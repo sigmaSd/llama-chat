@@ -736,6 +736,10 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             )
 
             HorizontalDivider()
+            Text("Email", style = MaterialTheme.typography.titleMedium)
+            MailSettings()
+
+            HorizontalDivider()
             Text("About", style = MaterialTheme.typography.titleMedium)
             Text("Llama Chat ${BuildConfig.VERSION_NAME} · GPL-3.0-or-later", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

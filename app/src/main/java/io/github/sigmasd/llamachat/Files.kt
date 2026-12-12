@@ -95,6 +95,16 @@ object Files {
         return StoredFile(clean(path), f.length(), f.lastModified())
     }
 
+    /** Writes [bytes] as the file at [path] (an email's attachment), replacing it. */
+    fun writeBytes(path: String, bytes: ByteArray): StoredFile {
+        val f = file(path)
+        if (f.isDirectory) throw IllegalStateException("“${clean(path)}” is a folder")
+        f.parentFile?.mkdirs()
+        f.writeBytes(bytes)
+        refresh()
+        return StoredFile(clean(path), f.length(), f.lastModified())
+    }
+
     /** Replaces the one place [find] is in the file. */
     fun edit(path: String, find: String, replace: String): StoredFile {
         val text = text(path) ?: throw IllegalStateException("there is no file “${clean(path)}”" + others())

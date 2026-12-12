@@ -8,6 +8,8 @@ import android.media.AudioManager
 import android.media.session.MediaSessionManager
 import android.os.SystemClock
 import android.provider.CalendarContract
+import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.KeyEvent
@@ -188,5 +190,94 @@ object Phone {
             while (!(granted() && Tools.onScreen())) delay(500)
             true
         } ?: false
+    }
+
+    /**
+     * read_contacts: the contacts whose name, number or email has [query] in it, or whose birthday is in
+     * [month] (1-12), each with all they hold: numbers, emails, birthday, address, company, notes.
+     */
+    fun contacts(context: Context, query: String, month: Int): String {
+        val cr = context.contentResolver
+        val data = ContactsContract.Data.CONTENT_URI
+        val ids = linkedSetOf<Long>()
+        val q = query.trim()
+        if (month in 1..12) {
+            cr.query(
+                data, arrayOf(ContactsContract.Data.CONTACT_ID, CommonDataKinds.Event.START_DATE),
+                "${ContactsContract.Data.MIMETYPE} = ? AND ${CommonDataKinds.Event.TYPE} = ?",
+                arrayOf(CommonDataKinds.Event.CONTENT_ITEM_TYPE, CommonDataKinds.Event.TYPE_BIRTHDAY.toString()), null,
+            )?.use { c ->
+                // 1990-12-05, or --12-05 without a year.
+                while (c.moveToNext()) if (birthdayMonth(c.getString(1)) == month) ids += c.getLong(0)
+            }
+        } else if (q.isNotEmpty()) {
+            val like = "%$q%"
+            cr.query(
+                data, arrayOf(ContactsContract.Data.CONTACT_ID),
+                "${ContactsContract.Data.DISPLAY_NAME} LIKE ? OR (${ContactsContract.Data.MIMETYPE} = ? AND ${CommonDataKinds.Email.ADDRESS} LIKE ?) " +
+                    "OR (${ContactsContract.Data.MIMETYPE} = ? AND ${CommonDataKinds.Nickname.NAME} LIKE ?) " +
+                    "OR (${ContactsContract.Data.MIMETYPE} = ? AND ${CommonDataKinds.Organization.COMPANY} LIKE ?)",
+                arrayOf(like, CommonDataKinds.Email.CONTENT_ITEM_TYPE, like, CommonDataKinds.Nickname.CONTENT_ITEM_TYPE, like, CommonDataKinds.Organization.CONTENT_ITEM_TYPE, like),
+                ContactsContract.Data.DISPLAY_NAME,
+            )?.use { c -> while (c.moveToNext()) ids += c.getLong(0) }
+            // Numbers are written many ways (+216 20…, 20 …): Android's own matching finds them.
+            if (q.count(Char::isDigit) >= 3) {
+                cr.query(
+                    android.net.Uri.withAppendedPath(CommonDataKinds.Phone.CONTENT_FILTER_URI, android.net.Uri.encode(q)),
+                    arrayOf(CommonDataKinds.Phone.CONTACT_ID), null, null, null,
+                )?.use { c -> while (c.moveToNext()) ids += c.getLong(0) }
+            }
+        } else {
+            throw IllegalArgumentException("give a name, number or email to look for, or a birthday month")
+        }
+        val what = if (month in 1..12) "with a birthday in ${java.time.Month.of(month).getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH)}" else "for “$q”"
+        if (ids.isEmpty()) return "No contact $what."
+        val shown = ids.take(MAX_CONTACTS)
+        class Card(val name: String) { val lines = linkedSetOf<String>() }
+        val cards = linkedMapOf<Long, Card>()
+        val res = context.resources
+        cr.query(
+            data,
+            arrayOf(ContactsContract.Data.CONTACT_ID, ContactsContract.Data.DISPLAY_NAME, ContactsContract.Data.MIMETYPE, "data1", "data2", "data3", "data4"),
+            "${ContactsContract.Data.CONTACT_ID} IN (${shown.joinToString(",")})", null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val card = cards.getOrPut(c.getLong(0)) { Card(c.getString(1) ?: "(no name)") }
+                val d1 = c.getString(3)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                val type = c.getInt(4)
+                val label = c.getString(5)
+                when (c.getString(2)) {
+                    CommonDataKinds.Phone.CONTENT_ITEM_TYPE -> card.lines += "${CommonDataKinds.Phone.getTypeLabel(res, type, label)}: $d1"
+                    CommonDataKinds.Email.CONTENT_ITEM_TYPE -> card.lines += "email: $d1"
+                    CommonDataKinds.Event.CONTENT_ITEM_TYPE -> card.lines += (if (type == CommonDataKinds.Event.TYPE_BIRTHDAY) "birthday" else CommonDataKinds.Event.getTypeLabel(res, type, label).toString().lowercase()) + ": " + d1.removePrefix("--")
+                    CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE -> card.lines += "address: " + d1.replace('\n', ',').replace(Regex(",\\s*,"), ",")
+                    CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> card.lines += "works at: $d1" + (c.getString(6)?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
+                    CommonDataKinds.Nickname.CONTENT_ITEM_TYPE -> card.lines += "nickname: $d1"
+                    CommonDataKinds.Website.CONTENT_ITEM_TYPE -> card.lines += "website: $d1"
+                    CommonDataKinds.Note.CONTENT_ITEM_TYPE -> card.lines += "note: " + d1.replace('\n', ' ').take(300)
+                }
+            }
+        }
+        // The same number saved twice (+216 20 123 456 and 20123456, by two apps) shows once.
+        val list = shown.mapNotNull { cards[it] }.joinToString("\n") { card ->
+            val seen = mutableSetOf<String>()
+            val lines = card.lines.filter { l ->
+                val v = l.substringAfter(": ")
+                val digits = v.filter(Char::isDigit)
+                seen.add(l.substringBefore(':') + if ('@' !in v && digits.length >= 6) digits.takeLast(8) else v.lowercase())
+            }
+            "- ${card.name}" + if (lines.isEmpty()) "" else ": " + lines.joinToString("; ")
+        }
+        return "${ids.size} contact${if (ids.size == 1) "" else "s"} $what" + (if (ids.size > shown.size) ", the first ${shown.size}" else "") + ":\n" + list
+    }
+
+    private const val MAX_CONTACTS = 25
+
+    /** A contact birthday's month: from 1990-12-05, --12-05, or 19901205. */
+    private fun birthdayMonth(date: String?): Int? {
+        val d = date?.trim() ?: return null
+        Regex("^(?:\\d{4}|-)-(\\d{1,2})-\\d{1,2}").find(d)?.let { return it.groupValues[1].toIntOrNull() }
+        Regex("^\\d{4}(\\d{2})\\d{2}$").find(d)?.let { return it.groupValues[1].toIntOrNull() }
+        return null
     }
 }

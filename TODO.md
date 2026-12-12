@@ -35,3 +35,9 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   can't list tailnet devices itself: no `tailscale` command on Android).
   For the gateway, each request also sends the chat's id (`x-conversation: Conversation.id`, one line in
   Gateway.kt) so the agent's session follows the chat.
+- Gmail: tried on the phone with a real account (Connect, search_email, read_email, a PDF attachment and its
+  text, a web search after reading mail waiting for a tap). Not tried yet: draft_email, a scheduled run that
+  reads mail, an agent or new_chat carrying the rule on.
+- `read_notifications` brings in text anyone can send (SMS, mail previews, chat messages), like email does, but
+  web tools don't ask first after it. Decide whether it should count as reading mail.
+- Snippets in search_email's list (the start of each mail's text), if the model reads too many mails to find one.

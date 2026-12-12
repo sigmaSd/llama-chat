@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0
+
+- Gmail: add your account in Settings, under Email, with an app password from your Google account. The model
+  searches your mail with Gmail's own search (`from:`, `after:`, `has:attachment`…), reads a mail, and saves
+  an attachment to its files, with a PDF's text beside it. It only reads: nothing is sent, deleted, moved or
+  marked as read.
+- Anyone can write you an email, and a mail can try to give the model orders. So once a chat has read email,
+  web searches, pages and the model's own pages wait for your tap, and the card shows what goes out. That also
+  holds for the chat's agents and for a chat it continues in. A scheduled run that read email skips them.
+- `read_contacts` looks up your contacts by name, number, email or company, or by birthday month, with
+  their numbers, emails, birthday, address, company and notes. It asks for the contacts permission the first
+  time.
+- The assistant keeps its chat: a long-press within 10 minutes of the last one goes on with it, so you can
+  ask a follow-up. An answer still being written when you close the sheet keeps going. The pencil button
+  starts a new chat.
+- `draft_email` opens your email app with a mail written out, to contacts by name too, for you to send.
+
 ## 0.3.8
 
 - New screenshots that show more of what it does: browsing a shop, phone actions waiting for your tap, an

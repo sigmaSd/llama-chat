@@ -21,12 +21,15 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
 
 - **Ask Llama Chat** in any app's text-selection menu: explain, translate or rewrite the text, or ask about it.
 - **Share** text, links, images, PDFs or any file to it. Share a skill's .zip and ask the model to import it.
-- **Assistant**: a long-press opens it over any app, with what's on the screen as context. Also a
+- **Assistant**: a long-press opens it over any app, with what's on the screen as context. Another
+  long-press within 10 minutes goes on with the same chat. Also a
   quick-settings tile and a home-screen widget.
 - **Voice**: your server writes down what you say as you speak (`/v1/audio/transcriptions`; llamatop runs Cohere
   Transcribe on your PC, so your voice doesn't leave it), or the phone does.
+- **Gmail**: the model searches and reads your mail and saves attachments (read only, with an app password),
+  and drafts emails for you to send. Once a chat has read email, what it sends to the web waits for your tap.
 - **Web**: the model searches and reads pages, and drives a built-in browser for shops and script-built sites.
-- **Phone tools**: alarms, reminders, calendar, messages, maps, music, Do Not Disturb, notifications and your
+- **Phone tools**: alarms, reminders, calendar, contacts, messages, maps, music, Do Not Disturb, notifications and your
   location. Actions that change something wait for you to tap.
 - **Files and pages**: the model keeps notes between chats and writes web pages (a chart, a checklist, a
   small app) that it opens on your screen.

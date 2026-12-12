@@ -524,7 +524,8 @@ fun ToolCard(call: ToolCall) {
                 Modifier.padding(start = 10.dp).weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (call.state == ToolCall.State.Declined) colors.outline else colors.onSurface,
-                maxLines = if (open) Int.MAX_VALUE else 3,
+                // A card waiting for a tap shows all of what it would do (and why it asks).
+                maxLines = if (open || call.state == ToolCall.State.Confirm) Int.MAX_VALUE else 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }

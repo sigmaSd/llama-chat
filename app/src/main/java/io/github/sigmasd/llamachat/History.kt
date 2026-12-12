@@ -41,6 +41,7 @@ object History {
             .put("id", c.id)
             .put("task", c.task.name)
             .put("name", c.name)
+            .put("mailed", c.mailed)
             .put("messages", JSONArray().apply {
                 c.messages.forEach { m ->
                     put(
@@ -81,6 +82,7 @@ object History {
         Conversation(task, id).apply {
             persist = true
             name = j.optString("name").takeIf { j.has("name") && !j.isNull("name") && it.isNotBlank() }
+            mailed = j.optBoolean("mailed")
             val a = j.getJSONArray("messages")
             for (i in 0 until a.length()) {
                 val m = a.getJSONObject(i)

@@ -1,0 +1,1 @@
+Gmail: add your account in Settings with an app password, and the model searches and reads your mail and saves attachments (read only). Once a chat has read email, web searches and pages wait for your tap. It drafts emails, reads your contacts, and the assistant goes on with the same chat when you long-press again within 10 minutes.

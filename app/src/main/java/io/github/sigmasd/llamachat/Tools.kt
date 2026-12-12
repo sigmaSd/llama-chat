@@ -50,6 +50,8 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var agent by mutableStateOf<Conversation?>(null)
     /** It went through the in-app browser: the card offers to show the page. */
     var browser by mutableStateOf(false)
+    /** It waits for a tap only because the chat read email (see [Tools.outward]): its card says so. */
+    var guarded by mutableStateOf(false)
     /** The browser's page when it was done, which its card's button opens (the browser may be elsewhere by then). */
     var page by mutableStateOf<String?>(null)
     private var decision = CompletableDeferred<Context?>()
@@ -184,6 +186,17 @@ object Tools {
                 listOf("text"),
             ),
         )
+        put(
+            fn(
+                "draft_email", "Write an email for the user to send: opens their email app with it filled in.",
+                JSONObject()
+                    .put("to", p("string", "Email addresses or contacts' names, separated by commas; empty if unknown"))
+                    .put("subject", p("string", "The subject (to answer a mail: Re: and its subject)"))
+                    .put("body", p("string", "The text"))
+                    .put("cc", p("string", "Optional: addresses or names to copy")),
+                listOf("body"),
+            ),
+        )
         put(fn("call", "Open the dialer with a number (the user presses call).", JSONObject().put("to", p("string", "A contact's name or a phone number")), listOf("to")))
         put(
             fn(
@@ -238,7 +251,36 @@ object Tools {
                 .put("to", p("string", "Last day, YYYY-MM-DD, included (default 6 days after from). At most a year after from.")),
             emptyList(),
         ))
+        put(fn(
+            "read_contacts",
+            "Look up the user's contacts: by a name, number, email or company, or everyone with a birthday in a month. Gives each one's numbers, emails, birthday, address, company and notes.",
+            JSONObject()
+                .put("query", p("string", "Part of a name, a number, an email or a company"))
+                .put("birthday_month", p("integer", "Instead of query: 1-12, for the contacts born that month")),
+            emptyList(),
+        ))
         put(fn("read_notifications", "The notifications the phone received lately (app, title, text), to summarize or answer about them.", JSONObject().put("hours", p("integer", "How far back (default 24)")), emptyList()))
+        put(
+            fn(
+                "search_email",
+                "Search the user's Gmail (read only). Gives the newest matches: id, date, sender, subject, labels, attachments. Read one with read_email.",
+                JSONObject()
+                    .put("query", p("string", "As in Gmail's search box: words, from:bank, subject:invoice, after:2026/11/01, is:unread, in:inbox, has:attachment (default in:inbox)"))
+                    .put("max", p("integer", "How many, newest first (default 20, at most 50)")),
+                emptyList(),
+            ),
+        )
+        put(
+            fn(
+                "read_email",
+                "Read one email by its id from search_email: its senders, subject, labels, attachments and text, in parts of 12000 characters. With attachment: save that file to your files instead (a PDF's text comes with it), to read with read_file.",
+                JSONObject()
+                    .put("id", p("integer", "The id from search_email"))
+                    .put("offset", p("integer", "Where to start reading (default 0)"))
+                    .put("attachment", p("string", "Optional: an attachment's name, as read_email lists it")),
+                listOf("id"),
+            ),
+        )
         put(
             fn(
                 "media", "Control what is playing (music, podcasts, videos).",
@@ -321,8 +363,9 @@ object Tools {
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
-        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "delete_file", "install_skill", "remind", "do_not_disturb") ||
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "draft_email", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "delete_file", "install_skill", "remind", "do_not_disturb") ||
             (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
+            (call.name == "read_contacts" && !granted(Manifest.permission.READ_CONTACTS)) ||
             (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
             // The location is asked for once, with Android's own prompt; after that it's just read (unless
             // the phone's location switch is off: then the card offers to turn it on).
@@ -339,8 +382,11 @@ object Tools {
     fun permission(call: ToolCall): Pair<String, Boolean>? = when {
         call.name in setOf("draft_message", "call") && call.args.optString("to").let { it.isNotBlank() && it.none(Char::isDigit) } &&
             !granted(Manifest.permission.READ_CONTACTS) -> Manifest.permission.READ_CONTACTS to false
+        call.name == "draft_email" && (call.args.optString("to") + "," + call.args.optString("cc")).split(',').any { it.isNotBlank() && '@' !in it } &&
+            !granted(Manifest.permission.READ_CONTACTS) -> Manifest.permission.READ_CONTACTS to false
         call.name == "get_location" && !granted(Manifest.permission.ACCESS_COARSE_LOCATION) -> Manifest.permission.ACCESS_COARSE_LOCATION to true
         call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR) -> Manifest.permission.READ_CALENDAR to true
+        call.name == "read_contacts" && !granted(Manifest.permission.READ_CONTACTS) -> Manifest.permission.READ_CONTACTS to true
         call.name in setOf("schedule_task", "remind") && !Schedules.canNotify() && Build.VERSION.SDK_INT >= 33 -> Manifest.permission.POST_NOTIFICATIONS to false
         else -> null
     }
@@ -377,8 +423,11 @@ object Tools {
         }
     }
 
-    /** One line for the card. */
-    fun describe(call: ToolCall): String {
+    /** One line for the card (with why it asks, when it's only because the chat read email). */
+    fun describe(call: ToolCall): String =
+        line(call) + if (call.guarded && call.state == ToolCall.State.Confirm) "\nThis chat read your email: check that nothing private goes out." else ""
+
+    private fun line(call: ToolCall): String {
         val a = call.args
         return when (call.name) {
             "agent" -> "Agent: " + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it }
@@ -404,6 +453,12 @@ object Tools {
                 (a.optString("location").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
             "draft_message" -> (if (a.optString("app") == "whatsapp") "WhatsApp" else "Message") +
                 (a.optString("to").takeIf { it.isNotBlank() }?.let { " to $it" } ?: "") + ": “${a.optString("text")}”"
+            "draft_email" -> "Email" + (a.optString("to").takeIf { it.isNotBlank() }?.let { " to $it" } ?: "") +
+                (a.optString("subject").takeIf { it.isNotBlank() }?.let { ": “$it”" } ?: "") + "\n" + a.optString("body").take(200)
+            "search_email" -> "Search email: ${a.optString("query").ifBlank { "in:inbox" }}"
+            "read_email" -> a.optString("attachment").takeIf { it.isNotBlank() }?.let { "Save the attachment “$it”" }
+                ?: call.result.lineSequence().firstOrNull { it.startsWith("Subject: ") }?.let { "Read “${it.removePrefix("Subject: ").take(80)}”" }
+                ?: "Read email ${a.optString("id")}"
             "call" -> "Call ${a.optString("to")}"
             "directions" -> "Directions to ${a.optString("destination")}"
             "open_app" -> "Open ${a.optString("name")}"
@@ -420,6 +475,9 @@ object Tools {
             "list_scheduled_tasks" -> "Scheduled tasks"
             "delete_scheduled_task" -> "Delete " + (Schedules.list.firstOrNull { it.id == a.optString("id") }?.let { "${it.whenText}: “${it.title}”" } ?: "scheduled task ${a.optString("id")}")
             "read_calendar" -> if (call.state == ToolCall.State.Confirm) "Let the model read your calendar" else "Calendar"
+            "read_contacts" -> if (call.state == ToolCall.State.Confirm) "Let the model read your contacts" else
+                a.optInt("birthday_month").takeIf { it in 1..12 }?.let { "Contacts: birthdays in " + java.time.Month.of(it).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH) }
+                    ?: "Contacts: ${a.optString("query")}"
             "read_notifications" -> if (call.state == ToolCall.State.Confirm) "Let the model read your notifications (Android asks for notification access)" else "Notifications"
             "media" -> "Media: " + a.optString("action").replace('_', '/')
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
@@ -442,7 +500,11 @@ object Tools {
         "set_alarm" -> "Set alarm"
         "set_timer" -> "Start timer"
         "add_calendar_event" -> "Add to calendar"
-        "draft_message" -> "Open draft"
+        "draft_message", "draft_email" -> "Open draft"
+        "web_search" -> "Search"
+        "read_page", "browse", "open_page" -> "Open"
+        "browser_type" -> "Type it"
+        "save_artifact" -> "Save"
         "call" -> "Open dialer"
         "directions" -> "Open maps"
         "open_url" -> "Open"
@@ -451,6 +513,7 @@ object Tools {
         "delete_scheduled_task", "delete_file" -> "Delete"
         "install_skill" -> "Add skill"
         "read_calendar" -> "Allow calendar"
+        "read_contacts" -> "Allow contacts"
         "read_notifications" -> "Give access"
         "do_not_disturb" -> if (Phone.dndGranted(app)) "Do it" else "Give access"
         "get_location" -> if (granted(Manifest.permission.ACCESS_COARSE_LOCATION)) "Turn on location" else "Allow location"
@@ -458,7 +521,17 @@ object Tools {
     }
 
     /** Tools that belong to a chat: a page's `llamachat.tool` can't use them. */
-    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "open_page", "browser_screenshot")
+    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
+
+    /** The tools that read email, which anyone can have written to steer the model. */
+    val mailReading = setOf("search_email", "read_email")
+
+    /**
+     * What sends something to the web: once a chat read email, these wait for the user's tap, so a mail
+     * can't have the model send the user's mail (or anything else) to an address of its choosing.
+     * A page the model opens can fetch the web itself, so opening and saving its pages count too.
+     */
+    private val outward = setOf("web_search", "read_page", "browse", "browser_type", "open_page", "save_artifact")
 
     /** Tools that use the app's browser, where the model checks its own pages (a page there would go away). */
     private val browsing = setOf("browse", "browser_click", "browser_type", "read_page")
@@ -493,16 +566,23 @@ object Tools {
     /**
      * Runs a call (asking first when [needsConfirm]) and returns what to tell the model. [unattended] (a
      * scheduled run): nobody can confirm, so whatever needs it isn't done. [confirmed]: the user already
-     * said yes (in an artifact), with this context to run it with.
+     * said yes (in an artifact), with this context to run it with. [mail]: the chat read email, so what
+     * reaches the web asks first too ([outward]).
      */
-    suspend fun run(call: ToolCall, unattended: Boolean = false, confirmed: Context? = null): String {
+    suspend fun run(call: ToolCall, unattended: Boolean = false, confirmed: Context? = null, mail: Boolean = false): String {
         val context: Context
+        call.guarded = mail && call.name in outward && !needsConfirm(call)
+        val ask = needsConfirm(call) || call.guarded
         if (confirmed != null) {
             context = confirmed
-        } else if (needsConfirm(call) && unattended && call.name != "remind") {
+        } else if (call.guarded && unattended) {
+            call.state = ToolCall.State.Declined
+            return "Not done: this run read email, and after that, what reaches the web needs the user's OK (a mail could ask you to send things out), " +
+                "with nobody here to give it. Answer with what you have, and tell the user what you couldn't do."
+        } else if (ask && unattended && call.name != "remind") {
             call.state = ToolCall.State.Declined
             return "Not done: this is a scheduled run, with nobody there to confirm it. Tell the user what to do instead."
-        } else if (needsConfirm(call) && !unattended) {
+        } else if (ask && !unattended) {
             call.state = ToolCall.State.Confirm
             Answering.waitingFor(describe(call))
             val decided = try {
@@ -519,7 +599,7 @@ object Tools {
         }
         call.state = ToolCall.State.Running
         return try {
-            val result = if (call.name == "agent") agent(call, unattended) else execute(context, call, unattended)
+            val result = if (call.name == "agent") agent(call, unattended, mail) else execute(context, call, unattended)
             call.state = ToolCall.State.Done
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -532,8 +612,9 @@ object Tools {
     }
 
     /** Runs an agent's conversation to its answer; stopping the answer that started it stops the agent too. */
-    private suspend fun agent(call: ToolCall, unattended: Boolean): String = withContext(Dispatchers.Main) {
-        val c = Conversation(Task.Agent).also { it.unattended = unattended }
+    private suspend fun agent(call: ToolCall, unattended: Boolean, mail: Boolean): String = withContext(Dispatchers.Main) {
+        // Its task may carry what a mail said: it keeps to the same rule.
+        val c = Conversation(Task.Agent).also { it.unattended = unattended; it.mailed = mail }
         call.agent = c
         try {
             c.send(Msg(Role.User, call.args.optString("task")))
@@ -633,6 +714,39 @@ object Tools {
                 }
                 "Opened the draft" + (who?.let { " to $it" } ?: " (the user picks who it goes to)") + "; the user sends it."
             }
+            "draft_email" -> {
+                fun addresses(key: String) = a.optString(key).split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }.map { emailOf(context, it) }
+                val to = addresses("to")
+                val cc = addresses("cc")
+                val missing = (to + cc).filter { it.second == null }.map { it.first }
+                val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                    .putExtra(Intent.EXTRA_EMAIL, to.mapNotNull { it.second }.toTypedArray())
+                    .putExtra(Intent.EXTRA_SUBJECT, a.optString("subject"))
+                    .putExtra(Intent.EXTRA_TEXT, a.optString("body"))
+                if (cc.any { it.second != null }) i.putExtra(Intent.EXTRA_CC, cc.mapNotNull { it.second }.toTypedArray())
+                start(i)
+                "Opened the draft in the email app" + (to.mapNotNull { it.second }.takeIf { it.isNotEmpty() }?.let { " to " + it.joinToString(", ") } ?: "") +
+                    (if (missing.isNotEmpty()) "; no address found for ${missing.joinToString(", ") { "“$it”" }}, so the user adds it" else "") + "; the user sends it."
+            }
+            "search_email" -> Mail.search(a.optString("query"), a.optInt("max", 20).coerceIn(1, 50))
+            "read_email" -> {
+                val id = a.optString("id").trim().removePrefix("id").trim().toLongOrNull() ?: throw IllegalArgumentException("id must be a number from search_email")
+                val name = a.optString("attachment").trim()
+                if (name.isEmpty()) Mail.read(id, a.optInt("offset")) else withContext(Dispatchers.IO) {
+                    val (file, bytes) = Mail.attachment(id, name)
+                    val saved = Files.writeBytes("mail/$id/$file", bytes)
+                    val pdf = file.endsWith(".pdf", true) || bytes.take(5).toByteArray().contentEquals("%PDF-".toByteArray())
+                    // The same reading as a PDF shared into the chat (Android's own text on 15 and newer);
+                    // characters a font left unmapped come out as control bytes, which would make it "not text".
+                    val text = if (pdf) runCatching { Attach.pdf(app, Uri.fromFile(Files.local(saved.path))).text }.getOrNull()
+                        ?.replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), "")?.takeIf { it.isNotBlank() } else null
+                    "Saved as ${saved.path} (${Files.size(saved.size)})." + when {
+                        text != null -> Files.write("${saved.path}.txt", text).let { " Its text is in ${it.path}: read it with read_file." }
+                        pdf -> " It has no text to read (a scan)."
+                        else -> " Read it with read_file if it's text."
+                    } + " The user sees it on the Files screen."
+                }
+            }
             "call" -> {
                 val (who, number) = contact(context, a.optString("to"))
                 start(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number ?: ""))))
@@ -701,6 +815,10 @@ object Tools {
                 if (to < from) throw IllegalArgumentException("to ($to) is before from ($from)")
                 if (to > from.plusYears(1)) throw IllegalArgumentException("at most a year at a time: from $from to ${from.plusYears(1)}")
                 Phone.calendar(context, from, to)
+            }
+            "read_contacts" -> withContext(Dispatchers.IO) {
+                if (!granted(Manifest.permission.READ_CONTACTS)) throw IllegalStateException("the user didn't allow the contacts")
+                Phone.contacts(context, a.optString("query"), a.optInt("birthday_month"))
             }
             "read_notifications" -> {
                 if (!NotificationReader.granted(app) && (context === app || !Phone.awaitAccess(context, Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) { NotificationReader.granted(app) })) {
@@ -912,6 +1030,17 @@ object Tools {
         } else {
             LocalDateTime.parse(s.take(16)).atZone(zone).toInstant().toEpochMilli() to false
         }
+    }
+
+    /** An address as given, or a contact's email: (what was asked, the address or null). */
+    private fun emailOf(context: Context, to: String): Pair<String, String?> {
+        Regex("[^\\s<>,;]+@[^\\s<>,;]+").find(to)?.let { return to to it.value }
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return to to null
+        val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Email.CONTENT_FILTER_URI, Uri.encode(to))
+        context.contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS), null, null, null)?.use {
+            if (it.moveToFirst()) return to to it.getString(0)
+        }
+        return to to null
     }
 
     /** A number as given, or a contact's (name, number) when allowed to look it up. */
