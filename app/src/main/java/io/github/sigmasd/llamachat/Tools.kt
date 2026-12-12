@@ -265,7 +265,8 @@ object Tools {
                     "and await llamachat.ask(prompt, {system}) to have you answer something for it (your reply's text); it can also fetch the web. " +
                     "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
                     "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
-                    "the web's Notification doesn't exist here, and a page's timers stop when it's closed, so for later use the remind tool.",
+                    "the web's Notification doesn't exist here, and a page's timers stop when it's closed, so for later use the remind tool. " +
+                    "While you check a page, its notifications and the tools that ask the user don't run: the page's reading says what it did, so don't check with read_notifications.",
                 JSONObject().put("path", p("string", "Like notes/shopping.md or fajr/index.html")).put("content", p("string", "The whole file")),
                 listOf("path", "content"),
             ),
@@ -309,8 +310,10 @@ object Tools {
         put(
             fn(
                 "open_page",
-                "Show a page on the user's screen, in the app's browser, and read its text back like browse (scripts run, links numbered; for your own pages, with any script errors and files that didn't load): a site the user asks to open or see, or an HTML file you wrote. To see how it looks, call browser_screenshot after.",
-                JSONObject().put("page", p("string", "A web address (reddit.com/r/LocalLLaMA), or your file's path (fajr/index.html)")),
+                "Open a page in the app's browser and read its text back like browse (scripts run, links numbered; for your own pages, with any script errors and files that didn't load). " +
+                    "A site comes up on the user's screen. An HTML file you wrote opens out of their sight, for you to check (the step's card lets them open it), unless you set show. To see how it looks, call browser_screenshot after.",
+                JSONObject().put("page", p("string", "A web address (reddit.com/r/LocalLLaMA), or your file's path (fajr/index.html)"))
+                    .put("show", p("boolean", "For your own page: bring it up on the user's screen, when they asked to see it now")),
                 listOf("page"),
             ),
         )
@@ -756,8 +759,10 @@ object Tools {
                 Files.pathOf(url)?.let { path ->
                     if (!withContext(Dispatchers.IO) { Files.exists(path) }) throw IllegalStateException("there is no file “$path”: write it first, or give a web address")
                 }
-                // The user asked to see it: it comes up on their screen (a scheduled run only reads it).
-                part(browsed(call, Browser.open(url, show = !unattended)) ?: return checkNote, 0)
+                // A site the user asked to see comes up on their screen; the model's own page only when it says so,
+                // else checking it would take over the screen (a scheduled run only reads either).
+                val show = !unattended && (Files.pathOf(url) == null || a.optBoolean("show"))
+                part(browsed(call, Browser.open(url, show = show)) ?: return checkNote, 0)
             }
             else -> throw IllegalStateException("unknown tool ${call.name}")
         }
@@ -773,7 +778,7 @@ object Tools {
         }
 
     /** Pages read lately, by address, so reading on doesn't fetch again. */
-    private class Page(val url: String, val title: String, val text: String, val browser: Boolean, val errors: List<String> = emptyList())
+    private class Page(val url: String, val title: String, val text: String, val browser: Boolean, val errors: List<String> = emptyList(), val notes: List<String> = emptyList())
 
     private val pages = object : LinkedHashMap<String, Page>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Page>?) = size > 8
@@ -791,7 +796,7 @@ object Tools {
         if (p.check) return null
         // Its errors are told once, not again when it's read on.
         pages[p.url] = Page(p.url, p.title, p.text, true)
-        return Page(p.url, p.title, p.text, true, p.errors)
+        return Page(p.url, p.title, p.text, true, p.errors, p.notes)
     }
 
     /** One part of a page for the model, ending at a line break when one is near, with how to read on. */
@@ -806,6 +811,10 @@ object Tools {
             if (from == 0 && page.errors.isNotEmpty()) {
                 append("\nErrors on the page (fix them in your files, then open it again):\n")
                 page.errors.forEach { append("- ").append(it).append('\n') }
+            }
+            if (from == 0 && page.notes.isNotEmpty()) {
+                append("\nWhat the page did that happens only when the user opens it as an artifact (it worked; you can't see it from here):\n")
+                page.notes.forEach { append("- ").append(it).append('\n') }
             }
             append('\n').append(text, from, to)
             if (to < text.length) append("\n\n[Characters $from-$to of ${text.length}. To read on: read_page with offset $to.]")

@@ -354,6 +354,7 @@ N.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('gra
             scope.launch {
                 try {
                     val call = Tools.fromPage(name, args, host?.let { h -> h::ask })
+                    if (host == null && call.state == ToolCall.State.Declined) Browser.note("llamachat.tool(“$name”, $args): runs once the user opens the artifact (and confirms)")
                     if (call.state == ToolCall.State.Done) answer(id, call.result, null) else answer(id, null, call.result.removePrefix("Failed: "))
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -363,12 +364,24 @@ N.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('gra
             }
         }
 
-        /** A notification now (not while the model checks the page in the chat). */
+        /**
+         * A notification now. In the app's browser, only when the user has it open (they tapped the button);
+         * while the model checks the page out of their sight, the model is only told about it.
+         */
         @JavascriptInterface
         fun notify(title: String, text: String): Boolean {
-            val h = host ?: return false
             if (!allowed()) return false
-            main.post { h.notify(title, text) }
+            val h = host
+            main.post {
+                when {
+                    h != null -> h.notify(title, text)
+                    Browser.shown && Schedules.canNotify() -> Schedules.notify(
+                        Schedules.CHANNEL_REMINDERS, (title + text + System.nanoTime()).hashCode(), title.ifBlank { "Llama Chat" }, text,
+                        android.content.Intent(web?.context?.applicationContext ?: return@post, MainActivity::class.java),
+                    )
+                    else -> Browser.note("A notification: “$title: $text”")
+                }
+            }
             return true
         }
 

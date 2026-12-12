@@ -54,6 +54,16 @@ object Browser {
         if (Files.Bridge.onPage && errors.size < 15) errors += text.take(300)
     }
 
+    /**
+     * What the model's page did that happens only once the user opens it as an artifact (a notification,
+     * a tool that asks the user), told with its errors: else the model sees nothing happen. Main thread.
+     */
+    private val notes = LinkedHashSet<String>()
+
+    fun note(text: String) {
+        if (Files.Bridge.onPage && notes.size < 15) notes += text.take(300)
+    }
+
     /** A script's or file's address, as the model's path when it's one of its files. */
     private fun where(url: String) = Files.pathOf(url) ?: url
 
@@ -199,6 +209,7 @@ object Browser {
         val v = view()
         val before = loads
         errors.clear()
+        notes.clear()
         v.loadUrl(url)
         // Shown as it loads, with its address in the bar (an empty bar would take the keyboard).
         if (show) {
@@ -300,7 +311,7 @@ return true})()"""
     }
 
     /** A page read: [errors] are what went wrong on the model's own page since it was last read. */
-    class Page(val url: String, val title: String, val text: String, val check: Boolean, val errors: List<String> = emptyList())
+    class Page(val url: String, val title: String, val text: String, val check: Boolean, val errors: List<String> = emptyList(), val notes: List<String> = emptyList())
 
     /**
      * Waits for the page to load and its text to stop changing (scripts filling it in). A browser check
@@ -334,7 +345,8 @@ return true})()"""
         url = j.optString("url")
         title = j.optString("title")
         val found = errors.toList().also { errors.clear() }
-        return Page(url, title, j.optString("text"), j.optBoolean("check"), found)
+        val did = notes.toList().also { notes.clear() }
+        return Page(url, title, j.optString("text"), j.optBoolean("check"), found, did)
     }
 
     private suspend fun js(v: WebView, script: String): String = suspendCancellableCoroutine { cont ->

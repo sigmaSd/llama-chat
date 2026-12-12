@@ -1,0 +1,1 @@
+The model checks the pages it makes out of sight, so testing one no longer takes over your screen. It is told what the page did, like the notifications it sent, instead of asking to read your notifications to check. A page shown on your screen sends its notifications for real.

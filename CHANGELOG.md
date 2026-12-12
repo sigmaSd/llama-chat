@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.7
+
+- When the model checks a page, it's told about the notifications the page sent and the tools it left for
+  you to confirm, which only happen in the artifact. Before, it saw nothing happen and asked to read your
+  notifications to check.
+- The model checks its own pages out of sight, so testing one no longer takes over your screen. The step's
+  card opens it, and the model brings it up when you ask to see it (`open_page` with `show`). A page you
+  open yourself sends its notifications for real.
+
 ## 0.3.6
 
 - Artifacts can use the model's tools: `llamachat.tool(name, args)` sets reminders and alarms, reads the
