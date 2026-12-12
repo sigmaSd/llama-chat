@@ -27,3 +27,9 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   copy what it read once into the page.
 - The model added up money from calendar events in its head and the user didn't trust it: tell it in the
   system prompt to use `calculate` for any total, or not to total at all unless asked.
+- Several servers: today Settings takes one address and key. Keep a list instead, each added by its QR code
+  or typed, and show their models in one picker, each with where it runs ("Qwen4-35B-A3B · pc",
+  "Claude · pc"). For acp-chat's gateway (Claude Code, Codex, opencode on the PC's subscriptions, its own server
+  on port 9932 beside llamatop's 9931: ../acp-chat/docs/plans/gateway.md), and for a second PC. Once llamatop
+  and the gateway let the user's own devices in without a key, a server needs only its address (the phone
+  can't list tailnet devices itself: no `tailscale` command on Android).
