@@ -8,11 +8,13 @@ Tailscale and writes down your speech on the PC, with Cohere Transcribe running 
 
 <p>
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-chat.png" width="200" alt="An answer with a table, from pages the model read">
-<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-page.png" width="200" alt="A focus timer and checklist page the model wrote">
-<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-3d.png" width="200" alt="A 3D solar system page the model wrote">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-browse.png" width="200" alt="The model searches a shop with the built-in browser and sorts by price">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-actions.png" width="200" alt="An alarm, a week of reminders and Do Not Disturb, each waiting for a tap">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-ask.png" width="200" alt="Ask Llama Chat about text selected in another app">
-<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-save.png" width="200" alt="The model makes a water tracker and saves it as an artifact">
-<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6-artifact.png" width="200" alt="The water tracker artifact, full screen">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-artifact-tools.png" width="200" alt="A medicine app the model made asks to set a week of reminders">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6-artifact.png" width="200" alt="A water tracker artifact, full screen">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7-reminders.png" width="200" alt="Reminders and a morning brief that runs every day">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8-skills.png" width="200" alt="Typing / lists the skills">
 </p>
 
 Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). It has also been submitted to F-Droid. Website: [sigmasd.github.io/llama-chat](https://sigmasd.github.io/llama-chat/).
