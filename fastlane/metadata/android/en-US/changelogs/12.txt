@@ -1,0 +1,1 @@
+New screenshots that show more of what Llama Chat does: browsing a shop, phone actions waiting for your tap, an app the model made setting reminders, reminders and scheduled tasks, and skills. The app is the same as 0.3.7.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.8
+
+- New screenshots that show more of what it does: browsing a shop, phone actions waiting for your tap, an
+  app the model made setting reminders, reminders and scheduled tasks, and skills. The app itself is the same as
+  0.3.7.
+
 ## 0.3.7
 
 - When the model checks a page, it's told about the notifications the page sent and the tools it left for
