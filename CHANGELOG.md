@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.4
+
+- Skills: ask the model to make something a skill ("make this a skill") and it writes the steps, with every
+  choice you made, to `skills/<name>/SKILL.md` (the same format as Claude's skills). It sees each skill's name
+  and description and reads the rest when a request fits, so "morning brief" or "set up my Fajr reminders"
+  is enough, with no questions. A Skills screen in the menu shows them, opens one to read or change it,
+  exports it as a .zip to share or move to another phone, and imports one.
+- Run a skill yourself: type `/` in the message box and pick one (`/tea-timer make it 6 minutes`), or tap Run
+  on the Skills screen. "Only when I run it" keeps the model from starting a skill by itself (Claude Code's
+  `disable-model-invocation`), for skills that do a lot at once.
+- Voice language: long-press the mic to change it, from a sheet with each language in its own name. The mic
+  shows the one it listens for (AR, FR). It now works for the phone's recognizer too, not only the server's
+  speech model.
+- The calendar can be read for any days, past or future ("what did I have last month"), not only the week
+  ahead. All-day events show on the right day west of UTC. Calendars whose sync is off on the phone are
+  named, so the model says why their events are missing.
+
 ## 0.3.3
 
 - "Go on in a new chat": when a chat gets long, ask the model to continue in a new one. It writes a brief of

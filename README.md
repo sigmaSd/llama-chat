@@ -32,6 +32,8 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
   keeps its data, and can ask your model things.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
+- **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you
+  type `/` and pick it. Export a skill as a .zip to move it to another phone or share it.
 
 ## Build
 

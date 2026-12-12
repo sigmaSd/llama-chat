@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -323,9 +325,15 @@ fun Composer(
                     color = colors.outline,
                 )
             }
+            // Text the app puts in the box (a skill picked after "/", a transcript) gets the cursor at its end.
+            var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(shown, androidx.compose.ui.text.TextRange(shown.length))) }
+            if (field.text != shown) field = androidx.compose.ui.text.input.TextFieldValue(shown, androidx.compose.ui.text.TextRange(shown.length))
             BasicTextField(
-                value = shown,
-                onValueChange = onText,
+                value = field,
+                onValueChange = {
+                    field = it
+                    if (it.text != shown) onText(it.text)
+                },
                 modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                 cursorBrush = SolidColor(colors.primary),
@@ -347,22 +355,50 @@ fun Composer(
             val canListen = Prefs.current.voice == "phone" || !Models.loaded || Models.transcriber != null
             if (voice.transcribing) {
                 CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp, color = colors.primary)
-            } else if (canListen) IconButton(
-                modifier = Modifier.background(colors.primary.copy(alpha = if (voice.listening) 0.15f + 0.45f * voice.level else 0f), CircleShape),
-                onClick = {
-                if (voice.listening) {
-                    voice.stop()
-                } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    voice.start { onText(if (text.isBlank()) it else "$text $it") }
-                } else {
-                    mic.launch(Manifest.permission.RECORD_AUDIO)
+            } else if (canListen) {
+                // A tap listens; a long-press changes the language it listens in (Settings' Language), shown on the mic.
+                var langSheet by remember { mutableStateOf(false) }
+                val language = Prefs.current.dictationLanguage
+                @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(colors.primary.copy(alpha = if (voice.listening) 0.15f + 0.45f * voice.level else 0f))
+                        .combinedClickable(
+                            onClick = {
+                                if (voice.listening) voice.stop()
+                                else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    voice.start { onText(if (text.isBlank()) it else "$text $it") }
+                                } else mic.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onLongClick = { if (!voice.listening) langSheet = true },
+                            onLongClickLabel = "Change the language",
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Ic(
+                        if (voice.listening) R.drawable.ic_stop else R.drawable.ic_mic,
+                        if (voice.listening) "Stop listening" else "Speak" + if (language.isNotBlank()) " (${languageName(language, Prefs.current.voice)})" else "",
+                        tint = if (voice.listening) colors.primary else colors.onSurfaceVariant,
+                    )
+                    if (language.isNotBlank() && !voice.listening) {
+                        Text(
+                            language.uppercase(),
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 4.dp, bottom = 6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.primary)
+                                .padding(horizontal = 2.dp),
+                            color = colors.onPrimary,
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
-            }) {
-                Ic(
-                    if (voice.listening) R.drawable.ic_stop else R.drawable.ic_mic,
-                    if (voice.listening) "Stop listening" else "Speak",
-                    tint = if (voice.listening) colors.primary else colors.onSurfaceVariant,
-                )
+                if (langSheet) LanguageSheet { langSheet = false }
             }
             val enabled = busy || text.isNotBlank() || canSendEmpty
             Box(
@@ -423,6 +459,35 @@ fun Pill(label: String, filled: Boolean = false, enabled: Boolean = true, onClic
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
     )
+}
+
+/** The voice language, picked from pills in each language's own name; it is Settings' Language. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun LanguageSheet(close: () -> Unit) {
+    val current = Prefs.current.dictationLanguage
+    val phone = Prefs.current.voice == "phone"
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Text("Voice language", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "What the mic listens for, until you change it again.",
+                Modifier.padding(top = 2.dp, bottom = 14.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                (listOf("") + DICTATION_LANGUAGES).forEach { code ->
+                    val label = if (code.isBlank()) (if (phone) "Phone's language" else "Detect it")
+                        else java.util.Locale(code).let { it.getDisplayLanguage(it) }.replaceFirstChar { it.titlecase() }
+                    Pill(label, filled = code == current) {
+                        Prefs.update { it.copy(dictationLanguage = code) }
+                        close()
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

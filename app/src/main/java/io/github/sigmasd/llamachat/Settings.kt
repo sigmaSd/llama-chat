@@ -45,6 +45,10 @@ data class Settings(
 /** Cohere Transcribe's languages. */
 val DICTATION_LANGUAGES = listOf("en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar")
 
+/** A dictation language's name in Settings and the mic's menu ("" detects it, or is the phone's own). */
+fun languageName(code: String, voice: String) =
+    if (code.isBlank()) (if (voice == "phone") "The phone's language" else "Detect it") else java.util.Locale(code).getDisplayLanguage(java.util.Locale.ENGLISH)
+
 private fun defaultDictationLanguage() = java.util.Locale.getDefault().language.takeIf { it in DICTATION_LANGUAGES }.orEmpty()
 
 class App : Application() {

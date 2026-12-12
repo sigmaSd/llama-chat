@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    // "chat", "settings", "reminders", "files" or "artifacts"
+    // "chat", "settings", "reminders", "files", "skills" or "artifacts"
     var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
     BackHandler(screen != "chat") { screen = "chat" }
     // A chat that went on in a new one (new_chat) hands it over here.
@@ -197,8 +197,14 @@ private fun Main(vm: ChatModel) {
             "settings" -> SettingsScreen(vm) { screen = "chat" }
             "reminders" -> RemindersScreen { screen = "chat" }
             "files" -> FilesScreen { screen = "chat" }
+            "skills" -> SkillsScreen(close = { screen = "chat" }) { s ->
+                // Run: a new chat that starts with the skill, as if "/name" was typed.
+                vm.startNew()
+                Skills.message("/${s.name}")?.let { vm.conversation.send(Msg(Role.User, it, shown = "/${s.name}")) }
+                screen = "chat"
+            }
             "artifacts" -> ArtifactsScreen(close = { screen = "chat" }, change = { vm.change(it); screen = "chat" })
-            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "files" }, openArtifacts = { screen = "artifacts" })
+            else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "files" }, openArtifacts = { screen = "artifacts" }, openSkills = { screen = "skills" })
         }
     }
 }
@@ -221,7 +227,7 @@ private fun greeting(): String {
 }
 
 @Composable
-private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: () -> Unit, openNotes: () -> Unit, openArtifacts: () -> Unit) {
+private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: () -> Unit, openNotes: () -> Unit, openArtifacts: () -> Unit, openSkills: () -> Unit) {
     val c = vm.conversation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -238,7 +244,8 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
         val changing = vm.changing
         if (old != null && c.rewind(old) != null) c.send(c.replacing(old, text.trim(), attach.take()))
         else if (changing != null) c.send(Msg(Role.User, changeNote(changing) + text.trim(), attach.take(), shown = text.trim()))
-        else c.send(Msg(Role.User, text.trim(), attach.take()))
+        // "/name …" runs one of the user's skills: the model gets its SKILL.md, the chat shows what was typed.
+        else c.send(Skills.message(text)?.let { Msg(Role.User, it, attach.take(), shown = text.trim()) } ?: Msg(Role.User, text.trim(), attach.take()))
         vm.changing = null
         editing = null
         text = ""
@@ -257,6 +264,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 onReminders = { closeDrawer(); openReminders() },
                 onNotes = { closeDrawer(); openNotes() },
                 onArtifacts = { closeDrawer(); openArtifacts() },
+                onSkills = { closeDrawer(); openSkills() },
             )
         },
     ) {
@@ -344,6 +352,27 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     Pill("Cancel") { editing = null; text = ""; attach.images.clear() }
                 }
             }
+            // Typing "/" lists the skills to run: tapping one puts "/name " in the box.
+            val skills = remember(Files.list.toList()) { Skills.list() }
+            if (text.startsWith("/") && text.none { it.isWhitespace() }) {
+                val matching = skills.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    if (matching.isEmpty()) {
+                        Text(
+                            if (skills.isEmpty()) "No skills yet: ask Llama Chat to make one." else "No skill starts with “${text.drop(1)}”.",
+                            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.outline,
+                        )
+                    }
+                    matching.take(6).forEach { s ->
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { text = "/${s.name} " }.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            Text("/${s.name}", style = MaterialTheme.typography.titleSmall, color = colors.primary)
+                            Text(s.description, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = colors.outline)
+                        }
+                    }
+                }
+            }
             Composer(
                 text = text,
                 onText = { text = it },
@@ -367,7 +396,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit) {
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit, onSkills: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -452,6 +481,13 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                 badge = { if (Artifacts.list.isNotEmpty()) Text(Artifacts.list.size.toString()) },
                 selected = false,
                 onClick = onArtifacts,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            NavigationDrawerItem(
+                label = { Text("Skills") },
+                icon = { Ic(R.drawable.ic_skill, null) },
+                selected = false,
+                onClick = onSkills,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
             NavigationDrawerItem(
@@ -675,22 +711,13 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     }
                 }
             }
-            if (s.voice == "pc") {
-                var langMenu by remember { mutableStateOf(false) }
-                fun name(code: String) = if (code.isBlank()) "Detect it" else java.util.Locale(code).getDisplayLanguage(java.util.Locale.ENGLISH)
-                Box {
-                    OutlinedButton(onClick = { langMenu = true }) { Text("Language: " + name(s.dictationLanguage)) }
-                    DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
-                        (listOf("") + DICTATION_LANGUAGES).forEach { code ->
-                            DropdownMenuItem(text = { Text(name(code)) }, onClick = {
-                                Prefs.update { it.copy(dictationLanguage = code) }
-                                langMenu = false
-                            })
-                        }
-                    }
-                }
+            run {
+                var langSheet by remember { mutableStateOf(false) }
+                OutlinedButton(onClick = { langSheet = true }) { Text("Language: " + languageName(s.dictationLanguage, s.voice)) }
+                if (langSheet) LanguageSheet { langSheet = false }
                 Text(
-                    "Detecting works well for English; for short clips in other languages, pick yours.",
+                    (if (s.voice == "pc") "Detecting works well for English; for short clips in other languages, pick yours. " else "") +
+                        "Long-press the mic to change it from a chat.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )

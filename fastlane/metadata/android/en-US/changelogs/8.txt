@@ -1,0 +1,1 @@
+Skills: ask the model to make something a skill and it can redo it from one sentence, or when you type / and pick it. Export and import skills as .zip files to move them to another phone. Long-press the mic to change the voice language. The calendar can be read for any dates, past or future, and calendars whose sync is off are named.

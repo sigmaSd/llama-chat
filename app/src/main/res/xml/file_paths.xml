@@ -2,4 +2,6 @@
 <!-- Where the camera app writes a photo taken from the chat (deleted once read). -->
 <paths>
     <cache-path name="photos" path="photos/" />
+    <!-- A skill being exported (Skills.export). -->
+    <cache-path name="exports" path="exports/" />
 </paths>

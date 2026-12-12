@@ -58,9 +58,13 @@ class Voice(private val context: Context) {
     private var job: Job? = null
     private val scope = MainScope()
 
+    /** The language of the recording being made (Settings' Language), or null to detect it. */
+    private var language: String? = null
+
     fun start(onText: (String) -> Unit) {
         cancel()
         error = null
+        language = Prefs.current.dictationLanguage.ifBlank { null }
         if (Prefs.current.voice == "phone") startPhone(onText) else startPc(onText)
     }
 
@@ -91,7 +95,7 @@ class Voice(private val context: Context) {
         recorder = r
         listening = true
         job = scope.launch {
-            val language = Prefs.current.dictationLanguage.ifBlank { null }
+            val language = language
             val phrases = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
             val said = StringBuilder()
             // Phrases are written down one at a time, in order.
@@ -172,7 +176,9 @@ class Voice(private val context: Context) {
         r.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                // Without one, the recognizer hears the phone's own language.
+                .apply { language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) } },
         )
     }
 }

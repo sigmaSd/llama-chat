@@ -91,7 +91,7 @@ fun FilesScreen(close: () -> Unit) {
 }
 
 @Composable
-private fun FileEditor(file: StoredFile, done: () -> Unit) {
+internal fun FileEditor(file: StoredFile, done: () -> Unit) {
     val new = file.path.isEmpty()
     var path by remember { mutableStateOf(if (new) "notes/" else file.path) }
     // A long file would make the text field crawl: it's shown cut, and can't be saved from here.

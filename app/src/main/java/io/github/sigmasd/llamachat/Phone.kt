@@ -120,23 +120,34 @@ object Phone {
         return "Do Not Disturb " + if (on) "on (priority only)." else "off."
     }
 
-    /** The calendar's events from now over the next [days] days. */
-    fun calendar(context: Context, days: Int): String {
-        val from = System.currentTimeMillis() - 3_600_000
-        val to = from + days * 86_400_000L
+    /** The most events one call lists. */
+    private const val MAX_EVENTS = 100
+
+    /** The calendar's events from the start of [first] to the end of [last], in the phone's time zone. */
+    fun calendar(context: Context, first: java.time.LocalDate, last: java.time.LocalDate): String {
+        val zone = java.time.ZoneId.systemDefault()
+        val from = first.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
             android.content.ContentUris.appendId(it, from)
             android.content.ContentUris.appendId(it, to)
         }.build()
+        val range = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH).let { "from ${first.format(it)} to ${last.format(it)}" }
+        var more = false
         val fmt = SimpleDateFormat("EEE d MMM HH:mm", Locale.ENGLISH)
-        val day = SimpleDateFormat("EEE d MMM", Locale.ENGLISH)
+        // An all-day event starts at midnight UTC: read in the phone's zone, it would be the day before west of UTC.
+        val day = SimpleDateFormat("EEE d MMM", Locale.ENGLISH).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
         val lines = mutableListOf<String>()
         context.contentResolver.query(
             uri,
             arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_LOCATION),
             null, null, CalendarContract.Instances.BEGIN + " ASC",
         )?.use { c ->
-            while (c.moveToNext() && lines.size < 100) {
+            while (c.moveToNext()) {
+                if (lines.size == MAX_EVENTS) {
+                    more = true
+                    break
+                }
                 val allDay = c.getInt(3) == 1
                 val begin = c.getLong(1)
                 val where = c.getString(4)?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
@@ -144,7 +155,26 @@ object Phone {
                 else "- ${fmt.format(Date(begin))}–${SimpleDateFormat("HH:mm", Locale.ENGLISH).format(Date(c.getLong(2)))}: ${c.getString(0)}$where"
             }
         }
-        return if (lines.isEmpty()) "Nothing in the calendar for the next $days days." else lines.joinToString("\n")
+        val found = when {
+            lines.isEmpty() -> "Nothing in the calendar $range."
+            more -> "The first $MAX_EVENTS events $range (there are more: ask for a shorter range for the rest):\n" + lines.joinToString("\n")
+            else -> "Events $range:\n" + lines.joinToString("\n")
+        }
+        val unsynced = unsyncedCalendars(context)
+        return if (unsynced.isEmpty()) found
+        else "$found\nNot synced to this phone, so not read: ${unsynced.joinToString(", ")}. Their events are missing here; the user can turn on their sync in their calendar app."
+    }
+
+    /** The calendars of the phone's accounts whose events aren't synced to it (turned off in the calendar app). */
+    private fun unsyncedCalendars(context: Context): List<String> {
+        val names = sortedSetOf<String>()
+        context.contentResolver.query(
+            CalendarContract.Calendars.CONTENT_URI,
+            arrayOf(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME),
+            "${CalendarContract.Calendars.SYNC_EVENTS} = 0",
+            null, null,
+        )?.use { c -> while (c.moveToNext()) c.getString(0)?.takeIf { it.isNotBlank() }?.let(names::add) }
+        return names.toList()
     }
 
     /**

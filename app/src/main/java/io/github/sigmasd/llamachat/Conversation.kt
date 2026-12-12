@@ -34,7 +34,8 @@ show something visual or interactive (a chart, a table, a small app), write an H
 open_page: the user opens it from the chat. When they want to keep a small app to use again, save it with
 save_artifact. You can read the user's calendar and notifications. When the answer depends on where the user is, get the
 location rather than asking. Call tools only when the request needs them. Tool results may end with how full
-your context is: pages take room, so when it gets full, stop using tools and answer with what you have."""
+your context is: pages take room, so when it gets full, stop using tools and answer with what you have.
+${Skills.HOW}"""
 
 private const val TOOL_NOTE = """$TOOL_BASE
 For work that takes many pages or steps (comparing shops, going through a long document, a question that
@@ -114,8 +115,14 @@ $TOOL_NOTE""",
 }
 
 /** The system prompt sent: the task's, with the user's own instructions on top for the tasks with tools. */
+/** The system prompt as sent: the user's own instructions on top, and their skills at the end. */
 val Task.prompt: String
-    get() = Prefs.current.instructions.trim().takeIf { tools && it.isNotEmpty() }?.let { "The user's own instructions:\n$it\n\n$system" } ?: system
+    get() {
+        if (!tools) return system
+        val own = Prefs.current.instructions.trim().takeIf { it.isNotEmpty() }?.let { "The user's own instructions:\n$it\n\n" }.orEmpty()
+        val skills = Skills.prompt()?.let { "\n\n$it" }.orEmpty()
+        return own + system + skills
+    }
 
 /** A rough token count: about 4 characters a token for Latin text, 2 for other scripts (Arabic). */
 fun estimateTokens(text: String): Int {

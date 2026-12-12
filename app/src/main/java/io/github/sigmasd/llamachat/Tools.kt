@@ -230,7 +230,14 @@ object Tools {
                 emptyList(),
             ),
         )
-        put(fn("read_calendar", "The user's calendar events for the coming days.", JSONObject().put("days", p("integer", "How many days ahead (default 7)")), emptyList()))
+        put(fn(
+            "read_calendar",
+            "The user's calendar events between two days, past or future (last month, next Tuesday). With no dates: today and the 6 days after.",
+            JSONObject()
+                .put("from", p("string", "First day, YYYY-MM-DD (default today)"))
+                .put("to", p("string", "Last day, YYYY-MM-DD, included (default 6 days after from). At most a year after from.")),
+            emptyList(),
+        ))
         put(fn("read_notifications", "The notifications the phone received lately (app, title, text), to summarize or answer about them.", JSONObject().put("hours", p("integer", "How far back (default 24)")), emptyList()))
         put(
             fn(
@@ -637,7 +644,14 @@ object Tools {
             }
             "read_calendar" -> {
                 if (!granted(Manifest.permission.READ_CALENDAR)) throw IllegalStateException("the user didn't allow the calendar")
-                Phone.calendar(context, a.optInt("days", 7).coerceIn(1, 60))
+                fun day(key: String) = a.optString(key).trim().takeIf { it.isNotEmpty() }?.let {
+                    runCatching { java.time.LocalDate.parse(it) }.getOrElse { throw IllegalArgumentException("$key must be a date as YYYY-MM-DD, not “$it”") }
+                }
+                val from = day("from") ?: java.time.LocalDate.now()
+                val to = day("to") ?: from.plusDays(6)
+                if (to < from) throw IllegalArgumentException("to ($to) is before from ($from)")
+                if (to > from.plusYears(1)) throw IllegalArgumentException("at most a year at a time: from $from to ${from.plusYears(1)}")
+                Phone.calendar(context, from, to)
             }
             "read_notifications" -> {
                 if (!NotificationReader.granted(app) && (context === app || !Phone.awaitAccess(context, Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) { NotificationReader.granted(app) })) {
