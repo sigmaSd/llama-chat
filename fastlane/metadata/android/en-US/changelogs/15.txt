@@ -1,0 +1,1 @@
+Full screen for artifacts: a switch in an artifact's menu hides the status bar and the navigation buttons while it's open. Handy for a game, together with Android's app pinning.

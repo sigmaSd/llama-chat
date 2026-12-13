@@ -44,6 +44,8 @@ data class Artifact(
     val updated: Long,
     /** Tools its page may use without asking each time ("Always for this page"). */
     val allowed: Set<String> = emptySet(),
+    /** It opens with the status bar and the navigation buttons hidden (a swipe shows them for a moment). */
+    val fullScreen: Boolean = false,
 )
 
 object Artifacts {
@@ -79,6 +81,7 @@ object Artifacts {
                 j.getString("id"), j.getString("name"), j.optString("icon"), j.optInt("color"), j.getString("source"),
                 j.getString("entry"), j.getInt("version"), j.getInt("latest"), j.optLong("updated"),
                 j.optJSONArray("allowed")?.let { l -> (0 until l.length()).map(l::getString).toSet() } ?: emptySet(),
+                j.optBoolean("fullScreen"),
             )
         }
     }
@@ -89,7 +92,7 @@ object Artifacts {
             a.put(
                 JSONObject().put("id", it.id).put("name", it.name).put("icon", it.icon).put("color", it.color).put("source", it.source)
                     .put("entry", it.entry).put("version", it.version).put("latest", it.latest).put("updated", it.updated)
-                    .put("allowed", JSONArray(it.allowed.sorted())),
+                    .put("allowed", JSONArray(it.allowed.sorted())).put("fullScreen", it.fullScreen),
             )
         }
         val tmp = File(root, "index.json.tmp")
@@ -131,6 +134,7 @@ object Artifacts {
             parseColor(color) ?: old?.color ?: palette(id),
             source, entry, version, version, System.currentTimeMillis(),
             old?.allowed ?: emptySet(), // like an app's permissions after an update
+            old?.fullScreen ?: false,
         )
         list.removeAll { it.id == id }
         list.add(0, a)
@@ -185,6 +189,12 @@ object Artifacts {
         val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
         val now = list[i]
         list[i] = now.copy(allowed = if (allow) now.allowed + tool else now.allowed - tool)
+        store()
+    }
+
+    fun setFullScreen(a: Artifact, on: Boolean) {
+        val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
+        list[i] = list[i].copy(fullScreen = on)
         store()
     }
 

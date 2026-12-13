@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -103,6 +104,11 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                                 pin(a)
                             })
                             DropdownMenuItem(text = { Text("Change with Llama Chat") }, onClick = { menu = false; change(a) })
+                            DropdownMenuItem(
+                                text = { Text("Full screen") },
+                                trailingIcon = { Checkbox(checked = a.fullScreen, onCheckedChange = null) },
+                                onClick = { menu = false; Artifacts.setFullScreen(a, !a.fullScreen) },
+                            )
                             if (a.allowed.isNotEmpty()) {
                                 DropdownMenuItem(text = { Text("Allowed without asking") }, onClick = { menu = false; allowedOf = a.id })
                             }

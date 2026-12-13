@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Full screen for artifacts: a switch in an artifact's menu on the Artifacts screen hides the status bar and
+  the navigation buttons while it's open. A swipe from the edge shows them for a moment. Handy for a game,
+  together with Android's app pinning to keep a child in it.
+
 ## 0.4.1
 
 - Reminders that ring: each reminder in a batch can ring like an alarm or show quietly, so a wake-up and a

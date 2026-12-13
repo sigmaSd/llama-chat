@@ -42,6 +42,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -255,6 +256,20 @@ class ArtifactActivity : ComponentActivity() {
         // The builder takes only an icon resource: a drawn icon needs the older constructor.
         @Suppress("DEPRECATION")
         setTaskDescription(ActivityManager.TaskDescription(a.name, Artifacts.icon(a, 192)))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Read each time: the switch may have changed while it was in the background.
+        val full = Artifacts.get(id)?.fullScreen == true
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            if (full) {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
