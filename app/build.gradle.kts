@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.sigmasd.llamachat"
         minSdk = 29
         targetSdk = 37
-        versionCode = 13
-        versionName = "0.4.0"
+        versionCode = 14
+        versionName = "0.4.1"
     }
     buildFeatures {
         compose = true
@@ -70,4 +70,6 @@ dependencies {
     // Scheduled tasks: each run, woken by an alarm.
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    // Android's org.json is only stubs in unit tests.
+    testImplementation("org.json:json:20250517")
 }

@@ -117,10 +117,6 @@ fun RemindersScreen(close: () -> Unit) {
 }
 
 @Composable
-/** A reminder's text without its times and numbers: the same for each day of a batch. */
-private fun repeating(text: String) = text.replace(Regex("\\(.*?\\)|\\d+[:.h]?\\d*"), "").replace(Regex("\\s+"), " ").trim().lowercase()
-
-@Composable
 private fun ReminderRow(r: Reminder, fmt: SimpleDateFormat) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -144,7 +140,7 @@ private fun ReminderGroup(g: List<Reminder>, fmt: SimpleDateFormat) {
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         Text(
-            "${g.size} reminders · next ${fmt.format(Date(first.at))}" + if (g.all { it.alarm }) " · ring" else "",
+            "${g.size} reminders · next ${fmt.format(Date(first.at))}" + g.count { it.alarm }.let { n -> if (n == 0) "" else if (n == g.size) " · ring" else " · $n ring" },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -178,7 +174,7 @@ private fun RemindersSection(askNotifications: () -> Unit) {
     val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
     // A batch (a month of prayer times) shows as one row, so the other reminders stay in sight: by the label
     // the model gave it, or by a text that repeats.
-    val (groups, single) = Schedules.reminders.sortedBy { it.at }.groupBy { it.group.ifBlank { repeating(it.text) } }.values
+    val (groups, single) = Schedules.reminders.sortedBy { it.at }.groupBy { it.group.ifBlank { reminderKind(it.text) } }.values
         .partition { it.first().group.isNotBlank() || it.size >= 3 }
     single.flatten().sortedBy { it.at }.forEach { r -> ReminderRow(r, fmt) }
     groups.sortedBy { it.first().at }.forEach { g -> ReminderGroup(g, fmt) }

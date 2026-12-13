@@ -10,6 +10,8 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
+import android.content.pm.PackageManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -61,6 +63,8 @@ class ArtifactActivity : ComponentActivity() {
     private class Asking(val call: ToolCall, val answer: CompletableDeferred<Boolean?>)
 
     private var asking by mutableStateOf<Asking?>(null)
+    /** The page asked for the microphone: the answer is no (null), once (false), or always (true). */
+    private var askingMic by mutableStateOf<CompletableDeferred<Boolean?>?>(null)
     private val oneAtATime = Mutex()
     private var permission: CompletableDeferred<Boolean>? = null
     private val permit = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permission?.complete(it) }
@@ -98,6 +102,22 @@ class ArtifactActivity : ComponentActivity() {
             if (Schedules.canNotify() || Build.VERSION.SDK_INT < 33) return Artifacts.notify(a, title, text)
             scope.launch { if (oneAtATime.withLock { permitted(android.Manifest.permission.POST_NOTIFICATIONS) }) Artifacts.notify(a, title, text) }
         }
+    }
+
+    /** The user's OK for the page to record (getUserMedia), unless they said not to ask again; then Android's. */
+    private suspend fun microphone(): Boolean = oneAtATime.withLock {
+        val a = Artifacts.get(id) ?: return false
+        if (MICROPHONE !in a.allowed) {
+            val d = CompletableDeferred<Boolean?>()
+            askingMic = d
+            val always = try {
+                d.await()
+            } finally {
+                askingMic = null
+            } ?: return false
+            if (always) Artifacts.allow(a, MICROPHONE)
+        }
+        checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED || permitted(android.Manifest.permission.RECORD_AUDIO)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -150,11 +170,17 @@ class ArtifactActivity : ComponentActivity() {
                 return true
             }
         }
-        // The user is looking: alerts, confirms and prompts show as usual.
-        w.webChromeClient = WebChromeClient()
+        // The user is looking: alerts, confirms and prompts show as usual. The microphone asks them first;
+        // the camera and the rest stay off.
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE !in request.resources) return request.deny()
+                scope.launch { if (microphone()) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny() }
+            }
+        }
         frame.addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
-        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask() } } })
+        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask(); AskMic() } } })
         web = w
         if (savedInstanceState == null || w.restoreState(savedInstanceState) == null) w.loadUrl(Artifacts.url(a))
         onBackPressedDispatcher.addCallback(this) {
@@ -181,6 +207,27 @@ class ArtifactActivity : ComponentActivity() {
             },
             confirmButton = { TextButton(onClick = { q.answer.complete(always) }) { Text(Tools.verb(q.call)) } },
             dismissButton = { TextButton(onClick = { q.answer.complete(null) }) { Text("Cancel") } },
+        )
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun AskMic() {
+        val d = askingMic ?: return
+        var always by remember(d) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { d.complete(null) },
+            title = { Text(Artifacts.get(id)?.name.orEmpty()) },
+            text = {
+                Column {
+                    Text("Use the microphone?")
+                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(always, { always = it })
+                        Text("Don't ask again in this page")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { d.complete(always) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { d.complete(null) }) { Text("Don't allow") } },
         )
     }
 
@@ -232,3 +279,6 @@ function of(e){if(!e)return null;var s=getComputedStyle(e);
 var c=s.backgroundColor;if(c&&c!=='transparent'&&!/rgba\(.*,\s*0\)$/.test(c))return [c,c];
 var g=(s.backgroundImage||'').match(/rgba?\([^)]*\)/g);return g?[g[0],g[g.length-1]]:null}
 return JSON.stringify(of(document.body)||of(document.documentElement)||[])})()"""
+
+/** What [Artifacts.allow] keeps for a page that may record without asking. */
+private const val MICROPHONE = "microphone"

@@ -107,36 +107,6 @@ fun translateRequest(text: String): String {
     return "Into: ${s.translateTo}$elseLine\n\n$text"
 }
 
-/**
- * The assistant's last chat, kept for a while after its sheet closes: a long-press soon after goes on with it
- * (an answer still being written goes on too) instead of starting over.
- */
-object LastAssist {
-    private const val KEEP = 10 * 60_000L
-    private var conversation: Conversation? = null
-    private var closed = 0L
-
-    /** The kept chat if it's recent (or still answering), taken out; an old one is let go. */
-    fun take(): Conversation? {
-        val c = conversation ?: return null
-        conversation = null
-        if (c.busy || System.currentTimeMillis() - closed < KEEP) return c
-        drop(c)
-        return null
-    }
-
-    fun keep(c: Conversation) {
-        conversation?.takeIf { it !== c }?.let(::drop)
-        conversation = c
-        closed = System.currentTimeMillis()
-    }
-
-    private fun drop(c: Conversation) {
-        c.close()
-        Files.deleteChat(c.id)
-    }
-}
-
 class QuickModel : ViewModel() {
     var task by mutableStateOf(Task.Share)
         private set
@@ -171,16 +141,8 @@ class QuickModel : ViewModel() {
                 source = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
                 editable = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
             }
-            QuickActivity.ACTION_ASSIST -> {
-                val last = LastAssist.take()
-                if (last != null) {
-                    conversation.close()
-                    task = Task.Assist
-                    conversation = last
-                } else {
-                    use(Task.Assist)
-                }
-            }
+            // A new chat each time: a long-press while the sheet is up listens instead (AssistKey).
+            QuickActivity.ACTION_ASSIST -> use(Task.Assist)
             // The quick-settings tile and the widget: a quick question, nothing shared.
             QuickActivity.ACTION_QUICK -> use(Task.Chat)
             else -> {
@@ -267,6 +229,11 @@ class QuickModel : ViewModel() {
     /** Sends a request: the first one carries what was shared (or the screen), later ones are plain. */
     fun ask(request: String, images: List<String> = emptyList()) {
         val r = request.trim()
+        // A follow-up while the answer is written waits for the model's next step.
+        if (conversation.busy && conversation.messages.isNotEmpty()) {
+            if (r.isNotEmpty() || images.isNotEmpty()) conversation.queue(Msg(Role.User, r, images))
+            return
+        }
         if (conversation.messages.isEmpty() && task == Task.Ask) {
             val q = r.ifEmpty { "Explain it." }
             conversation.send(Msg(Role.User, "<text>\n$source\n</text>\n\n$q", images, shown = q))
@@ -343,11 +310,8 @@ class QuickModel : ViewModel() {
     }
 
     override fun onCleared() {
-        // The assistant's chat waits for the next long-press; any other sheet that wasn't moved to the chat is
-        // gone, and so are the files shared into it.
-        if (!handedOff && task == Task.Assist && conversation.messages.isNotEmpty()) {
-            LastAssist.keep(conversation)
-        } else if (!handedOff) {
+        // A sheet that wasn't moved to the chat is gone, and so are the files shared into it.
+        if (!handedOff) {
             conversation.close()
             Files.deleteChat(conversation.id)
         }
@@ -485,6 +449,12 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     IconButton(onClick = activity::openInChat) { Ic(R.drawable.ic_open_in_full, "Open in Llama Chat") }
                 }
 
+                fun takeBack(taken: List<Msg>) {
+                    if (taken.isEmpty()) return
+                    text = (taken.map { it.shown ?: it.content } + text).filter { it.isNotBlank() }.joinToString("\n\n")
+                    attach.images += taken.flatMap { it.images }
+                }
+                QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(bottom = 6.dp))
                 Composer(
                     text = text,
                     onText = { text = it },
@@ -496,7 +466,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                         ScreenAttachment(vm)
                         AttachmentRow(attach)
                     },
-                    onStop = c::stop,
+                    onStop = { c.stop(); takeBack(c.unqueue()) },
                     voice = voice,
                     placeholder = when {
                         c.messages.isNotEmpty() -> "Ask a follow-up"

@@ -1,0 +1,1 @@
+Each reminder can ring or stay quiet, and the model can delete reminders. You can write while the model works: your message waits and it reads it at its next step. The assistant opens a new chat each time, and holding power while the app is in front starts the mic. Pages can speak, artifacts can use the microphone, and links open in the app's browser.

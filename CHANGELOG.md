@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.1
+
+- Reminders that ring: each reminder in a batch can ring like an alarm or show quietly, so a wake-up and a
+  quiet note can be set together. Before, one setting covered the whole batch, and reminders meant to ring
+  could end up silent. The card says how many ring.
+- `delete_reminders` removes a group of reminders, or the ones from a date on, after your tap. The model
+  changes reminders by deleting and setting them again.
+- When reminders might come late (alarms not allowed, no full screen, the app stopped in the background),
+  the card says so, with a button that opens the right setting.
+- `set_alarm` is only for an alarm you ask for in the Clock app, since the model can't remove one afterward.
+  Wake-ups and prayer times go through reminders that ring.
+- You can write while the model works. Your message waits above the box, where you can edit or remove it,
+  and the model reads it at its next step. Stop puts it back in the box.
+- The assistant opens a new chat each time. Holding the power button while Llama Chat or its sheet is in
+  front starts the mic in its message box.
+- The model's pages and artifacts can speak (`speechSynthesis`, with the phone's voices), and artifacts can
+  use the microphone after asking you.
+- Links in a reply open in the app's browser.
+- `read_page` can keep only some keys of a JSON page.
+- The model can no longer wipe a file by writing back the note that stands in for its content.
+
 ## 0.4.0
 
 - Gmail: add your account in Settings, under Email, with an app password from your Google account. The model

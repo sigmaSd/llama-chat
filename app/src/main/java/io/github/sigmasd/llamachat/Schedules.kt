@@ -319,6 +319,47 @@ object Schedules {
     /** Whether a ringing reminder may show full screen over the lock screen (Android 14 asks the user). */
     fun canRingFullScreen() = Build.VERSION.SDK_INT < 34 || app.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
+    /** Android lets the app set exact alarms: a ringing reminder is then a clock alarm, on time whatever else holds. */
+    fun canAlarmExactly() = Build.VERSION.SDK_INT < 31 || alarms().canScheduleExactAlarms()
+
+    /** A setting that keeps reminders or tasks from coming on time: said to the user, with its screen, and to the model. */
+    class Hold(val user: String, val button: String, val model: String, private val action: String, private val fallback: String? = null) {
+        fun open(context: Context) {
+            fun intent(a: String) = Intent(a, android.net.Uri.parse("package:${context.packageName}"))
+            runCatching { context.startActivity(intent(action)) }.onFailure { fallback?.let { f -> runCatching { context.startActivity(intent(f)) } } }
+        }
+    }
+
+    /**
+     * What Android still needs for these to come on time: reminders that ring need exact alarms (then nothing
+     * holds them back) and may show full screen; quiet ones and scheduled tasks need to run in the background.
+     */
+    fun holds(ringing: Boolean, quiet: Boolean): List<Hold> = buildList {
+        if (ringing && !canAlarmExactly()) add(
+            Hold(
+                "Reminders that ring may come late: Android hasn't let Llama Chat set exact alarms.", "Allow alarms",
+                "Android hasn't let the app set exact alarms, so the ones that ring may come late",
+                android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            ),
+        )
+        if (ringing && !canRingFullScreen()) add(
+            Hold(
+                "Reminders that ring show full screen on the lock screen only if Llama Chat may do so.", "Allow full screen",
+                "the ones that ring show as a notification only, not full screen on the lock screen",
+                android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            ),
+        )
+        if (quiet && !runsFreely()) add(
+            Hold(
+                "Android may hold these back while Llama Chat is in the background, until you open it." +
+                    if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) " On this phone, also turn on Autostart in the app's settings." else "",
+                "Let it run in the background",
+                "Android saves battery on the app, so it may hold them back until the user opens it",
+                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            ),
+        )
+    }
+
     /** A reminder that rings with the alarm sound until dismissed, full screen when the phone is locked. */
     private fun ring(r: Reminder) {
         if (!canNotify()) return
@@ -427,3 +468,6 @@ class ScheduledRun : JobService() {
         super.onDestroy()
     }
 }
+
+/** A reminder's text without its times and numbers: the same for each day of a batch. */
+fun reminderKind(text: String) = text.replace(Regex("\\(.*?\\)|\\d+[:.h]?\\d*"), "").replace(Regex("\\s+"), " ").trim().lowercase()

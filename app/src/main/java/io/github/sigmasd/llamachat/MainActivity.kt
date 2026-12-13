@@ -243,14 +243,23 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
         val old = editing
         val changing = vm.changing
         if (old != null && c.rewind(old) != null) c.send(c.replacing(old, text.trim(), attach.take()))
-        else if (changing != null) c.send(Msg(Role.User, changeNote(changing) + text.trim(), attach.take(), shown = text.trim()))
-        // "/name …" runs one of the user's skills: the model gets its SKILL.md, the chat shows what was typed.
-        else c.send(Skills.message(text)?.let { Msg(Role.User, it, attach.take(), shown = text.trim()) } ?: Msg(Role.User, text.trim(), attach.take()))
+        else c.queue(
+            if (changing != null) Msg(Role.User, changeNote(changing) + text.trim(), attach.take(), shown = text.trim())
+            // "/name …" runs one of the user's skills: the model gets its SKILL.md, the chat shows what was typed.
+            else Skills.message(text)?.let { Msg(Role.User, it, attach.take(), shown = text.trim()) } ?: Msg(Role.User, text.trim(), attach.take()),
+        )
         vm.changing = null
         editing = null
         text = ""
     }
     fun closeDrawer() = scope.launch { drawer.close() }
+
+    /** Queued messages back in the box, before what's typed there (to edit, or after Stop). */
+    fun takeBack(taken: List<Msg>) {
+        if (taken.isEmpty()) return
+        text = (taken.map { it.shown ?: it.content } + text).filter { it.isNotBlank() }.joinToString("\n\n")
+        attach.images += taken.flatMap { it.images }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -373,12 +382,14 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     }
                 }
             }
+            QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             Composer(
                 text = text,
                 onText = { text = it },
                 busy = c.busy,
                 onSend = ::send,
-                onStop = c::stop,
+                // What waited goes back in the box, so nothing is sent that wasn't meant to be, and nothing is lost.
+                onStop = { c.stop(); takeBack(c.unqueue()) },
                 voice = voice,
                 modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).navigationBarsPadding(),
                 placeholder = if (c.messages.isEmpty()) "Chat with Llama Chat" else "Reply to Llama Chat",

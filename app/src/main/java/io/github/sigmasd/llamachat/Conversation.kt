@@ -195,16 +195,40 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     fun send(message: Msg) {
         stop()
-        // With tools, the model needs the date and time ("tomorrow at 7"): each request carries it, so the
-        // system prompt can stay the same.
-        messages += if (task.tools && message.role == Role.User) {
-            val now = java.text.SimpleDateFormat("EEE d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.util.Date())
-            Msg(Role.User, "[$now]\n${message.content}", message.images, message.shown ?: message.content)
-        } else {
-            message
-        }
+        messages += stamped(message)
         save()
         answer()
+    }
+
+    /** With tools, the model needs the date and time ("tomorrow at 7"): each request carries it, so the system prompt can stay the same. */
+    private fun stamped(message: Msg): Msg = if (task.tools && message.role == Role.User) {
+        val now = java.text.SimpleDateFormat("EEE d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.util.Date())
+        Msg(Role.User, "[$now]\n${message.content}", message.images, message.shown ?: message.content)
+    } else {
+        message
+    }
+
+    /** Messages the user sent while an answer was being written: the model gets them at its next step. */
+    val queued = mutableStateListOf<Msg>()
+
+    /** Sends [message] once the model can take it: at its next step, or after this answer. */
+    fun queue(message: Msg) {
+        if (busy) queued += message else send(message)
+    }
+
+    /** The queued messages, taken back (to edit, or when the answer is stopped). */
+    fun unqueue(message: Msg? = null): List<Msg> {
+        val taken = if (message == null) queued.toList() else listOfNotNull(message.takeIf { queued.remove(it) })
+        if (message == null) queued.clear()
+        return taken
+    }
+
+    /** The queued messages as one, in order; null when there are none. */
+    private fun takeQueued(): Msg? {
+        if (queued.isEmpty()) return null
+        val all = queued.toList().also { queued.clear() }
+        if (all.size == 1) return all[0]
+        return Msg(Role.User, all.joinToString("\n\n") { it.content }, all.flatMap { it.images }, all.joinToString("\n\n") { it.shown ?: it.content })
     }
 
     /**
@@ -281,7 +305,9 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     "You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.",
                     listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), thinking = false,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) }
-                b.toString().trim().removePrefix("Title:").trim().trim('"', '“', '”', '.', '*').lineSequence().firstOrNull()?.take(60)
+                // Markdown first, so "**Title:** Fajr times" loses its label too.
+                b.toString().replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+                    .trim('"', '“', '”', '.', ' ').lineSequence().firstOrNull()?.take(60)
                     ?.takeIf { it.firstOrNull()?.isLetterOrDigit() == true && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.let {
                     name = it
                     save()
@@ -501,6 +527,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     r.toolCalls.flatMap { it.images }.takeIf { it.isNotEmpty() }?.let {
                         messages += Msg(Role.User, "[The screenshot you asked for.]", it, auto = true)
                     }
+                    // What the user sent meanwhile: the model reads it before its next step.
+                    takeQueued()?.let { messages += stamped(it) }
                     save()
                 }
             } catch (e: CancellationException) {
@@ -521,6 +549,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 save()
                 if (job === me && reply?.error == null) nameIt()
                 next?.let(::continueIn)
+                // Sent after the last step: it goes as the next message (stopped or failed, it waits in the queue).
+                if (job === me && reply?.error == null && next == null) takeQueued()?.let { m -> scope.launch { send(m) } }
             }
         }
     }

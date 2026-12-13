@@ -295,6 +295,28 @@ fun Composer(
         if (granted) voice.start { onText(if (text.isBlank()) it else "$text $it") }
     }
     DisposableEffect(voice) { onDispose { voice.cancel() } }
+    val tapMic = {
+        if (voice.listening) voice.stop()
+        else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            voice.start { onText(if (text.isBlank()) it else "$text $it") }
+        } else mic.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    // The assistant's long-press while this box's screen is in front taps its mic (AssistKey).
+    val key = remember { Any() }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val watch = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) AssistKey.front = key
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && AssistKey.front === key) AssistKey.front = null
+        }
+        lifecycle.addObserver(watch)
+        onDispose {
+            lifecycle.removeObserver(watch)
+            if (AssistKey.front === key) AssistKey.front = null
+        }
+    }
+    val tap by androidx.compose.runtime.rememberUpdatedState(tapMic)
+    LaunchedEffect(key) { AssistKey.presses.collect { if (it === key) tap() } }
     // The box lets go of focus when the keyboard closes (back, leaving the app): Compose shows the keyboard
     // again for a focused field whenever the window comes back, so it popped up on return and moved the screen.
     val focusManager = LocalFocusManager.current
@@ -366,12 +388,7 @@ fun Composer(
                         .clip(CircleShape)
                         .background(colors.primary.copy(alpha = if (voice.listening) 0.15f + 0.45f * voice.level else 0f))
                         .combinedClickable(
-                            onClick = {
-                                if (voice.listening) voice.stop()
-                                else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                    voice.start { onText(if (text.isBlank()) it else "$text $it") }
-                                } else mic.launch(Manifest.permission.RECORD_AUDIO)
-                            },
+                            onClick = tapMic,
                             onLongClick = { if (!voice.listening) langSheet = true },
                             onLongClickLabel = "Change the language",
                         ),
@@ -401,20 +418,48 @@ fun Composer(
                 if (langSheet) LanguageSheet { langSheet = false }
             }
             val enabled = busy || text.isNotBlank() || canSendEmpty
+            // While an answer is written, something typed is sent to wait for the model's next step; an empty box stops it.
+            val stops = busy && text.isBlank() && !canSendEmpty
             Box(
                 Modifier
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(if (enabled) colors.onBackground else colors.surfaceContainerHighest)
-                    .clickable(enabled = enabled, onClick = if (busy) onStop else onSend),
+                    .clickable(enabled = enabled, onClick = if (stops) onStop else onSend),
                 contentAlignment = Alignment.Center,
             ) {
                 Ic(
-                    if (busy) R.drawable.ic_stop else R.drawable.ic_arrow_up,
-                    if (busy) "Stop" else "Send",
+                    if (stops) R.drawable.ic_stop else R.drawable.ic_arrow_up,
+                    if (stops) "Stop" else "Send",
                     Modifier.size(20.dp),
                     if (enabled) colors.background else colors.outline,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Messages sent while the model was busy, over the message box: each waits for its next step, and can be
+ * taken back to edit (a tap) or removed until then.
+ */
+@Composable
+fun QueuedMessages(c: Conversation, onEdit: (Msg) -> Unit, modifier: Modifier = Modifier) {
+    if (c.queued.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        c.queued.forEach { m ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh).clickable { onEdit(m) }
+                    .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (c.busy) "Waiting for the next step" else "Not sent", style = MaterialTheme.typography.labelSmall, color = colors.outline)
+                    Text(m.shown ?: m.content, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                }
+                IconButton(onClick = { onEdit(m) }) { Ic(R.drawable.ic_edit, "Edit", Modifier.size(18.dp), colors.outline) }
+                IconButton(onClick = { c.unqueue(m) }) { Ic(R.drawable.ic_close, "Remove", Modifier.size(18.dp), colors.outline) }
             }
         }
     }
@@ -540,6 +585,21 @@ fun ToolCard(call: ToolCall) {
                     }
                 }
                 Pill("Cancel") { call.decline() }
+            }
+        }
+        // Reminders and tasks that Android may hold back: what's missing, with its settings screen, read again
+        // when the user comes back from there (once it's fixed, the line goes).
+        if (call.name in setOf("remind", "schedule_task") && call.state in setOf(ToolCall.State.Confirm, ToolCall.State.Done)) {
+            var holds by remember { mutableStateOf(Tools.holds(call)) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                holds = Tools.holds(call)
+                onPauseOrDispose { }
+            }
+            holds.forEach { h ->
+                Column(Modifier.padding(start = 28.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(h.user, style = MaterialTheme.typography.bodySmall, color = colors.outline)
+                    Pill(h.button) { h.open(context) }
+                }
             }
         }
         // Each step's button opens its own page (the browser may have moved on since); older chats kept none.

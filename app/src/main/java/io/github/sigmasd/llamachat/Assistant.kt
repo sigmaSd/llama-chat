@@ -32,23 +32,45 @@ object ScreenContext {
 }
 
 /**
+ * The assistant's long-press while one of the app's message boxes is in front (the chat, the sheet): it
+ * listens there, as a tap on its mic would, instead of opening a new sheet.
+ */
+object AssistKey {
+    /** The message box in front, set while its screen is resumed ([Composer]). */
+    @Volatile
+    var front: Any? = null
+    val presses = kotlinx.coroutines.flow.MutableSharedFlow<Any>(extraBufferCapacity = 1)
+}
+
+/**
  * Opened by long-pressing home / the power button (whatever the phone uses for the assistant). It draws
  * nothing itself: it opens the sheet ([QuickActivity]) at once and hands it the screen's text and screenshot
  * as they arrive (only when "Use text from screen" / "Use screenshot" are on in the assistant settings).
  */
 class AssistantSession(service: VoiceInteractionSessionService) : VoiceInteractionSession(service) {
     private var flags = 0
+    /** This show goes to a message box of the app's own ([AssistKey]): the screen isn't read. */
+    private var forMic = false
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
         // No window of our own (it would sit over the sheet and take its touches).
         setUiEnabled(false)
+        forMic = AssistKey.front != null
+        if (forMic) return
         flags = showFlags
         ScreenContext.state.value = Screen(complete = showFlags and (SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT) == 0)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        val front = AssistKey.front
+        if (forMic && front != null) {
+            AssistKey.presses.tryEmit(front)
+            // Nothing of this show is on screen; a sheet this session opened keeps it.
+            if (ScreenContext.session !== this) hide()
+            return
+        }
         ScreenContext.session = this
         startAssistantActivity(
             Intent(context, QuickActivity::class.java)
@@ -58,6 +80,7 @@ class AssistantSession(service: VoiceInteractionSessionService) : VoiceInteracti
     }
 
     override fun onHandleAssist(state: AssistState) {
+        if (forMic) return
         val structure = state.assistStructure ?: return
         if (!state.isFocused && ScreenContext.state.value.text.isNotEmpty()) return
         val text = screenText(structure)
@@ -72,6 +95,7 @@ class AssistantSession(service: VoiceInteractionSessionService) : VoiceInteracti
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
+        if (forMic) return
         ScreenContext.state.value = ScreenContext.state.value.copy(screenshot = screenshot, complete = true)
     }
 

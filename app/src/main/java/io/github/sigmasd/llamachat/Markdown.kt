@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,7 +135,7 @@ private fun parse(src: String): List<Block> {
     return out
 }
 
-private class InlineStyle(val code: SpanStyle, val link: TextLinkStyles)
+private class InlineStyle(val code: SpanStyle, val link: TextLinkStyles, val open: (String) -> Unit)
 
 private fun inline(text: String, style: InlineStyle): AnnotatedString = buildAnnotatedString { appendInline(text, style) }
 
@@ -186,7 +187,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, style: InlineStyl
             val end = if (close > 0) text.indexOf(')', close + 2) else -1
             if (close > 0 && end > 0 && !text.substring(i + 1, close).contains('\n')) {
                 val url = text.substring(close + 2, end).trim()
-                withLink(LinkAnnotation.Url(url, style.link)) { appendInline(text.substring(i + 1, close), style) }
+                withLink(LinkAnnotation.Url(url, style.link) { style.open(url) }) { appendInline(text.substring(i + 1, close), style) }
                 i = end + 1
                 continue
             }
@@ -201,10 +202,13 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
     val blocks = remember(text) { parse(text) }
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val style = remember(colors) {
+    val uri = LocalUriHandler.current
+    val style = remember(colors, uri) {
         InlineStyle(
             code = SpanStyle(fontFamily = FontFamily.Monospace, background = colors.surfaceVariant, color = colors.onSurfaceVariant),
             link = TextLinkStyles(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline)),
+            // A web page opens in the app's browser, where the user can ask about it; other links go to their apps.
+            open = { url -> if (!Browser.follow(url)) runCatching { uri.openUri(url) } },
         )
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {

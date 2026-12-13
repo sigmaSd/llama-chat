@@ -128,8 +128,10 @@ object Tools {
         put(
             fn(
                 "read_page",
-                "Read a web page's main text (menus left out), or an API's JSON as it is, in parts of 12000 characters: to read on, call again with the offset it gives. Pages that need a browser open in the browser by themselves.",
-                JSONObject().put("url", p("string", "The page's address")).put("offset", p("integer", "Where to start reading (default 0)")),
+                "Read a web page's main text (menus left out), or an API's JSON as it is, in parts of 12000 characters: to read on, call again with the offset it gives. " +
+                    "For a big JSON answer, name the keys you need in keep. Pages that need a browser open in the browser by themselves.",
+                JSONObject().put("url", p("string", "The page's address")).put("offset", p("integer", "Where to start reading (default 0)"))
+                    .put("keep", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "For JSON: only these keys, as path: value lines, e.g. [\"Fajr\", \"Sunrise\", \"readable\"]")),
                 listOf("url"),
             ),
         )
@@ -151,10 +153,18 @@ object Tools {
             ),
         )
         put(fn("browser_screenshot", "See the browser's page as an image (for pictures, charts, layouts).", JSONObject(), emptyList()))
-        put(fn("open_url", "Open a link in the user's web browser app, for them to see.", JSONObject().put("url", p("string", "The address")), listOf("url")))
         put(
             fn(
-                "set_alarm", "Set an alarm in the phone's clock, to wake up at a fixed time. For reminders (medicine, prayer times), use remind.",
+                "open_url",
+                "Open a link in the user's own browser app, outside Llama Chat: for sites they sign in to or buy on. To show a page in the app, use open_page " +
+                    "(a link in your reply opens there too when they tap it).",
+                JSONObject().put("url", p("string", "The address")), listOf("url"),
+            ),
+        )
+        put(
+            fn(
+                "set_alarm", "Set an alarm in the phone's Clock app: only when the user asks for one there, or for a time that repeats every week. You can't see, change or remove it afterward: say so. " +
+                    "To wake the user once, for prayer times and other reminders, use remind (alarm: true to ring).",
                 JSONObject()
                     .put("hour", p("integer", "0-23"))
                     .put("minute", p("integer", "0-59"))
@@ -230,15 +240,24 @@ object Tools {
         put(fn("delete_scheduled_task", "Delete a scheduled task (the user confirms).", JSONObject().put("id", p("string", "Its id, from list_scheduled_tasks")), listOf("id")))
         put(
             fn(
-                "remind", "Show the user reminder notifications at times (no calendar event). Several at once (a month of prayer times): list them all in reminders, in one call. " +
-                    "For every day: set them to the month's end, and have a monthly scheduled task set the next month's (add it to one that exists, by its id).",
+                "delete_reminders", "Delete reminders set before: a batch by its name, or one reminder by its text, as list_scheduled_tasks gives them (the user confirms).",
+                JSONObject().put("name", p("string", "The batch's name or the reminder's text")).put("from", p("string", "YYYY-MM-DD: only those from this day on (default all)")),
+                listOf("name"),
+            ),
+        )
+        put(
+            fn(
+                "remind", "Show the user reminder notifications at times (no calendar event); with alarm, they ring like the clock's alarm: use that to wake the user, " +
+                    "rather than set_alarm, since you can list and delete reminders. Several at once (a month of prayer times): list them all in reminders, in one call, " +
+                    "each with its own alarm when some ring and some don't. For every day: set them to the month's end, and have a monthly scheduled task set the next month's " +
+                    "(add it to one that exists, by its id). Reminders already set stay: to change them, delete_reminders first.",
                 JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM"))
-                    .put("alarm", p("boolean", "Ring like an alarm until dismissed: only to wake up or for a prayer time; default false"))
+                    .put("alarm", p("boolean", "Ring like an alarm until dismissed: only to wake up or for a prayer time; default false. In reminders, each one's own alarm comes first"))
                     .put("label", p("string", "For several reminders: a short name for the batch, e.g. “Fajr, January”; the user sees them as one group"))
                     .put(
                         "reminders",
                         JSONObject().put("type", "array").put("description", "Instead of text and at: many reminders, up to 100")
-                            .put("items", JSONObject().put("type", "object").put("properties", JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM"))).put("required", JSONArray(listOf("text", "at")))),
+                            .put("items", JSONObject().put("type", "object").put("properties", JSONObject().put("text", p("string", "What to remind")).put("at", p("string", "Local time, YYYY-MM-DDTHH:MM")).put("alarm", p("boolean", "Ring like an alarm (default: the call's alarm)"))).put("required", JSONArray(listOf("text", "at")))),
                     ),
                 emptyList(),
             ),
@@ -353,9 +372,10 @@ object Tools {
             fn(
                 "open_page",
                 "Open a page in the app's browser and read its text back like browse (scripts run, links numbered; for your own pages, with any script errors and files that didn't load). " +
-                    "A site comes up on the user's screen. An HTML file you wrote opens out of their sight, for you to check (the step's card lets them open it), unless you set show. To see how it looks, call browser_screenshot after.",
+                    "A site comes up on the user's screen. An HTML file you wrote opens out of their sight, for you to check (the step's card lets them open it), unless you set show: " +
+                    "set it when they asked for something to look at (a drawing, a game, a chart); otherwise tell them to tap Open page on the step. To see how it looks, call browser_screenshot after.",
                 JSONObject().put("page", p("string", "A web address (reddit.com/r/LocalLLaMA), or your file's path (fajr/index.html)"))
-                    .put("show", p("boolean", "For your own page: bring it up on the user's screen, when they asked to see it now")),
+                    .put("show", p("boolean", "For your own page: bring it up on the user's screen, when they asked for something to see (a drawing, a game) or to see it now")),
                 listOf("page"),
             ),
         )
@@ -363,7 +383,7 @@ object Tools {
 
     /** Things that leave the app or change the phone wait for a tap; reading and harmless ones run at once. */
     private fun needsConfirm(call: ToolCall) =
-        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "draft_email", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "delete_file", "install_skill", "remind", "do_not_disturb") ||
+        call.name in setOf("set_alarm", "set_timer", "add_calendar_event", "draft_message", "draft_email", "call", "directions", "open_url", "schedule_task", "delete_scheduled_task", "delete_reminders", "delete_file", "install_skill", "remind", "do_not_disturb") ||
             (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
             (call.name == "read_contacts" && !granted(Manifest.permission.READ_CONTACTS)) ||
             (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
@@ -399,10 +419,10 @@ object Tools {
         if (call.name != "write_file" || call.arguments.length < 1500) return call.arguments
         return runCatching {
             val a = JSONObject(call.arguments)
-            val n = a.optString("content").length
-            a.put("content", "[$n characters, written to the file: read_file to see them]").toString()
+            a.put("content", leftOut(a.optString("content").length)).toString()
         }.getOrDefault(call.arguments)
     }
+
 
     /** The page a call wrote or opened, for its card's button. */
     fun page(call: ToolCall): String? = when (call.name) {
@@ -432,7 +452,8 @@ object Tools {
         return when (call.name) {
             "agent" -> "Agent: " + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it }
             "web_search" -> "Search: ${a.optString("query")}"
-            "read_page" -> "Read ${short(a.optString("url"))}" + (a.optInt("offset").takeIf { it > 0 }?.let { " from $it" } ?: "")
+            "read_page" -> "Read ${short(a.optString("url"))}" + (a.optJSONArray("keep")?.takeIf { it.length() > 0 }?.let { k -> " (" + (0 until k.length()).joinToString(", ") { k.optString(it) } + ")" } ?: "") +
+                (a.optInt("offset").takeIf { it > 0 }?.let { " from $it" } ?: "")
             "browse" -> a.optString("url").let { u -> if (u.startsWith("data:")) "Open a page it wrote" else Files.pathOf(u)?.let { "Open page $it" } ?: "Browse ${short(u)}" }
             "browser_click" -> "Click " + (Browser.element(a.optInt("number"))?.label?.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: "[${a.optInt("number")}]")
             "browser_type" -> "Type “${a.optString("text")}”" + (Browser.element(a.optInt("number"))?.label?.takeIf { it.isNotBlank() }?.let { " into “$it”" } ?: "")
@@ -466,12 +487,20 @@ object Tools {
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
             "schedule_task" -> schedule(a)?.let { (if (Schedules.list.any { s -> s.id == it.id }) "Change to " else "") + "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
             "remind" -> reminders(a).let { list ->
+                val ringing = list.count { it.alarm }
                 when {
-                    list.size > 1 -> (a.optString("label").takeIf { it.isNotBlank() }?.let { "$it: " } ?: "") + "${list.size} reminders, ${list.first().second.replace('T', ' ')} to ${list.last().second.replace('T', ' ')}: " +
-                        list.map { it.first }.distinct().take(2).joinToString(", ") { "“$it”" }
-                    else -> "Remind “${list.firstOrNull()?.first.orEmpty()}” · ${list.firstOrNull()?.second.orEmpty().replace('T', ' ')}"
-                } + if (a.optBoolean("alarm")) " · rings" else ""
+                    list.size > 1 -> (a.optString("label").takeIf { it.isNotBlank() }?.let { "$it: " } ?: "") + "${list.size} reminders, ${list.first().at.replace('T', ' ')} to ${list.last().at.replace('T', ' ')}: " +
+                        list.map { it.text }.distinct().take(2).joinToString(", ") { "“$it”" }
+                    else -> "Remind “${list.firstOrNull()?.text.orEmpty()}” · ${list.firstOrNull()?.at.orEmpty().replace('T', ' ')}"
+                } + when {
+                    ringing == 0 -> ""
+                    ringing == list.size -> " · rings"
+                    else -> " · $ringing ring"
+                }
             }
+            // The count while it waits for the tap; once they're deleted, there's none to count.
+            "delete_reminders" -> "Delete " + (if (call.state == ToolCall.State.Confirm) runCatching { matching(a).size }.getOrDefault(0).let { if (it == 1) "the reminder" else "$it reminders" } else "reminders") +
+                " “${a.optString("name")}”" + (a.optString("from").takeIf { it.isNotBlank() }?.let { " from $it on" } ?: "")
             "list_scheduled_tasks" -> "Scheduled tasks"
             "delete_scheduled_task" -> "Delete " + (Schedules.list.firstOrNull { it.id == a.optString("id") }?.let { "${it.whenText}: “${it.title}”" } ?: "scheduled task ${a.optString("id")}")
             "read_calendar" -> if (call.state == ToolCall.State.Confirm) "Let the model read your calendar" else "Calendar"
@@ -510,7 +539,7 @@ object Tools {
         "open_url" -> "Open"
         "schedule_task" -> "Schedule"
         "remind" -> "Remind me"
-        "delete_scheduled_task", "delete_file" -> "Delete"
+        "delete_scheduled_task", "delete_reminders", "delete_file" -> "Delete"
         "install_skill" -> "Add skill"
         "read_calendar" -> "Allow calendar"
         "read_contacts" -> "Allow contacts"
@@ -646,7 +675,11 @@ object Tools {
                     if (f.blocked) browsed(call, Browser.open(url))?.also { pages[url] = it } ?: return checkNote else Page(url, f.title, f.text, false).also { pages[url] = it }
                 }
                 if (page.browser) { call.browser = true; call.page = page.url }
-                part(page, a.optInt("offset"))
+                val keep = a.optJSONArray("keep")?.let { k -> (0 until k.length()).map { k.optString(it) } }.orEmpty().filter { it.isNotBlank() }
+                if (keep.isEmpty()) part(page, a.optInt("offset"))
+                else pickJson(page.text, keep)?.let { picked ->
+                    part(Page(page.url, page.title, picked.ifEmpty { "(None of the keys ${keep.joinToString(", ")} is in this JSON. Read it without keep to see its keys.)" }, page.browser), a.optInt("offset"))
+                } ?: ("(keep works on JSON only; this is a page.)\n" + part(page, a.optInt("offset")))
             }
             "browse" -> part(browsed(call, Browser.open(a.optString("url"))) ?: return checkNote, 0)
             "browser_click" -> part(browsed(call, Browser.click(a.optInt("number"))) ?: return checkNote, 0)
@@ -659,6 +692,9 @@ object Tools {
             }
             "open_url" -> {
                 val url = a.optString("url").let { if (it.startsWith("http")) it else "https://$it" }
+                if (Uri.parse(url).host == Uri.parse(Files.BASE).host) {
+                    throw IllegalStateException("that's the app's own address for your files: other apps can't open it. To show the user your page, use open_page with show")
+                }
                 start(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
                 "Opened $url in the browser."
             }
@@ -779,13 +815,14 @@ object Tools {
                 }
                 val sc = schedule(a) ?: throw IllegalStateException("the time must be HH:MM")
                 Schedules.put(sc)
-                "Scheduled (id ${sc.id}): ${sc.whenText}. The user can change or remove it on the Reminders screen (in the menu)."
+                "Scheduled (id ${sc.id}): ${sc.whenText}. The user can change or remove it on the Reminders screen (in the menu)." + holdNote(call, unattended)
             }
             "list_scheduled_tasks" -> withContext(Dispatchers.Main) {
                 val f = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ENGLISH)
                 taskList() +
-                    "\n\nReminders:\n" + Schedules.reminders.sortedBy { it.at }.groupBy { it.group.ifBlank { it.id } }.values.joinToString("\n") { g ->
-                        "- “${g[0].group.ifBlank { g[0].text }}”: " + (if (g.size > 1) "${g.size}, ${f.format(g[0].at)} to ${f.format(g.last().at)}" else f.format(g[0].at)) + if (g[0].alarm) ", rings" else ""
+                    "\n\nReminders:\n" + Schedules.reminders.sortedBy { it.at }.groupBy { it.group.ifBlank { reminderKind(it.text) } }.values.joinToString("\n") { g ->
+                        "- “${g[0].group.ifBlank { g[0].text }}”: " + (if (g.size > 1) "${g.size}, ${f.format(g[0].at)} to ${f.format(g.last().at)}" else f.format(g[0].at)) +
+                            g.count { it.alarm }.let { n -> if (n == 0) "" else if (n == g.size) ", ring" else ", $n of them ring" }
                     }.ifEmpty { "none" }
             }
             "delete_scheduled_task" -> withContext(Dispatchers.Main) {
@@ -793,17 +830,36 @@ object Tools {
                 Schedules.remove(s.id)
                 "Deleted: ${s.whenText}: ${s.title}"
             }
+            "delete_reminders" -> withContext(Dispatchers.Main) {
+                val list = matching(a)
+                if (list.isEmpty()) {
+                    val names = Schedules.reminders.distinctBy { it.group.ifBlank { reminderKind(it.text) } }.map { it.group.ifBlank { it.text } }
+                    throw IllegalStateException(
+                        "no reminder is named “${a.optString("name")}”" + (if (a.optString("from").isNotBlank()) " from ${a.optString("from")} on" else "") +
+                            (if (names.isEmpty()) ". There are none." else ". These are set: " + names.joinToString(", ") { "“$it”" }),
+                    )
+                }
+                list.forEach { Schedules.dismissReminder(it.id) }
+                "Deleted ${list.size} reminder" + (if (list.size == 1) "" else "s") + "."
+            }
             "remind" -> withContext(Dispatchers.Main) {
                 val list = reminders(a).ifEmpty { throw IllegalStateException("give text and at, or reminders") }
                 val now = System.currentTimeMillis()
-                val times = list.map { (text, at) -> Triple(text, at, runCatching { time(at).first }.getOrNull() ?: throw IllegalStateException("“$at” isn't a YYYY-MM-DDTHH:MM time")) }
-                val future = times.filter { it.third > now }
+                val times = list.map { it to (runCatching { time(it.at).first }.getOrNull() ?: throw IllegalStateException("“${it.at}” isn't a YYYY-MM-DDTHH:MM time")) }
+                val future = times.filter { it.second > now }
                 if (future.isEmpty()) throw IllegalStateException(if (times.size == 1) "that time has passed" else "all those times have passed")
-                future.forEach { Schedules.remind(it.first, it.third, a.optBoolean("alarm"), a.optString("label").trim().take(60)) }
-                val how = if (a.optBoolean("alarm")) "ring" else "show"
-                (if (future.size == 1) "The reminder will $how at ${future[0].second.replace('T', ' ')}." else "${future.size} reminders will $how, from ${future.first().second.replace('T', ' ')} to ${future.last().second.replace('T', ' ')}.") +
+                future.forEach { (r, at) -> Schedules.remind(r.text, at, r.alarm, a.optString("label").trim().take(60)) }
+                val first = future.first().first
+                val ringing = future.filter { it.first.alarm }
+                (if (future.size == 1) "The reminder will ${if (first.alarm) "ring like an alarm" else "show quietly"} at ${first.at.replace('T', ' ')}."
+                else "${future.size} reminders set, from ${first.at.replace('T', ' ')} to ${future.last().first.at.replace('T', ' ')}: " + when (ringing.size) {
+                    0 -> "none rings, all show quietly."
+                    future.size -> "all ring like an alarm."
+                    else -> "${ringing.size} ring like an alarm (" + ringing.map { it.first.text }.distinct().take(3).joinToString(", ") { "“$it”" } +
+                        "), ${future.size - ringing.size} show quietly."
+                }) +
                     (if (future.size < times.size) " ${times.size - future.size} had passed and were skipped." else "") +
-                    " The user sees them on the Reminders screen."
+                    " The user sees them on the Reminders screen." + holdNote(call, unattended)
             }
             "read_calendar" -> {
                 if (!granted(Manifest.permission.READ_CALENDAR)) throw IllegalStateException("the user didn't allow the calendar")
@@ -851,6 +907,12 @@ object Tools {
             }
             "write_file" -> withContext(Dispatchers.IO) {
                 val text = a.optString("content")
+                if (isLeftOut(text)) {
+                    throw IllegalStateException(
+                        "that content is the note that stands for what you wrote before, not the file: nothing was written. " +
+                            "To change ${a.optString("path")}, use edit_file, or read_file and write the whole file with your change",
+                    )
+                }
                 val f = Files.write(a.optString("path"), text)
                 "Wrote ${f.path} (${Files.size(f.size)}, ${text.lines().size} lines)" + (if (text.length > Files.MAX) ", cut at ${Files.MAX} characters." else ".") +
                     if (f.page) " Open it with open_page." else " The user sees it on the Files screen."
@@ -1014,15 +1076,43 @@ object Tools {
         android.app.ActivityManager.getMyMemoryState(it)
     }.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
-    /** "2026-12-10T07:30" or "2026-12-10" → epoch millis, and whether it's a whole day. */
-    /** A remind call's reminders: its list, or its one text and time (text, YYYY-MM-DDTHH:MM). */
-    private fun reminders(a: JSONObject): List<Pair<String, String>> {
-        val many = a.optJSONArray("reminders")?.let { arr ->
-            (0 until minOf(arr.length(), 100)).mapNotNull { i -> arr.optJSONObject(i)?.let { it.optString("text") to it.optString("at") } }
-        }.orEmpty()
-        return (many.ifEmpty { listOf(a.optString("text") to a.optString("at")) }).filter { it.second.isNotBlank() }.sortedBy { it.second }
+    /** What Android still needs for a remind or schedule_task call's notifications to come on time. */
+    fun holds(call: ToolCall): List<Schedules.Hold> = when (call.name) {
+        "remind" -> reminders(call.args).let { list -> Schedules.holds(ringing = list.any { it.alarm }, quiet = list.any { !it.alarm }) }
+        "schedule_task" -> Schedules.holds(ringing = false, quiet = true)
+        else -> emptyList()
     }
 
+    /** The holds, told to the model, so it doesn't promise what Android may not do. */
+    private fun holdNote(call: ToolCall, unattended: Boolean) = holds(call).takeIf { it.isNotEmpty() }?.let { h ->
+        "\nNot sure to be on time yet: " + h.joinToString("; ") { it.model } + ". " +
+            if (unattended) "Tell the user: the Reminders screen has a button for it." else "The user has a button for it on this step: tell them to tap it."
+    }.orEmpty()
+
+    private class Remind(val text: String, val at: String, val alarm: Boolean)
+
+    /** A remind call's reminders, by time; each rings by its own alarm, else by the call's. */
+    private fun reminders(a: JSONObject): List<Remind> {
+        val alarm = a.optBoolean("alarm")
+        val many = a.optJSONArray("reminders")?.let { arr ->
+            (0 until minOf(arr.length(), 100)).mapNotNull { i -> arr.optJSONObject(i)?.let { Remind(it.optString("text"), it.optString("at"), if (it.has("alarm")) it.optBoolean("alarm") else alarm) } }
+        }.orEmpty()
+        return (many.ifEmpty { listOf(Remind(a.optString("text"), a.optString("at"), alarm)) }).filter { it.at.isNotBlank() }.sortedBy { it.at }
+    }
+
+    /**
+     * The reminders a delete_reminders call names, from a day on: a batch by its name, or those without one
+     * by their text, its times and numbers aside (a month of them, as the Reminders screen groups them).
+     */
+    private fun matching(a: JSONObject): List<Reminder> {
+        val name = a.optString("name").trim()
+        val from = a.optString("from").trim().takeIf { it.isNotEmpty() }?.let {
+            runCatching { time(it).first }.getOrElse { _ -> throw IllegalArgumentException("from must be a date as YYYY-MM-DD, not “$it”") }
+        } ?: 0L
+        return Schedules.reminders.filter { (it.group == name || (it.group.isBlank() && reminderKind(it.text) == reminderKind(name))) && it.at >= from }
+    }
+
+    /** "2026-12-10T07:30" or "2026-12-10" → epoch millis, and whether it's a whole day. */
     private fun time(s: String): Pair<Long, Boolean> {
         val zone = ZoneId.systemDefault()
         return if (s.length <= 10) {

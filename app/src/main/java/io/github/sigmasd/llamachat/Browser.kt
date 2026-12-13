@@ -201,11 +201,29 @@ object Browser {
         shown = true
     }
 
+    /** The model is opening, clicking or typing in a page (a link the user taps then goes to their browser app). */
+    private var working = 0
+
+    private suspend fun <T> work(block: suspend () -> T): T {
+        working++
+        try { return block() } finally { working-- }
+    }
+
+    /**
+     * A link the user tapped in a chat: a web page opens here, where they can ask about it (and send it on to
+     * their browser app). Not while the model uses the browser, nor for other links (mail, phone, maps): false.
+     */
+    fun follow(link: String): Boolean {
+        if (working > 0 || !Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(link)) return false
+        show(link)
+        return true
+    }
+
     /** Goes back a page, if there is one. */
     fun back(): Boolean = web?.takeIf { it.canGoBack() }?.let { it.goBack(); true } ?: false
 
     /** Opens a page and reads it once it settles. */
-    suspend fun open(url: String, show: Boolean = false): Page = withContext(Dispatchers.Main) {
+    suspend fun open(url: String, show: Boolean = false): Page = withContext(Dispatchers.Main) { work {
         val v = view()
         val before = loads
         errors.clear()
@@ -218,20 +236,20 @@ object Browser {
         }
         settle(before)
         read()
-    }
+    } }
 
     /** Clicks a numbered link or button, and reads what follows. */
-    suspend fun click(n: Int): Page = withContext(Dispatchers.Main) {
+    suspend fun click(n: Int): Page = withContext(Dispatchers.Main) { work {
         val v = view()
         val before = loads
         val ok = js(v, "(function(){var e=document.querySelector('[data-llama=\"$n\"]');if(!e)return false;e.scrollIntoView({block:'center'});e.click();return true})()")
         if (ok != "true") throw IllegalStateException("there is no [$n] on the page any more: read it again")
         settle(before, navigation = false)
         read()
-    }
+    } }
 
     /** Types into a numbered field (and presses Enter, or submits its form), and reads what follows. */
-    suspend fun type(n: Int, text: String, submit: Boolean): Page = withContext(Dispatchers.Main) {
+    suspend fun type(n: Int, text: String, submit: Boolean): Page = withContext(Dispatchers.Main) { work {
         val v = view()
         val before = loads
         val script = """(function(){
@@ -249,7 +267,7 @@ return true})()"""
         if (js(v, script) != "true") throw IllegalStateException("there is no field [$n] on the page any more: read it again")
         settle(before, navigation = false)
         read()
-    }
+    } }
 
     /**
      * A web search in the browser, for when the plain one gets a captcha: DuckDuckGo's page, else Bing's.
@@ -287,7 +305,18 @@ return true})()"""
             withTimeoutOrNull(5_000) { while (!(v.isAttachedToWindow && window != null && v.width > 0)) delay(100) }
                 ?: throw IllegalStateException("a screenshot needs the app on screen")
             delay(900) // the page's first frames
-            capture(v, window!!)
+            // A window just shown may not have its surface yet ("Window doesn't have a backing surface!"): wait for it.
+            var tries = 0
+            while (true) {
+                try {
+                    return@withContext capture(v, window ?: throw IllegalStateException("a screenshot needs the app on screen"))
+                } catch (e: IllegalArgumentException) {
+                    if (++tries >= 15) throw IllegalStateException("the page didn't come on screen; try again")
+                    delay(200)
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw IllegalStateException()
         } finally {
             if (opened) shown = false
         }

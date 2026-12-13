@@ -25,6 +25,7 @@ data class StoredFile(val path: String, val size: Long, val updated: Long) {
  */
 object Files {
     private lateinit var root: File
+    private lateinit var app: Context
     private val main = Handler(Looper.getMainLooper())
 
     /** For the Files screen: newest first. */
@@ -38,6 +39,7 @@ object Files {
     const val MAX = 1_000_000
 
     fun init(context: Context) {
+        app = context.applicationContext
         root = File(context.filesDir, "files").apply { mkdirs() }
         migrateNotes(context)
         // Files of chats that are gone: a share sheet the app was stopped in (it couldn't clean up), or a chat
@@ -299,6 +301,23 @@ tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++
 notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))}};
 if(!window.Notification){var N=function(title,o){o=o||{};n.notify(String(title),String(o.body||''))};N.permission='granted';
 N.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('granted')};window.Notification=N}
+if(!window.speechSynthesis&&n.speak){
+var fire=function(o,l,e,x){var ev={type:e,utterance:o,error:x,charIndex:0,elapsedTime:0,target:o};if(typeof o['on'+e]==='function')try{o['on'+e](ev)}catch(_){}
+(l[e]||[]).slice().forEach(function(f){try{f.call(o,ev)}catch(_){}})};
+var on=function(l){return{addEventListener:function(e,f){(l[e]=l[e]||[]).push(f)},removeEventListener:function(e,f){var a=l[e];if(a&&a.indexOf(f)>=0)a.splice(a.indexOf(f),1)}}};
+var U=function(t){this.text=t==null?'':String(t);this.lang='';this.voice=null;this.rate=1;this.pitch=1;this.volume=1;this._l={}};
+U.prototype.addEventListener=function(e,f){(this._l[e]=this._l[e]||[]).push(f)};
+U.prototype.removeEventListener=function(e,f){var a=this._l[e];if(a&&a.indexOf(f)>=0)a.splice(a.indexOf(f),1)};
+var talks={},voices=[],sl={},S=on(sl);
+S.speaking=false;S.pending=false;S.paused=false;S.onvoiceschanged=null;
+S.getVoices=function(){return voices.slice()};
+S.speak=function(u){var id='s'+(next++);talks[id]=u;S.pending=true;n.speak(id,String(u.text),String((u.voice&&u.voice.lang)||u.lang||''),+u.rate||1,+u.pitch||1)};
+S.cancel=function(){n.stopSpeaking()};S.pause=function(){};S.resume=function(){};
+window.__llamachatSpeech=function(id,e,x){var u=talks[id];if(!u)return;if(e==='start')S.speaking=true;else{delete talks[id];S.pending=S.speaking=Object.keys(talks).length>0}fire(u,u._l,e,x)};
+var tries=0,load=function(){var v=[];try{v=JSON.parse(n.voices())}catch(_){}
+if(!v.length){if(++tries<40)setTimeout(load,250);return}
+voices=v.map(function(x,i){return{name:x.name,lang:x.lang,voiceURI:x.name,localService:true,'default':i===0}});fire(S,sl,'voiceschanged')};load();
+window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
 })();"""
 
     /**
@@ -307,6 +326,10 @@ N.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('gra
      * while [allowed]: other sites get nothing from it.
      */
     class Bridge(private val allowed: () -> Boolean, private val host: Host? = null) {
+        init {
+            Speech.warm(app)
+        }
+
         /** What only a page the user opened (an artifact) can do: ask the user, and show notifications. */
         interface Host {
             /** The user's OK for [call]: the context to run it with, or null for no. */
@@ -400,8 +423,42 @@ N.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('gra
             main.post { web?.evaluateJavascript(js, null) }
         }
 
-        /** Stops the answers still coming (the page is gone). */
-        fun close() = scope.cancel()
+        @JavascriptInterface
+        fun voices(): String = guard { Speech.voices() } ?: "[]"
+
+        /** Says an utterance, telling the page when it starts and ends (its events). */
+        @JavascriptInterface
+        fun speak(id: String, text: String, lang: String, rate: Float, pitch: Float) {
+            if (!allowed()) return
+            fun tell(event: String, error: String? = null) {
+                val js = "window.__llamachatSpeech(${JSONObject.quote(id)},${JSONObject.quote(event)},${error?.let(JSONObject::quote) ?: "null"})"
+                main.post { web?.evaluateJavascript(js, null) }
+            }
+            // The model checking its page out of sight: nothing said aloud, but the page goes on as if it was.
+            if (host == null && !Browser.shown) {
+                Browser.note("speechSynthesis said “${text.take(80)}”: it speaks when the user has the page on screen")
+                tell("start")
+                tell("end")
+                return
+            }
+            spoke = true
+            Speech.speak(id, text, lang, rate, pitch) { event, error -> tell(event, error) }
+        }
+
+        @JavascriptInterface
+        fun stopSpeaking() {
+            if (allowed()) Speech.stop()
+        }
+
+        /** This page spoke: it's quiet once it's gone. */
+        @Volatile
+        private var spoke = false
+
+        /** Stops the answers still coming, and its voice (the page is gone). */
+        fun close() {
+            scope.cancel()
+            if (spoke) Speech.stop()
+        }
     }
 }
 
