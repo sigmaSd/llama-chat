@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Llama Chat</title>
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="" />Llama Chat<span class="version" id="version"></span>
+      </div>
+      <button class="ghost" id="new-chat" title="New chat (Ctrl+N)"></button>
+      <div class="spacer"></div>
+      <select id="model" title="The model that answers"></select>
+      <button class="ghost" id="settings-button" title="Settings"></button>
+    </header>
+    <div class="columns">
+      <aside id="side"></aside>
+      <main id="main">
+        <div id="messages"></div>
+        <form id="composer">
+          <textarea id="input" rows="1" dir="auto" placeholder="Ask anything" autofocus></textarea>
+          <div class="row">
+            <button
+              type="button"
+              class="chip"
+              id="thinking"
+              title="Let the model think before it answers"
+            ></button>
+            <span class="spacer"></span>
+            <span class="muted" id="context"></span>
+            <button type="submit" class="primary" id="send" title="Send (Enter)"></button>
+          </div>
+        </form>
+      </main>
+    </div>
+    <div id="settings" class="sheet" hidden></div>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

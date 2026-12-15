@@ -1,0 +1,4 @@
+# Git runs hooks from the repository's root (the Android app): format and check only the desktop app's
+# staged files, from its own folder; a commit touching only the Android app skips this.
+git diff --cached --name-only | grep -q '^desktop/' || exit 0
+cd desktop && vp staged

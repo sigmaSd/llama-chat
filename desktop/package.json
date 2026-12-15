@@ -1,0 +1,32 @@
+{
+  "name": "llama-chat-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Llama Chat on the desktop: chat with your own AI models, on any OpenAI-compatible server",
+  "homepage": "https://sigmasd.github.io/llama-chat/",
+  "license": "GPL-3.0-or-later",
+  "author": "Bedis Nbiba",
+  "repository": "github:sigmaSd/llama-chat",
+  "type": "module",
+  "main": "dist/app/electron.mjs",
+  "scripts": {
+    "dev": "vp build && vp pack && electron . --dev",
+    "start": "electron .",
+    "browser": "vp build && node tools/dev.ts"
+  },
+  "dependencies": {
+    "markdown-it": "^15.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "electron": "45.7.0",
+    "typescript": "^7.0.2",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.11"
+  },
+  "packageManager": "pnpm@12.11.2",
+  "desktopName": "llama-chat.desktop",
+  "productName": "Llama Chat"
+}

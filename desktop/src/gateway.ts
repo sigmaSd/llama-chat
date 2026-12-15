@@ -1,0 +1,201 @@
+// The OpenAI-compatible server the chats go to: llamatop's gateway, llama-server, Ollama, vLLM, a hosted API…
+// Lists its models and streams chat completions (server-sent events). The desktop twin of the Android app's
+// Gateway.kt: the same requests, the same llamatop extras (a model's meta.ready, meta.n_ctx, meta.kind), the
+// same fallback for servers that refuse `chat_template_kwargs`.
+
+/** A model the server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. */
+export interface Model {
+  id: string;
+  ready: boolean;
+  context: number;
+  kind: string;
+}
+
+/** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
+export interface Stats {
+  perSecond: number;
+  cached: number;
+  prompt: number;
+  predicted: number;
+}
+
+export type Event =
+  | { type: "text"; reasoning?: string; content?: string }
+  /** A piece of a tool call: its name and id come first, its arguments (JSON text) in pieces. */
+  | { type: "tool"; index: number; id?: string; name?: string; arguments?: string }
+  | ({ type: "stats" } & Stats);
+
+/** A message as the server takes it. */
+export interface ApiMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
+  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+}
+
+/** Where to reach the server. */
+export interface Endpoint {
+  baseUrl: string;
+  apiKey: string;
+}
+
+/** A failure to show as it is: the server's own message, or what to check. */
+export class GatewayError extends Error {}
+
+const host = (e: Endpoint) => e.baseUrl.replace(/^\w+:\/\//, "").split("/")[0];
+
+function url(e: Endpoint, path: string): string {
+  const base = e.baseUrl.trim().replace(/\/+$/, "");
+  if (!base) throw new GatewayError("No server yet: add its address in Settings");
+  return base + path;
+}
+
+function headers(e: Endpoint): Record<string, string> {
+  const h: Record<string, string> = { "content-type": "application/json" };
+  if (e.apiKey.trim()) h.authorization = `Bearer ${e.apiKey.trim()}`;
+  return h;
+}
+
+/** What to check when the server can't be reached at all (fetch only says "fetch failed"). */
+function friendly(e: Endpoint, err: unknown): Error {
+  if (err instanceof GatewayError || (err instanceof Error && err.name === "AbortError")) return err;
+  const code = String((err as { cause?: { code?: string } })?.cause?.code ?? "");
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN")
+    return new GatewayError(
+      `Can't find ${host(e)}: check the address (and Tailscale, for an address on your tailnet)`,
+    );
+  if (code === "ECONNREFUSED" || code === "EHOSTUNREACH" || code === "ENETUNREACH")
+    return new GatewayError(
+      `Can't reach ${host(e)}: is the server running, and reachable from this computer?`,
+    );
+  if (code.includes("TIMEOUT")) return new GatewayError(`${host(e)} didn't answer in time`);
+  return new GatewayError(`Can't reach ${host(e)}: ${err instanceof Error ? err.message : String(err)}`);
+}
+
+/** The server's own error message, from its JSON when it sent one. */
+function failure(status: number, text: string): GatewayError {
+  let message = "";
+  try {
+    const e = (JSON.parse(text) as { error?: unknown }).error;
+    message =
+      typeof e === "object" && e ? String((e as { message?: unknown }).message ?? "") : String(e ?? "");
+  } catch {
+    /* not JSON: the text itself */
+  }
+  return new GatewayError(`${status}: ${message.trim() || text.slice(0, 300)}`);
+}
+
+export class Gateway {
+  /** Servers that refused `chat_template_kwargs`, by address: asked without it from then on. */
+  #noTemplateKwargs = new Set<string>();
+
+  async models(e: Endpoint, signal?: AbortSignal): Promise<Model[]> {
+    let r: Response;
+    try {
+      r = await fetch(url(e, "/models"), { headers: headers(e), signal });
+    } catch (err) {
+      throw friendly(e, err);
+    }
+    const text = await r.text();
+    if (!r.ok) throw failure(r.status, text);
+    const data = (JSON.parse(text) as { data?: unknown[] }).data ?? [];
+    return data.map((x) => {
+      const m = x as { id: string; meta?: { ready?: boolean; n_ctx?: number; kind?: string } };
+      return {
+        id: String(m.id),
+        ready: m.meta?.ready ?? true,
+        context: m.meta?.n_ctx ?? 0,
+        kind: m.meta?.kind || "chat",
+      };
+    });
+  }
+
+  /**
+   * Streams a chat completion. Thinking is turned on or off through the chat template (llama-server, vLLM,
+   * SGLang…); a server that refuses the unknown field (OpenAI's own API) is asked again without it.
+   */
+  async *stream(
+    e: Endpoint,
+    request: { model: string; messages: ApiMessage[]; thinking: boolean; tools?: unknown[] },
+    signal?: AbortSignal,
+  ): AsyncGenerator<Event> {
+    const body: Record<string, unknown> = { model: request.model, stream: true, messages: request.messages };
+    if (!this.#noTemplateKwargs.has(e.baseUrl))
+      body.chat_template_kwargs = { enable_thinking: request.thinking };
+    if (request.tools?.length) body.tools = request.tools;
+    const send = async () => {
+      try {
+        return await fetch(url(e, "/chat/completions"), {
+          method: "POST",
+          headers: headers(e),
+          body: JSON.stringify(body),
+          signal,
+        });
+      } catch (err) {
+        throw friendly(e, err);
+      }
+    };
+    let r = await send();
+    if (r.status >= 400 && r.status <= 422 && "chat_template_kwargs" in body) {
+      const text = await r.text();
+      if (!text.includes("chat_template_kwargs")) throw failure(r.status, text);
+      this.#noTemplateKwargs.add(e.baseUrl);
+      delete body.chat_template_kwargs;
+      r = await send();
+    }
+    if (!r.ok || !r.body) throw failure(r.status, await r.text());
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") return;
+        yield* parse(data);
+      }
+    }
+  }
+}
+
+/** The events in one server-sent event's JSON. */
+export function* parse(data: string): Generator<Event> {
+  const j = JSON.parse(data) as {
+    error?: { message?: string };
+    choices?: {
+      delta?: {
+        content?: string | null;
+        reasoning_content?: string | null;
+        tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+      };
+    }[];
+    timings?: { predicted_per_second?: number; cache_n?: number; prompt_n?: number; predicted_n?: number };
+  };
+  if (j.error) throw new GatewayError(j.error.message || data);
+  const delta = j.choices?.[0]?.delta;
+  if (delta) {
+    const reasoning = delta.reasoning_content ?? undefined;
+    const content = delta.content ?? undefined;
+    if (reasoning || content) yield { type: "text", reasoning, content };
+    for (const [k, t] of (delta.tool_calls ?? []).entries())
+      yield {
+        type: "tool",
+        index: t.index ?? k,
+        id: t.id,
+        name: t.function?.name,
+        arguments: t.function?.arguments,
+      };
+  }
+  if (j.timings)
+    yield {
+      type: "stats",
+      perSecond: j.timings.predicted_per_second ?? 0,
+      cached: j.timings.cache_n ?? 0,
+      prompt: j.timings.prompt_n ?? 0,
+      predicted: j.timings.predicted_n ?? 0,
+    };
+}

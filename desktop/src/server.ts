@@ -1,0 +1,175 @@
+// The window's way in: a small HTTP server on 127.0.0.1 serving the built page (app/ui/dist), a JSON API and
+// a stream of change notices. Only Llama Chat's own window can use it: it carries a secret cookie that the
+// shell sets (src/guard.ts; --dev prints a link that sets it in a normal browser). Changes come only as POSTs
+// with an X-Llamachat header from the same origin, so no web page can make them. As in llamatop's server.
+//
+// The port is kept from one launch to the next (<data>/port): the page's own storage belongs to its origin,
+// port included, and a new port each launch would silently forget it.
+
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createNetServer } from "node:net";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { type Core, UserError } from "./core.ts";
+import { CSP, guard, newSecret } from "./guard.ts";
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json",
+  ".woff2": "font/woff2",
+};
+
+export interface Served {
+  origin: string;
+  secret: string;
+  close: () => void;
+}
+
+function readBody(req: IncomingMessage, limit = 8 << 20): Promise<Buffer> {
+  return new Promise((done, reject) => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    req.on("data", (c: Buffer) => {
+      n += c.length;
+      if (n > limit) {
+        reject(new Error("too large"));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on("end", () => done(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/** What the window may ask, by name: POST /api/<name> with a JSON body. */
+function actions(core: Core): Record<string, (b: Record<string, unknown>) => unknown> {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  return {
+    settings: (b) => core.setSettings(b),
+    models: () => core.refreshModels(),
+    thinking: (b) => core.setThinking(str(b.model), b.on === true),
+    send: (b) => core.send(str(b.chat) || null, str(b.text)),
+    stop: (b) => core.stop(str(b.chat)),
+    retry: (b) => core.retry(str(b.chat)),
+    "chat-delete": (b) => core.deleteChat(str(b.chat)),
+  };
+}
+
+const free = (port: number) =>
+  new Promise<boolean>((done) => {
+    const probe = createNetServer();
+    probe.once("error", () => done(false));
+    probe.listen(port, "127.0.0.1", () => probe.close(() => done(true)));
+  });
+
+/** The port saved last time while it's still free; else a new free one in 20000–31999 (under every system's ephemeral range), saved. */
+export async function keptPort(file: string): Promise<number> {
+  const saved = Number(existsSync(file) ? readFileSync(file, "utf8").trim() : 0);
+  if (saved && (await free(saved))) return saved;
+  for (;;) {
+    const p = 20000 + Math.floor(Math.random() * 12000);
+    if (await free(p)) {
+      writeFileSync(file, String(p));
+      return p;
+    }
+  }
+}
+
+export async function serve(core: Core, uiDir: string, wantPort = 0): Promise<Served> {
+  const secret = newSecret();
+  let port = 0;
+  const api = actions(core);
+  const streams = new Set<ServerResponse>();
+
+  const send = (res: ServerResponse, code: number, body: unknown, type = "application/json") => {
+    res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
+    res.end(typeof body === "string" ? body : body === undefined ? "{}" : JSON.stringify(body));
+  };
+
+  const off = core.onChange((c) => {
+    for (const res of streams) res.write(`data: ${JSON.stringify(c)}\n\n`);
+  });
+  const beat = setInterval(() => {
+    for (const res of streams) res.write(": still here\n\n");
+  }, 25_000);
+  beat.unref?.();
+
+  const server = createServer((req, res) => {
+    void (async () => {
+      const refused = guard(req, secret, port);
+      if (refused) {
+        res.writeHead(refused.status, refused.headers);
+        return res.end(refused.body);
+      }
+      const url = new URL(req.url ?? "/", "http://x");
+      const path = decodeURIComponent(url.pathname);
+
+      if (path.startsWith("/api/")) {
+        const name = path.slice(5);
+        if (req.method === "GET") {
+          if (name === "state") return send(res, 200, core.state());
+          if (name === "chat") return send(res, 200, core.chat(url.searchParams.get("id") ?? ""));
+          if (name === "events") {
+            res.writeHead(200, {
+              "content-type": "text/event-stream",
+              "cache-control": "no-store",
+              connection: "keep-alive",
+            });
+            res.write(`data: ${JSON.stringify({ what: "state" })}\n\n`);
+            streams.add(res);
+            req.on("close", () => streams.delete(res));
+            return;
+          }
+          return send(res, 404, { error: "not found" });
+        }
+        const run = api[name];
+        if (req.method !== "POST" || !run) return send(res, 404, { error: "not found" });
+        if (req.headers["x-llamachat"] !== "1") return send(res, 403, { error: "refused" });
+        const text = (await readBody(req)).toString("utf8");
+        const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+        return send(res, 200, (await run(body)) ?? {});
+      }
+
+      if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "not allowed" });
+      const root = resolve(uiDir);
+      const file = normalize(join(root, path === "/" ? "index.html" : path));
+      if (file !== root && !file.startsWith(root + sep)) return send(res, 403, { error: "refused" });
+      if (!existsSync(file) || !statSync(file).isFile()) return send(res, 404, "Not found", "text/plain");
+      res.writeHead(200, {
+        "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+        "content-security-policy": CSP,
+        "x-content-type-options": "nosniff",
+        // the page's scripts have their content in their name: kept; the page itself is always read again
+        "cache-control": path.startsWith("/assets/") ? "max-age=31536000, immutable" : "no-store",
+      });
+      createReadStream(file).pipe(res);
+    })().catch((e: Error) => {
+      if (res.headersSent) return res.destroy();
+      const mine = e instanceof UserError;
+      if (!mine) console.error(e);
+      send(res, mine ? 400 : 500, { error: e.message });
+    });
+  });
+
+  await new Promise<void>((done, reject) => {
+    server.once("error", reject);
+    server.listen(wantPort, "127.0.0.1", done);
+  });
+  const addr = server.address();
+  port = typeof addr === "object" && addr ? addr.port : wantPort;
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    secret,
+    close() {
+      off();
+      clearInterval(beat);
+      for (const res of streams) res.end();
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}

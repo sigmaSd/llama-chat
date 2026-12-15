@@ -1,0 +1,414 @@
+// Llama Chat's window: the chats on the left, the open chat on the right, the composer under it, Settings as a
+// sheet over everything. All it knows comes from the core over src/server.ts: GET /api/state and
+// /api/chat?id=, POST /api/<action>, and /api/events telling it what changed (the open chat several times a
+// second while an answer streams in).
+
+import "./desktop.ts";
+import MarkdownIt from "markdown-it";
+
+interface Model {
+  id: string;
+  ready: boolean;
+  context: number;
+}
+interface State {
+  version: string;
+  settings: {
+    baseUrl: string;
+    hasKey: boolean;
+    model: string;
+    thinking: string[];
+    instructions: string;
+    theme: "auto" | "light" | "dark";
+  };
+  models: Model[];
+  modelsError: string | null;
+  chats: { id: string; title: string; updated: number }[];
+  running: string[];
+}
+interface Message {
+  role: "User" | "Assistant" | "Tool";
+  content: string;
+  reasoning: string;
+  shown: string | null;
+  error: string | null;
+  stats: [number, number, number, number] | null;
+  auto: boolean;
+}
+interface Chat {
+  id: string;
+  name: string | null;
+  messages: Message[];
+  running: boolean;
+  status: string | null;
+}
+
+const SOURCE = "https://github.com/sigmaSd/llama-chat";
+const ICONS = {
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
+  retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  bulb: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>',
+};
+const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
+// links open in the system browser (the shell's window-open handler), never in place of the window
+const defaultLink = md.renderer.rules.link_open ?? ((t, i, o, _e, self) => self.renderToken(t, i, o));
+md.renderer.rules.link_open = (tokens, i, options, env, self) => {
+  tokens[i].attrSet("target", "_blank");
+  tokens[i].attrSet("rel", "noopener");
+  return defaultLink(tokens, i, options, env, self);
+};
+
+let state: State | null = null;
+let chat: Chat | null = null;
+/** The open chat; null: a new one (shown empty until its first request is sent). */
+let openId: string | null = localStorage.getItem("open");
+
+async function get<T>(path: string): Promise<T> {
+  const r = await fetch(`/api/${path}`);
+  const body = (await r.json()) as T & { error?: string };
+  if (!r.ok) throw new Error(body.error ?? r.statusText);
+  return body;
+}
+
+async function post<T = unknown>(name: string, body: Record<string, unknown> = {}): Promise<T> {
+  const r = await fetch(`/api/${name}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-llamachat": "1" },
+    body: JSON.stringify(body),
+  });
+  const out = (await r.json()) as T & { error?: string };
+  if (!r.ok) throw new Error(out.error ?? r.statusText);
+  return out;
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(text: string) {
+  const t = $("toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 4000);
+}
+const fail = (e: unknown) => toast(e instanceof Error ? e.message : String(e));
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", html = ""): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html) e.innerHTML = html;
+  return e;
+}
+
+function setOpen(id: string | null) {
+  openId = id;
+  if (id) localStorage.setItem("open", id);
+  else localStorage.removeItem("open");
+  chat = null;
+  renderSide();
+  renderMessages();
+  if (id) void loadChat();
+  $("input").focus();
+}
+
+async function loadChat() {
+  const id = openId;
+  if (!id) return;
+  try {
+    const c = await get<Chat>(`chat?id=${encodeURIComponent(id)}`);
+    if (openId === id) {
+      chat = c;
+      renderMessages();
+      renderComposer();
+    }
+  } catch {
+    setOpen(null); // deleted meanwhile
+  }
+}
+
+async function loadState() {
+  state = await get<State>("state");
+  const theme = state.settings.theme;
+  if (theme === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  $("version").textContent = state.version;
+  renderModels();
+  renderSide();
+  renderComposer();
+  if (!$("settings").hidden) return;
+  if (!state.settings.baseUrl) openSettings();
+}
+
+function renderModels() {
+  if (!state) return;
+  const select = $<HTMLSelectElement>("model");
+  const { models, settings } = state;
+  const ids = models.map((m) => m.id);
+  if (settings.model && !ids.includes(settings.model)) ids.unshift(settings.model);
+  select.replaceChildren(
+    ...ids.map((id) => {
+      const m = models.find((x) => x.id === id);
+      const o = el("option");
+      o.value = id;
+      o.textContent = m && !m.ready ? `${id} (starts when asked)` : id;
+      return o;
+    }),
+  );
+  if (!ids.length) {
+    const o = el("option");
+    o.textContent = state.modelsError ? "Server not reached" : "No models";
+    select.append(o);
+  }
+  // none picked yet: the one the core will take (the first running model)
+  select.value = settings.model || models.find((m) => m.ready)?.id || ids[0] || "";
+  select.title = state.modelsError ?? "The model that answers";
+}
+
+function renderSide() {
+  const side = $("side");
+  if (!state) return;
+  if (!state.chats.length) {
+    side.replaceChildren(el("div", "side-empty", "Your chats will be listed here."));
+    return;
+  }
+  side.replaceChildren(
+    ...state.chats.map((c) => {
+      const b = el("button", `chat-item${c.id === openId ? " open" : ""}`);
+      const name = el("span");
+      name.textContent = c.title;
+      name.dir = "auto";
+      const del = el("button", "delete", icon("trash"));
+      del.title = "Delete this chat";
+      del.onclick = (e) => {
+        e.stopPropagation();
+        if (!confirm(`Delete “${c.title}”?`)) return;
+        post("chat-delete", { chat: c.id })
+          .then(() => openId === c.id && setOpen(null))
+          .catch(fail);
+      };
+      b.append(name, del);
+      b.onclick = () => setOpen(c.id);
+      return b;
+    }),
+  );
+}
+
+const atBottom = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+
+function messageView(m: Message, last: boolean): HTMLElement {
+  if (m.role === "User") {
+    const row = el("div", "msg user");
+    const bubble = el("div", "bubble");
+    bubble.dir = "auto";
+    bubble.textContent = m.shown ?? m.content;
+    row.append(bubble);
+    return row;
+  }
+  const box = el("div", "msg answer");
+  box.dir = "auto";
+  if (m.reasoning) {
+    const d = el("details", "reasoning");
+    // open while the model is still thinking (nothing written yet), closed once it answers
+    d.open = Boolean(last && chat?.running && !m.content);
+    d.append(el("summary", "", chat?.running && last && !m.content ? "Thinking…" : "Thought"));
+    const t = el("div", "text");
+    t.textContent = m.reasoning;
+    d.append(t);
+    box.append(d);
+  }
+  if (m.content) box.append(el("div", "md", md.render(m.content)));
+  if (last && chat?.status) {
+    const s = el("div", "status");
+    s.textContent = chat.status;
+    box.append(s);
+  }
+  if (m.error) {
+    const e = el("div", "error");
+    e.textContent = m.error;
+    box.append(e);
+  }
+  if (!(last && chat?.running)) {
+    const meta = el("div", "meta");
+    if (m.content) {
+      const copy = el("button", "ghost", `${icon("copy")}Copy`);
+      copy.onclick = () => navigator.clipboard.writeText(m.content).then(() => toast("Copied"), fail);
+      meta.append(copy);
+    }
+    if (last) {
+      const retry = el("button", "ghost", `${icon("retry")}Retry`);
+      retry.onclick = () => post("retry", { chat: chat?.id }).catch(fail);
+      meta.append(retry);
+    }
+    if (m.stats) meta.append(el("span", "", `${m.stats[0].toFixed(1)} tokens/s`));
+    box.append(meta);
+  }
+  return box;
+}
+
+function renderMessages() {
+  const box = $("messages");
+  const stick = atBottom(box);
+  const shown = (chat?.messages ?? []).filter((m) => m.role !== "Tool" && !m.auto);
+  if (!shown.length) {
+    box.replaceChildren(
+      el(
+        "div",
+        "empty",
+        `<h1>What can I help with?</h1><p>${state?.settings.model ? `Answers come from ${escape(state.settings.model)}.` : ""}</p>`,
+      ),
+    );
+    return;
+  }
+  // while an answer streams in, only its own view is redrawn: the rest of the chat stays as it is
+  const views = box.querySelectorAll(":scope > .msg");
+  if (views.length === shown.length && box.dataset.chat === chat?.id) {
+    views[views.length - 1].replaceWith(messageView(shown[shown.length - 1], true));
+    // the answer before it loses its Retry once a new request is in
+  } else {
+    box.replaceChildren(...shown.map((m, i) => messageView(m, i === shown.length - 1)));
+    box.dataset.chat = chat?.id ?? "";
+  }
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function renderComposer() {
+  const running = Boolean(chat?.running);
+  const send = $("send");
+  send.innerHTML = running ? icon("stop") : icon("send");
+  send.title = running ? "Stop" : "Send (Enter)";
+  const model = state?.settings.model ?? "";
+  const thinking = $("thinking");
+  thinking.innerHTML = `${icon("bulb")}Thinking`;
+  thinking.classList.toggle("on", Boolean(model && state?.settings.thinking.includes(model)));
+  // how full the model's context is, from the last answer's numbers
+  const last = chat?.messages.findLast((m) => m.stats);
+  const context = state?.models.find((m) => m.id === model)?.context ?? 0;
+  const used = last?.stats ? last.stats[1] + last.stats[2] + last.stats[3] : 0;
+  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+  $("context").textContent = used
+    ? context
+      ? `${k(used)} / ${k(context)} tokens`
+      : `${k(used)} tokens`
+    : "";
+}
+
+function grow() {
+  const t = $<HTMLTextAreaElement>("input");
+  t.style.height = "auto";
+  t.style.height = `${t.scrollHeight}px`;
+}
+
+async function submit() {
+  if (chat?.running) return void post("stop", { chat: chat.id }).catch(fail);
+  const input = $<HTMLTextAreaElement>("input");
+  const text = input.value;
+  if (!text.trim()) return;
+  try {
+    const { id } = await post<{ id: string }>("send", { chat: openId, text });
+    input.value = "";
+    grow();
+    if (id !== openId) setOpen(id);
+    else void loadChat();
+    $("messages").scrollTop = $("messages").scrollHeight;
+  } catch (e) {
+    fail(e);
+  }
+}
+
+function openSettings() {
+  if (!state) return;
+  const s = state.settings;
+  const sheet = $("settings");
+  sheet.innerHTML = `
+    <header><h1>Settings</h1><span class="spacer"></span><button class="ghost" id="settings-close" title="Close (Esc)">${icon("close")}</button></header>
+    <label for="set-url">Server address</label>
+    <input id="set-url" placeholder="http://my-pc.tailnet-name.ts.net:9931/v1" spellcheck="false" />
+    <p class="hint">Any OpenAI-compatible server, with its /v1: llamatop's gateway (Settings → Gateway shows it), llama-server, Ollama, vLLM or a hosted API.</p>
+    <label for="set-key">Key</label>
+    <input id="set-key" type="password" spellcheck="false" />
+    <p class="hint">The server's API key, if it asks for one (llamatop's gateway key). Kept encrypted by your system's keyring.</p>
+    <p class="hint" id="set-models"></p>
+    <label for="set-instructions">Your instructions</label>
+    <textarea id="set-instructions" dir="auto" placeholder="Anything the model should always know or do: your name, your language, how you like answers"></textarea>
+    <label for="set-theme">Look</label>
+    <select id="set-theme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select>
+    <div class="buttons"><button class="primary" id="set-save">Save</button><button id="set-cancel">Cancel</button></div>
+    <div class="about">Llama Chat ${escape(state.version)} · <a href="${SOURCE}" target="_blank" rel="noopener">Source</a> · <a href="${SOURCE}/issues" target="_blank" rel="noopener">Report a problem</a> · GPL-3.0-or-later</div>`;
+  $<HTMLInputElement>("set-url").value = s.baseUrl;
+  $<HTMLInputElement>("set-key").placeholder = s.hasKey ? "Saved (type to change)" : "None";
+  $<HTMLTextAreaElement>("set-instructions").value = s.instructions;
+  $<HTMLSelectElement>("set-theme").value = s.theme;
+  $("set-models").textContent = state.modelsError
+    ? state.modelsError
+    : state.models.length
+      ? `Connected: ${state.models.length} model${state.models.length === 1 ? "" : "s"}.`
+      : "";
+  const close = () => {
+    sheet.hidden = true;
+    $("input").focus();
+  };
+  $("settings-close").onclick = close;
+  $("set-cancel").onclick = close;
+  $("set-save").onclick = () => {
+    const patch: Record<string, unknown> = {
+      baseUrl: $<HTMLInputElement>("set-url").value,
+      instructions: $<HTMLTextAreaElement>("set-instructions").value,
+      theme: $<HTMLSelectElement>("set-theme").value,
+    };
+    const key = $<HTMLInputElement>("set-key").value;
+    if (key) patch.apiKey = key;
+    post("settings", patch).then(close, fail);
+  };
+  sheet.hidden = false;
+  $("set-url").focus();
+}
+
+$("new-chat").innerHTML = icon("plus");
+$("new-chat").onclick = () => setOpen(null);
+$("settings-button").innerHTML = icon("gear");
+$("settings-button").onclick = openSettings;
+$<HTMLSelectElement>("model").onchange = (e) =>
+  post("settings", { model: (e.target as HTMLSelectElement).value }).catch(fail);
+$("thinking").onclick = () => {
+  const model = state?.settings.model;
+  if (!model) return toast("Pick a model first");
+  post("thinking", { model, on: !state?.settings.thinking.includes(model) }).catch(fail);
+};
+$("composer").onsubmit = (e) => {
+  e.preventDefault();
+  void submit();
+};
+const input = $<HTMLTextAreaElement>("input");
+input.oninput = grow;
+input.onkeydown = (e) => {
+  // Enter sends, Shift+Enter is a new line; not while an input method is composing a word
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    void submit();
+  }
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("settings").hidden) $("settings").hidden = true;
+  if (e.ctrlKey && e.key.toLowerCase() === "n") {
+    e.preventDefault();
+    setOpen(null);
+  }
+});
+
+const events = new EventSource("/api/events");
+events.onmessage = (e) => {
+  const c = JSON.parse(String(e.data)) as { what: "state" } | { what: "chat"; id: string };
+  if (c.what === "state") loadState().catch(fail);
+  else if (c.id === openId) void loadChat();
+};
+renderMessages();
+if (openId) void loadChat();

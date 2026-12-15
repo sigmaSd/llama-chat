@@ -1,0 +1,91 @@
+// A stand-in OpenAI-compatible server (llamatop's gateway, llama-server): lists models with llamatop's meta, and
+// streams a chat completion as server-sent events, the reasoning first, then the text in pieces, then timings.
+// It keeps the requests it got, for the tests to look at.
+
+import { createServer, type IncomingMessage } from "node:http";
+
+export interface Fake {
+  url: string;
+  requests: { path: string; auth: string; body: Record<string, unknown> }[];
+  close: () => void;
+}
+
+export interface FakeOptions {
+  /** The words of every answer (one SSE event each). */
+  words?: string[];
+  reasoning?: string;
+  /** Refuse chat_template_kwargs as OpenAI's API does (400 naming it). */
+  strict?: boolean;
+  key?: string;
+  /** Wait this long between words (ms). */
+  delay?: number;
+}
+
+const read = (req: IncomingMessage) =>
+  new Promise<string>((done) => {
+    let s = "";
+    req.on("data", (c: Buffer) => (s += c.toString()));
+    req.on("end", () => done(s));
+  });
+
+export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
+  const requests: Fake["requests"] = [];
+  const server = createServer((req, res) => {
+    void (async () => {
+      const text = await read(req);
+      const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      const auth = req.headers.authorization ?? "";
+      requests.push({ path: req.url ?? "", auth, body });
+      if (o.key && auth !== `Bearer ${o.key}`) {
+        res.writeHead(401, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ error: { message: "Invalid API key" } }));
+      }
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(
+          JSON.stringify({
+            data: [
+              { id: "qwen", meta: { ready: false, n_ctx: 32768 } },
+              { id: "gemma", meta: { ready: true, n_ctx: 8192 } },
+              { id: "whisper", meta: { ready: true, kind: "transcribe" } },
+            ],
+          }),
+        );
+      }
+      if (req.url !== "/v1/chat/completions") {
+        res.writeHead(404);
+        return res.end();
+      }
+      if (o.strict && "chat_template_kwargs" in body) {
+        res.writeHead(400, { "content-type": "application/json" });
+        return res.end(
+          JSON.stringify({ error: { message: "Unrecognized request argument: chat_template_kwargs" } }),
+        );
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const send = (x: unknown) => res.write(`data: ${JSON.stringify(x)}\n\n`);
+      if (o.reasoning) send({ choices: [{ delta: { reasoning_content: o.reasoning } }] });
+      for (const w of o.words ?? ["Hello", " there", "!"]) {
+        if (o.delay) await new Promise((r) => setTimeout(r, o.delay));
+        if (res.destroyed) return;
+        send({ choices: [{ delta: { content: w } }] });
+      }
+      send({
+        choices: [{ delta: {}, finish_reason: "stop" }],
+        timings: { predicted_per_second: 42.5, cache_n: 10, prompt_n: 20, predicted_n: 3 },
+      });
+      res.end("data: [DONE]\n\n");
+    })();
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}/v1`,
+    requests,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
