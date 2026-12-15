@@ -41,3 +41,8 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
 - `read_notifications` brings in text anyone can send (SMS, mail previews, chat messages), like email does, but
   web tools don't ask first after it. Decide whether it should count as reading mail.
 - Snippets in search_email's list (the start of each mail's text), if the model reads too many mails to find one.
+- When the context fills up, the work stops: a 32k model read web pages on prayer time formulas for 9 minutes
+  and filled its context before writing anything (2026-12-15). Ideas, smallest first: past about 75% with
+  work left, the app tells the model to go on with `new_chat` and a brief (today it's for when the user asks);
+  past a few pages read in the main chat, it tells the model to hand the research to an `agent`; and old page
+  reads keep only their start as the chat goes on, not only once the server refuses it.
