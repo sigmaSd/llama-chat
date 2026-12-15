@@ -24,6 +24,7 @@ import { Core } from "../../src/core.ts";
 import { cookieName } from "../../src/guard.ts";
 import { keptPort, serve } from "../../src/server.ts";
 import type { Theme } from "../../src/settings.ts";
+import { agentsHost } from "./agents.ts";
 import { appMenu } from "./menu.ts";
 import { openWindow } from "./windows.ts";
 
@@ -75,6 +76,8 @@ async function main() {
 
   const data = app.getPath("userData");
   const core = new Core(join(data, "state"));
+  // Claude Code, Codex and opencode, while the user has them on (Settings → Agents): a process of their own
+  const agents = agentsHost(join(data, "agents"));
   core.appVersion = app.getVersion();
   core.shell = {
     // the key in the system's keyring (GNOME Keyring, KWallet, Keychain, DPAPI); with none, in the file as it is
@@ -88,6 +91,7 @@ async function main() {
     // the model's copy_text and open_url (the core checked the address and the user allowed it)
     copy: (text) => clipboard.writeText(text),
     openExternal: (url) => void shell.openExternal(url),
+    agents,
   };
   await core.init();
 
@@ -101,8 +105,16 @@ async function main() {
     sameSite: "strict",
   });
 
-  app.on("before-quit", () => {
+  // the agents' gateway ends its agents' processes before Llama Chat goes (killed, they'd be left running)
+  let agentsEnded = false;
+  app.on("before-quit", (e) => {
     core.stopAll();
+    if (!agentsEnded && agents.status().state !== "off") {
+      e.preventDefault();
+      agentsEnded = true;
+      void agents.stop().finally(() => app.quit());
+      return;
+    }
     served.close();
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => app.quit());

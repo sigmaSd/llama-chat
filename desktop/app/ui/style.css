@@ -543,6 +543,23 @@ details.tool .result {
   font-size: 15px;
   margin: 18px 0 0;
 }
+/* a switch and its words on one line (Settings → Agents) */
+.sheet label.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.sheet label.switch input {
+  width: auto;
+  margin: 0;
+}
+#set-agents-status {
+  white-space: pre-wrap;
+}
+#set-agents-status.error {
+  color: var(--danger);
+}
 .sheet .server {
   display: flex;
   align-items: center;

@@ -28,6 +28,10 @@ export interface Settings {
   theme: Theme;
   /** The user's SearXNG for web searches (its address); empty: DuckDuckGo. */
   searxng: string;
+  /** Claude Code, Codex and opencode served while Llama Chat is open (src/agents.ts); off by default. */
+  agents: boolean;
+  /** …and shared with the user's own devices on their tailnet (Tailscale); off by default. */
+  agentsTailnet: boolean;
 }
 
 export const defaults: Settings = {
@@ -38,6 +42,8 @@ export const defaults: Settings = {
   instructions: "",
   theme: "auto",
   searxng: "",
+  agents: false,
+  agentsTailnet: false,
 };
 
 /** A server's name from its address: the host's first label ("my-pc.tailnet.ts.net" → "my-pc"), an IP whole. */
@@ -104,6 +110,8 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
     instructions: str("instructions"),
     theme,
     searxng: str("searxng"),
+    agents: raw.agents === true,
+    agentsTailnet: raw.agentsTailnet === true,
   };
 }
 

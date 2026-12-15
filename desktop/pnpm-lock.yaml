@@ -180,6 +180,9 @@ importers:
       '@jitl/quickjs-singlefile-mjs-release-sync':
         specifier: ^0.32.0
         version: 0.32.0
+      '@sigmasd/acp-chat':
+        specifier: link:../../acp-chat
+        version: link:../../acp-chat
       markdown-it:
         specifier: ^15.0.3
         version: 15.0.3

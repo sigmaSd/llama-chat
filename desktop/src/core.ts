@@ -4,6 +4,7 @@
 // The window reaches it through src/server.ts and hears of changes through onChange.
 
 import { join } from "node:path";
+import { AGENTS_SERVER, type AgentsHost, agentsUrl } from "./agents.ts";
 import { type Attached, isEmpty, nothing, request as withAttached } from "./attach.ts";
 import { type ApiMessage, Gateway, GatewayError, type Model } from "./gateway.ts";
 import { type Chat, type ChatInfo, History, message, type Message, type ToolCallRecord } from "./history.ts";
@@ -26,6 +27,8 @@ export interface Shell {
   /** For the tools: the system clipboard, and a link opened in the user's browser. */
   copy?: (text: string) => void;
   openExternal?: (url: string) => void;
+  /** The agents' gateway (src/agents.ts), where the shell can run it. */
+  agents?: AgentsHost;
 }
 
 /** Model turns per answer: each can call tools (searches, pages); the last one has none, so it answers. */
@@ -161,6 +164,8 @@ export class Core {
   #chats = new Map<string, Chat>();
   /** Chats deleted while their answer still ran: its end mustn't write them back. */
   #deleted = new Set<string>();
+  /** The chats whose answer is being written by the agents' gateway (Stop tells it). */
+  #onAgents = new Set<string>();
   /** The answers being written, by chat: their stop. */
   #running = new Map<string, AbortController>();
   /** Calls waiting for the user's OK, by "<chat>/<call id>": their answer. */
@@ -182,7 +187,64 @@ export class Core {
   async init() {
     this.settings = await readSettings(this.#settingsFile, this.shell.protect);
     this.shell.setTheme?.(this.settings.theme);
+    const agents = this.shell.agents;
+    // the gateway's models come and go with it: listed again each time it starts or stops
+    let port: number | null = null;
+    agents?.onChange(() => {
+      const now = agents.status();
+      const ready = now.state === "on" ? now.port : null;
+      if (ready !== port) {
+        port = ready;
+        void this.refreshModels();
+      }
+      this.#notify({ what: "state" });
+    });
     void this.refreshModels();
+    if (this.settings.agents) void this.#startAgents();
+  }
+
+  /** The servers asked for models: the user's, then the agents' gateway while it runs. */
+  #servers(): Server[] {
+    const servers = [...this.settings.servers];
+    const a = this.shell.agents?.status();
+    if (a?.state === "on" && a.port) {
+      const baseUrl = agentsUrl(a.port);
+      if (!servers.some((s) => s.baseUrl === baseUrl))
+        servers.push({ name: AGENTS_SERVER, baseUrl, apiKey: "" });
+    }
+    return servers;
+  }
+
+  #startAgents() {
+    return this.shell.agents?.start({ tailnet: this.settings.agentsTailnet }).catch(() => {
+      /* the status says what went wrong */
+    });
+  }
+
+  /** The agents on or off, shared on the tailnet or not (Settings). */
+  async setAgents(patch: Record<string, unknown>) {
+    const host = this.shell.agents;
+    if (!host) throw new UserError("The agents run only in the desktop app");
+    const was = this.settings;
+    const on = typeof patch.on === "boolean" ? patch.on : was.agents;
+    const tailnet = typeof patch.tailnet === "boolean" ? patch.tailnet : was.agentsTailnet;
+    this.settings = { ...was, agents: on, agentsTailnet: tailnet };
+    this.#notify({ what: "state" });
+    await this.#save();
+    if (!on) await host.stop();
+    else if (!was.agents || tailnet !== was.agentsTailnet || host.status().state !== "on")
+      await this.#startAgents();
+  }
+
+  /** Downloads the agents' adapters, then starts the gateway if it's on (it needs them). */
+  async installAdapters() {
+    const host = this.shell.agents;
+    if (!host) throw new UserError("The agents run only in the desktop app");
+    await host.installAdapters();
+    if (this.settings.agents && host.status().state !== "on") {
+      await host.stop();
+      await this.#startAgents();
+    }
   }
 
   get #settingsFile() {
@@ -217,6 +279,8 @@ export class Core {
       modelsError: this.modelsError,
       chats: this.history.chats satisfies ChatInfo[],
       running: [...this.#running.keys()],
+      /** null where the agents can't run (the browser mode) */
+      agents: this.shell.agents?.status() ?? null,
     };
   }
 
@@ -311,7 +375,7 @@ export class Core {
   /** Lists every server's models, all at once: one that can't be reached leaves the others' models listed. */
   async refreshModels() {
     const listing = ++this.#listing;
-    const servers = this.settings.servers;
+    const servers = this.#servers();
     const lists = await Promise.allSettled(
       servers.map((s) => this.#gateway.models(s, AbortSignal.timeout(15_000))),
     );
@@ -330,7 +394,7 @@ export class Core {
 
   /** The server a model is on: the one picked with it, else the first that lists it, else the first. */
   #serverOf(model: string, address: string): Server {
-    const { servers } = this.settings;
+    const servers = this.#servers();
     const listed = this.models.find((m) => m.id === model)?.server;
     const server =
       servers.find((s) => s.baseUrl === address) ?? servers.find((s) => s.baseUrl === listed) ?? servers[0];
@@ -353,7 +417,12 @@ export class Core {
   /** Sends a request: into the chat [id], or a new chat. Returns the chat's id; the answer streams in. */
   send(id: string | null, text: string, attached: Attached = nothing()): { id: string } {
     if (!text.trim() && isEmpty(attached)) throw new UserError("Write something first");
-    if (!this.settings.servers.length) throw new UserError("Add a server in Settings first");
+    if (!this.#servers().length)
+      throw new UserError(
+        this.shell.agents
+          ? "Add a server in Settings first, or turn on the agents"
+          : "Add a server in Settings first",
+      );
     const chat: Chat = id
       ? this.#open(id)
       : { id: crypto.randomUUID(), task: "Chat", name: null, mailed: false, messages: [] };
@@ -382,6 +451,8 @@ export class Core {
 
   stop(id: string) {
     this.#running.get(id)?.abort();
+    // the agent may be holding a turn open for the tools' results: the gateway ends it now
+    if (this.#onAgents.delete(id)) void this.shell.agents?.cancel(id).catch(() => {});
   }
 
   /** The user's answer to a call waiting for an OK (its card's Allow or Decline). */
@@ -414,6 +485,8 @@ export class Core {
     try {
       picked = await this.#model();
       const { model, server } = picked;
+      if (server.name === AGENTS_SERVER && !this.settings.servers.includes(server))
+        this.#onAgents.add(chat.id);
       if (!this.models.find((m) => m.id === model && m.server === server.baseUrl)?.ready)
         this.#status.set(chat.id, "Starting the model (the first answer can take a while)…");
       this.#notify({ what: "chat", id: chat.id });
@@ -498,6 +571,7 @@ export class Core {
     } finally {
       if (stop.signal.aborted) mend(chat);
       this.#running.delete(chat.id);
+      this.#onAgents.delete(chat.id);
       this.#status.delete(chat.id);
       this.#keep(chat);
       this.#notify({ what: "chat", id: chat.id });

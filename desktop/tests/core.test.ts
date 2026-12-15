@@ -2,6 +2,7 @@ import { TMP, scratch } from "./_env.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
+import type { AgentsHost, AgentsStatus } from "../src/agents.ts";
 import { apiMessages, cleanTitle, Core, mend } from "../src/core.ts";
 import { History, message } from "../src/history.ts";
 import { readSettings } from "../src/settings.ts";
@@ -220,6 +221,8 @@ test("settings: a file from before the list (one address and key) reads as a lis
     instructions: "",
     theme: "auto",
     searxng: "",
+    agents: false,
+    agentsTailnet: false,
   });
   // the key as it is (no keyring then)
   writeFileSync(file, JSON.stringify({ ...old, apiKey: "plain" }));
@@ -495,4 +498,76 @@ test("tools: after a stop, half-written calls go and the others get a result, so
     ["a", "Done"],
     ["b", "Declined"],
   ]);
+});
+
+/** A stand-in for the shell's agents (src/agents.ts): "starts" the gateway as the fake server already running. */
+class FakeAgents implements AgentsHost {
+  started: { tailnet: boolean }[] = [];
+  cancelled: string[] = [];
+  #status: AgentsStatus = {
+    state: "off",
+    port: null,
+    tailnet: [],
+    agents: [{ id: "claude", name: "Claude Code", ready: true, why: null }],
+    adapters: { installed: true, installing: false, progress: null, versions: {} },
+    error: null,
+  };
+  #listeners: (() => void)[] = [];
+  #port: number;
+  constructor(port: number) {
+    this.#port = port;
+  }
+  #set(patch: Partial<AgentsStatus>) {
+    this.#status = { ...this.#status, ...patch };
+    for (const l of this.#listeners) l();
+  }
+  async start(o: { tailnet: boolean }) {
+    this.started.push(o);
+    this.#set({ state: "on", port: this.#port });
+  }
+  async stop() {
+    this.#set({ state: "off", port: null });
+  }
+  async installAdapters() {}
+  async cancel(conversation: string) {
+    this.cancelled.push(conversation);
+  }
+  status() {
+    return this.#status;
+  }
+  onChange(l: () => void) {
+    this.#listeners.push(l);
+  }
+}
+
+test("agents: turned on, the gateway's models are listed as this PC's and answer; Stop tells the gateway", async () => {
+  fake = await fakeServer({
+    models: [{ id: "claude" }],
+    words: Array.from({ length: 200 }, (_, i) => `w${i} `),
+    delay: 10,
+  });
+  const agents = new FakeAgents(Number(new URL(fake.url).port));
+  const c = new Core(scratch("agents"));
+  c.shell = { agents };
+  await c.init();
+  expect(c.state().agents?.state).toBe("off");
+  await c.setAgents({ on: true });
+  expect(agents.started).toEqual([{ tailnet: false }]);
+  await until(() => c.models.length > 0);
+  expect(c.models.map((m) => [m.id, m.where])).toEqual([["claude", "this PC"]]);
+  const { id } = c.send(null, "Hi");
+  await until(() => c.chat(id).messages[1]?.content.length > 0);
+  expect(fake.requests.at(-1)?.conversation).toBe(id);
+  c.stop(id);
+  await until(() => !c.chat(id).running);
+  expect(agents.cancelled).toEqual([id]);
+  // sharing on the tailnet restarts it with the tailnet; off, its models go
+  await c.setAgents({ tailnet: true });
+  expect(agents.started.at(-1)).toEqual({ tailnet: true });
+  await c.setAgents({ on: false });
+  await until(() => c.models.length === 0);
+  await expect(readSettings(join(TMP, "agents", "settings.json"))).resolves.toMatchObject({
+    agents: false,
+    agentsTailnet: true,
+  });
 });

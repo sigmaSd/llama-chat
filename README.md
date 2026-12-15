@@ -40,7 +40,8 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
 - **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you
   type `/` and pick it. Export a skill as a .zip to move it to another phone or share it.
 
-On a Linux computer, the desktop app (early: chats with the same files, attachments and web tools) is in
+On a Linux computer, the desktop app (early: chats with the same files, attachments, web tools, and Claude
+Code, Codex or opencode run from the computer) is in
 [desktop/](desktop/).
 
 ## Build

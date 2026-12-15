@@ -45,3 +45,6 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   it: a release scheme of its own (desktop tags beside the Android ones on the same GitHub releases, CI on
   Linux, Windows and macOS, release notes, electron-updater pointed at them); Windows and macOS packages are
   untested. Not on the desktop yet: files and notes, pages and artifacts, skills, voice, scheduled tasks.
+  The agents (acp-chat's gateway, built in 2026-12-15) use acp-chat from the ~/dev/acp-chat checkout
+  (`link:`): release acp-chat with the gateway, then depend on that exact version before a desktop release.
+  Not tried yet: the phone using the agents shared from the desktop.

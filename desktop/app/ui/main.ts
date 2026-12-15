@@ -33,11 +33,23 @@ interface State {
     instructions: string;
     theme: "auto" | "light" | "dark";
     searxng: string;
+    agents: boolean;
+    agentsTailnet: boolean;
   };
   models: Model[];
   modelsError: string | null;
   chats: { id: string; title: string; updated: number }[];
   running: string[];
+  /** The agents' gateway (src/agents.ts AgentsStatus); null in the browser mode. */
+  agents: Agents | null;
+}
+interface Agents {
+  state: "off" | "starting" | "on" | "failed";
+  port: number | null;
+  tailnet: string[];
+  agents: { id: string; name: string; ready: boolean; why: string | null }[];
+  adapters: { installed: boolean; installing: boolean; progress: string | null };
+  error: string | null;
 }
 interface Message {
   role: "User" | "Assistant" | "Tool";
@@ -165,8 +177,12 @@ async function loadState() {
   renderModels();
   renderSide();
   renderComposer();
-  if (!$("settings").hidden) return renderServers();
-  if (!state.settings.servers.length) openSettings();
+  if (!$("settings").hidden) {
+    renderAgents();
+    return renderServers();
+  }
+  // nothing to answer yet: Settings, to add a server or turn the agents on
+  if (!state.settings.servers.length && !state.settings.agents) openSettings();
 }
 
 /** A model's option in the picker: its server's address and its id (two servers may list the same model). */
@@ -493,6 +509,15 @@ function openSettings() {
     <p class="hint">Shown after its models: “Qwen4-35B-A3B · pc”. Empty: the host's name.</p>
     <div class="buttons"><button id="set-add">Add</button><button class="ghost" id="set-new" hidden>Cancel</button></div>
     <p class="hint" id="set-models"></p>
+    <section id="set-agents-box">
+      <h2>Agents</h2>
+      <label class="switch"><input type="checkbox" id="set-agents" /> Claude Code, Codex and opencode, from this computer</label>
+      <p class="hint">Llama Chat runs them while it's open, on your own subscriptions, with only Llama Chat's tools (their shell and files are off). They show up in the picker as “claude · this PC”.</p>
+      <p class="hint" id="set-agents-status"></p>
+      <div class="buttons" id="set-adapters-row" hidden><button id="set-adapters">Get the adapters</button></div>
+      <label class="switch"><input type="checkbox" id="set-agents-tailnet" /> Share them with my devices on my tailnet</label>
+      <p class="hint" id="set-agents-share">Your phone can then use them while Llama Chat is open here. Only devices signed in to your own Tailscale account get in.</p>
+    </section>
     <label for="set-instructions">Your instructions</label>
     <textarea id="set-instructions" dir="auto" placeholder="Anything the model should always know or do: your name, your language, how you like answers"></textarea>
     <label for="set-searxng">Web search</label>
@@ -507,6 +532,12 @@ function openSettings() {
   $<HTMLInputElement>("set-searxng").value = s.searxng;
   editServer(null);
   renderServers();
+  renderAgents();
+  $<HTMLInputElement>("set-agents").onchange = (e) =>
+    post("agents", { on: (e.target as HTMLInputElement).checked }).catch(fail);
+  $<HTMLInputElement>("set-agents-tailnet").onchange = (e) =>
+    post("agents", { tailnet: (e.target as HTMLInputElement).checked }).catch(fail);
+  $("set-adapters").onclick = () => post("agents-install").catch(fail);
   const close = () => {
     sheet.hidden = true;
     $("input").focus();
@@ -557,6 +588,40 @@ async function saveServer() {
   if (key) body.apiKey = key;
   await post("server-save", body);
   editServer(null);
+}
+
+/** The agents' part of the open Settings: the switches, which agents are ready, the adapters, where to reach them. */
+function renderAgents() {
+  if (!state || !$("set-agents-box")) return;
+  const a = state.agents;
+  $("set-agents-box").hidden = !a;
+  if (!a) return;
+  const { agents: on, agentsTailnet: shared } = state.settings;
+  $<HTMLInputElement>("set-agents").checked = on;
+  $<HTMLInputElement>("set-agents-tailnet").checked = shared;
+  $<HTMLInputElement>("set-agents-tailnet").disabled = !on;
+  const status = $("set-agents-status");
+  const lines: string[] = [];
+  if (a.adapters.installing) lines.push(`Getting the adapters… ${a.adapters.progress ?? ""}`);
+  else if (!a.adapters.installed)
+    lines.push("They need acp-chat's adapters first: about 80 MB, downloaded once.");
+  if (on && a.state === "starting") lines.push("Starting…");
+  if (on && a.state === "on")
+    lines.push(
+      a.agents.map((x) => (x.ready ? `${x.name}: ready` : `${x.name}: ${x.why ?? "not ready"}`)).join(" · "),
+    );
+  if (a.error) lines.push(a.error);
+  status.textContent = lines.join("\n");
+  status.classList.toggle("error", Boolean(a.error));
+  $("set-adapters-row").hidden = a.adapters.installed || a.adapters.installing;
+  const share = $("set-agents-share");
+  const where = a.tailnet[0];
+  share.textContent =
+    on && shared && a.state === "on" && where && a.port
+      ? `On your phone, add the server http://${where}:${a.port}/v1 (no key). Only devices signed in to your own Tailscale account get in.`
+      : shared && on && a.state === "on"
+        ? "Waiting for Tailscale: is it running on this computer?"
+        : "Your phone can then use them while Llama Chat is open here. Only devices signed in to your own Tailscale account get in.";
 }
 
 /** The servers in the open Settings, each with its number of models (or why it can't be reached). */

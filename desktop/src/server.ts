@@ -61,6 +61,9 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "tool-decide": (b) => core.decide(str(b.chat), str(b.call), b.yes === true),
     retry: (b) => core.retry(str(b.chat)),
     "chat-delete": (b) => core.deleteChat(str(b.chat)),
+    agents: (b) => core.setAgents(b),
+    // not awaited: the download takes a while, its progress comes with the state
+    "agents-install": () => void core.installAdapters().catch(() => {}),
   };
 }
 
