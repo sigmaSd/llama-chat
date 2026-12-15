@@ -48,3 +48,8 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   The agents (acp-chat's gateway, built in 2026-12-15) use acp-chat from the ~/dev/acp-chat checkout
   (`link:`): release acp-chat with the gateway, then depend on that exact version before a desktop release.
   Not tried yet: the phone using the agents shared from the desktop.
+- When the context fills up, the work stops: a 32k model read web pages on prayer time formulas for 9 minutes
+  and filled its context before writing anything (2026-12-15). Ideas, smallest first: past about 75% with
+  work left, the app tells the model to go on with `new_chat` and a brief (today it's for when the user asks);
+  past a few pages read in the main chat, it tells the model to hand the research to an `agent`; and old page
+  reads keep only their start as the chat goes on, not only once the server refuses it.
