@@ -40,3 +40,8 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
 - `read_notifications` brings in text anyone can send (SMS, mail previews, chat messages), like email does, but
   web tools don't ask first after it. Decide whether it should count as reading mail.
 - Snippets in search_email's list (the start of each mail's text), if the model reads too many mails to find one.
+- Desktop app (desktop/, built 2026-12-15): installed on the PC with `vp run install-app`, with chats,
+  several servers, attachments and the web, calculator, clipboard and open-link tools. Before people can get
+  it: a release scheme of its own (desktop tags beside the Android ones on the same GitHub releases, CI on
+  Linux, Windows and macOS, release notes, electron-updater pointed at them); Windows and macOS packages are
+  untested. Not on the desktop yet: files and notes, pages and artifacts, skills, voice, scheduled tasks.
