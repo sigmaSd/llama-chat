@@ -28,6 +28,8 @@ export interface FakeOptions {
   delay?: number;
   /** Called (in pieces) when the chat's last message is the user's, before any words; answered after the results. */
   toolCalls?: { name: string; arguments: string }[];
+  /** Call the tools on every request, even after their results and when offered none (a model that won't stop). */
+  stubborn?: boolean;
   /** Refuse tools as llama-server without --jinja does. */
   noTools?: boolean;
   /** What /v1/models lists (llamatop's: qwen not ready, gemma ready, whisper for speech). */
@@ -90,7 +92,7 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (x: unknown) => res.write(`data: ${JSON.stringify(x)}\n\n`);
       const messages = (body.messages ?? []) as { role: string }[];
-      if (o.toolCalls && "tools" in body && messages.at(-1)?.role === "user") {
+      if (o.toolCalls && (o.stubborn || ("tools" in body && messages.at(-1)?.role === "user"))) {
         for (const [index, c] of o.toolCalls.entries()) {
           const half = Math.floor(c.arguments.length / 2);
           send({

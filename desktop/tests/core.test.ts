@@ -392,6 +392,66 @@ test("tools: opening a link waits for the user's OK; declined, the model is told
   expect(opened).toEqual(["https://example.org/"]);
 });
 
+test("tools: a model that won't stop calling them gets 25 rounds; the calls of the last, offered no tools, don't run", async () => {
+  const copied: string[] = [];
+  const c = await coreWith(
+    "stubborn",
+    { stubborn: true, toolCalls: [{ name: "copy_text", arguments: '{"text":"again"}' }] },
+    { copy: (t) => copied.push(t) },
+  );
+  const { id } = c.send(null, "Copy it");
+  await until(() => !c.chat(id).running);
+  const asked = fake!.requests.filter((r) => r.path.endsWith("/chat/completions") && !r.oneShot);
+  expect(asked.length).toBe(25);
+  expect(asked.slice(0, -1).every((r) => "tools" in r.body)).toBe(true);
+  expect("tools" in asked[24].body).toBe(false);
+  expect(copied.length).toBe(24);
+  const chat = c.chat(id);
+  expect(chat.messages.at(-2)?.toolCalls.map((t) => t.state)).toEqual(["Declined"]);
+  expect(chat.messages.at(-1)).toMatchObject({
+    role: "Tool",
+    content: "Not run: no more tools for this request.",
+  });
+});
+
+test("tools: a stop while one waits for its OK declines it, and the calls after it neither run nor wait", async () => {
+  const opened: string[] = [];
+  const url = (u: string) => ({ name: "open_url", arguments: JSON.stringify({ url: u }) });
+  const c = await coreWith(
+    "stop-confirm",
+    { words: ["Fine."], toolCalls: [url("https://example.org/"), url("https://example.com/")] },
+    { openExternal: (u) => opened.push(u) },
+  );
+  const { id } = c.send(null, "Open both");
+  await until(() => c.chat(id).messages[1]?.toolCalls[0]?.state === "Confirm");
+  c.stop(id);
+  await until(() => !c.chat(id).running);
+  expect(opened).toEqual([]);
+  const chat = c.chat(id);
+  expect(chat.messages[1].toolCalls.map((t) => t.state)).toEqual(["Declined", "Declined"]);
+  expect(chat.messages.slice(2).map((m) => [m.role, m.content])).toEqual([
+    ["Tool", "The user declined."],
+    ["Tool", "Stopped by the user."],
+  ]);
+});
+
+test("history: a chat deleted while its answer is written stays deleted", async () => {
+  const c = await core(
+    "delete-running",
+    Array.from({ length: 100 }, (_, i) => `w${i} `),
+    10,
+  );
+  const { id } = c.send(null, "Count");
+  await until(() => c.chat(id).messages[1]?.content.length > 0);
+  c.deleteChat(id);
+  await until(() => !c.state().running.includes(id));
+  await new Promise((r) => setTimeout(r, 100));
+  expect(c.history.chats.some((x) => x.id === id)).toBe(false);
+  // as the next launch reads it
+  const read = new History(join(TMP, "delete-running", "chats"));
+  expect(read.chats.some((x) => x.id === id)).toBe(false);
+});
+
 test("tools: a server that refuses them is asked again without, and from then on", async () => {
   const c = await coreWith("no-tools", { words: ["Hi"], noTools: true });
   const { id } = c.send(null, "Hello");

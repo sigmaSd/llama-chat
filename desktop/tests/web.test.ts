@@ -45,3 +45,11 @@ test("calculate: the value, what was printed, errors, and a loop that never ends
   await expect(calculate("throw new RangeError('nope')")).rejects.toThrow("RangeError: nope");
   await expect(calculate("for (;;) {}")).rejects.toThrow("longer than 3 seconds");
 });
+
+test("calculate: a script that runs its full time doesn't hold the main thread", async () => {
+  let ticks = 0;
+  const tick = setInterval(() => ticks++, 100);
+  await expect(calculate("for (;;) {}")).rejects.toThrow("longer than 3 seconds");
+  clearInterval(tick);
+  expect(ticks).toBeGreaterThan(20);
+});

@@ -16,6 +16,10 @@ files:
   - package.json
   - "!**/node_modules/**"
 asar: true
+# the `calculate` tool's worker thread (src/calc.ts) and the chunks it loads (QuickJS): Node's worker threads
+# can't load a file inside the asar. All of dist/app, as the chunks' names change with each build (1 MB).
+asarUnpack:
+  - dist/app/**
 
 linux:
   target: [AppImage, deb, rpm]

@@ -159,6 +159,8 @@ export class Core {
   #gateway = new Gateway();
   /** Chats in memory: the ones opened or answering. */
   #chats = new Map<string, Chat>();
+  /** Chats deleted while their answer still ran: its end mustn't write them back. */
+  #deleted = new Set<string>();
   /** The answers being written, by chat: their stop. */
   #running = new Map<string, AbortController>();
   /** Calls waiting for the user's OK, by "<chat>/<call id>": their answer. */
@@ -362,7 +364,7 @@ export class Core {
     chat.messages.push(
       message("User", `${stamp()}\n${m.content}`, { images: m.images, shown: m.shown ?? m.content }),
     );
-    this.history.save(chat);
+    this.#keep(chat);
     this.#notify({ what: "state" });
     void this.#answer(chat);
     return { id: chat.id };
@@ -388,6 +390,7 @@ export class Core {
   }
 
   deleteChat(id: string) {
+    if (this.#running.has(id)) this.#deleted.add(id);
     this.stop(id);
     this.#chats.delete(id);
     this.history.delete(id);
@@ -406,13 +409,16 @@ export class Core {
     this.#status.set(chat.id, "Waiting for the server…");
     this.#notify({ what: "chat", id: chat.id });
     this.#notify({ what: "state" });
+    // the model and server stay the same for the whole answer and its title, whatever is picked meanwhile
+    let picked: { model: string; server: Server } | null = null;
     try {
-      const { model, server } = await this.#model();
+      picked = await this.#model();
+      const { model, server } = picked;
       if (!this.models.find((m) => m.id === model && m.server === server.baseUrl)?.ready)
         this.#status.set(chat.id, "Starting the model (the first answer can take a while)…");
       this.#notify({ what: "chat", id: chat.id });
       const thinking = this.settings.thinking.includes(model);
-      for (let round = 0; ; round++) {
+      for (let round = 0; round < MAX_ROUNDS; round++) {
         const last = round === MAX_ROUNDS - 1;
         if (round > 0) {
           if (last)
@@ -423,7 +429,7 @@ export class Core {
             );
           answer = message("Assistant");
           chat.messages.push(answer);
-          this.history.save(chat);
+          this.#keep(chat);
         }
         const messages = apiMessages(systemPrompt(this.settings.instructions), chat.messages.slice(0, -1));
         for await (const e of this.#gateway.stream(
@@ -458,9 +464,19 @@ export class Core {
         // Qwen answers start with a blank line after thinking
         answer.content = answer.content.trim();
         if (!answer.toolCalls.length) break;
+        if (last) {
+          // asked to answer without tools, it called some anyway: they don't run, and the answer ends here
+          for (const c of answer.toolCalls) {
+            c.state = "Declined";
+            c.result = "Not run: no more tools for this request.";
+            chat.messages.push(message("Tool", c.result, { toolCallId: c.id }));
+          }
+          break;
+        }
         for (const c of answer.toolCalls) c.state = "Waiting"; // they run one after another
         this.#notify({ what: "chat", id: chat.id });
         for (const call of answer.toolCalls) {
+          if (stop.signal.aborted) break; // the rest get "Stopped by the user." from mend()
           call.state = "Running";
           this.#notify({ what: "chat", id: chat.id });
           call.result = await runTool(call, {
@@ -473,7 +489,8 @@ export class Core {
           chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
           this.#notify({ what: "chat", id: chat.id });
         }
-        this.history.save(chat);
+        this.#keep(chat);
+        if (stop.signal.aborted) break;
       }
     } catch (e) {
       // stopped by the user: what was written stays, no error
@@ -482,11 +499,13 @@ export class Core {
       if (stop.signal.aborted) mend(chat);
       this.#running.delete(chat.id);
       this.#status.delete(chat.id);
-      this.history.save(chat);
+      this.#keep(chat);
       this.#notify({ what: "chat", id: chat.id });
       this.#notify({ what: "state" });
     }
-    if (!chat.name && answer.content && !answer.error) void this.#name(chat, answer.content);
+    if (picked && !chat.name && answer.content && !answer.error && !this.#deleted.has(chat.id))
+      void this.#name(chat, answer.content, picked);
+    this.#deleted.delete(chat.id);
   }
 
   /** Shows the call's Allow / Decline and waits for the user (a stop declines it). */
@@ -500,6 +519,7 @@ export class Core {
         done(yes);
       };
       const no = () => end(false);
+      if (signal.aborted) return no();
       this.#asking.set(key, end);
       signal.addEventListener("abort", no);
     });
@@ -509,14 +529,13 @@ export class Core {
    * Names the chat with the model. The chat goes in as quoted material: given as a conversation, the model
    * judges the answer ("The assistant's response appears to be…") instead of naming the topic. As on Android.
    */
-  async #name(chat: Chat, answer: string) {
+  async #name(chat: Chat, answer: string, { model, server }: { model: string; server: Server }) {
     const first = chat.messages.find((m) => m.role === "User");
     if (!first) return;
     const request = (first.shown ?? first.content).slice(0, 600);
     const ask = `Title this chat.\n\n<request>\n${request}\n</request>\n\n<start of the answer>\n${answer.slice(0, 300)}\n</start of the answer>`;
     try {
       let reply = "";
-      const { model, server } = await this.#model();
       const messages: ApiMessage[] = [
         { role: "system", content: NAMING },
         { role: "user", content: ask },
@@ -530,11 +549,16 @@ export class Core {
       const name = cleanTitle(reply);
       if (!name || !this.history.chats.some((c) => c.id === chat.id)) return;
       chat.name = name;
-      this.history.save(chat);
+      this.#keep(chat);
       this.#notify({ what: "state" });
     } catch {
       /* no title: the start of the request stands in */
     }
+  }
+
+  /** Saves the chat, unless it was deleted while its answer ran. */
+  #keep(chat: Chat) {
+    if (!this.#deleted.has(chat.id)) this.history.save(chat);
   }
 
   /** Stops every answer being written (quitting). */

@@ -1,59 +1,47 @@
-// The `calculate` tool: the model's JavaScript, for exact sums and dates instead of working them out in its
-// head (the Android app's Calc.kt). It runs in QuickJS compiled to WebAssembly, not in Node: nothing of this
-// computer is reachable from it (no files, no network, no process), its memory is capped, and it is stopped
-// after a few seconds (it runs on the main thread, so a loop that never ends must not hold the app).
+// The `calculate` tool: runs the model's JavaScript in QuickJS (calc-run.ts), in a worker thread of its own
+// (calc-worker.ts), so a script that runs its full 3 seconds doesn't hold the window and the server meanwhile.
+// QuickJS stops a script past its deadline itself; the thread is also ended from here a little later, in case
+// it doesn't.
 
-import {
-  newQuickJSWASMModuleFromVariant,
-  type QuickJSWASMModule,
-  shouldInterruptAfterDeadline,
-} from "quickjs-emscripten-core";
-import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
+import { Worker } from "node:worker_threads";
 
-let engine: Promise<QuickJSWASMModule> | undefined;
 const SECONDS = 3;
 
-// console.log lines collected; the last expression's value shown as JSON (strings as they are)
-const PRELUDE = `
-var __out = [];
-var __show = function (x) { if (typeof x === 'string') return x; try { var j = JSON.stringify(x); return j === undefined ? String(x) : j } catch (e) { return String(x) } };
-var console = { log: function () { __out.push(Array.prototype.map.call(arguments, __show).join(' ')) } };
-console.info = console.warn = console.error = console.log;
-`;
+/**
+ * The worker's file: beside this one when run as TypeScript (tests, `vp dev`); packed, calc-worker.mjs beside
+ * electron.mjs, outside the asar archive with the chunks it loads (builder.yml asarUnpack: a worker thread
+ * can't load from it).
+ */
+function workerFile(): URL {
+  const here = import.meta.url;
+  if (here.endsWith(".ts")) return new URL("./calc-worker.ts", here);
+  return new URL(new URL("./calc-worker.mjs", here).href.replace("/app.asar/", "/app.asar.unpacked/"));
+}
 
 /** Runs [code]: what it printed, then "→ value" (or the value alone). Throws what went wrong. */
-export async function calculate(code: string): Promise<string> {
-  const qjs = await (engine ??= newQuickJSWASMModuleFromVariant(variant));
-  const runtime = qjs.newRuntime();
-  runtime.setMemoryLimit(64 << 20);
-  runtime.setMaxStackSize(1 << 20);
-  runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + SECONDS * 1000));
-  const vm = runtime.newContext();
-  try {
-    vm.unwrapResult(vm.evalCode(PRELUDE)).dispose();
-    const result = vm.evalCode(code, "calculate.js");
-    const outHandle = vm.unwrapResult(vm.evalCode("JSON.stringify(__out)"));
-    const out = JSON.parse(vm.getString(outHandle)) as string[];
-    outHandle.dispose();
-    if (result.error) {
-      const e = vm.dump(result.error) as { name?: string; message?: string } | string;
-      result.error.dispose();
-      let why = typeof e === "string" ? e : `${e.name ?? "Error"}: ${e.message ?? ""}`;
-      if (/interrupted/i.test(why)) why = `it ran longer than ${SECONDS} seconds`;
-      throw new Error(why + (out.length ? `\nPrinted before:\n${out.join("\n")}` : ""));
-    }
-    vm.setProp(vm.global, "__value", result.value);
-    result.value.dispose();
-    const shown = vm.unwrapResult(vm.evalCode("__value === undefined ? null : __show(__value)"));
-    const value = vm.dump(shown) as string | null;
-    shown.dispose();
-    const lines = [...out, ...(value === null ? [] : [out.length ? `→ ${value}` : value])];
-    return (lines.join("\n") || "(no value: end with the expression to return, or console.log it)").slice(
-      0,
-      12_000,
+export function calculate(code: string): Promise<string> {
+  return new Promise((done, fail) => {
+    const worker = new Worker(workerFile());
+    const end = () => {
+      clearTimeout(timer);
+      void worker.terminate();
+    };
+    const timer = setTimeout(
+      () => {
+        end();
+        fail(new Error(`it ran longer than ${SECONDS} seconds`));
+      },
+      (SECONDS + 2) * 1000,
     );
-  } finally {
-    vm.dispose();
-    runtime.dispose();
-  }
+    worker.once("message", (m: { result?: string; error?: string }) => {
+      end();
+      if (m.error !== undefined) fail(new Error(m.error));
+      else done(m.result ?? "");
+    });
+    worker.once("error", (e) => {
+      end();
+      fail(e);
+    });
+    worker.postMessage({ code, seconds: SECONDS });
+  });
 }

@@ -291,8 +291,15 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 
+    /**
+     * The server and model of the answer being written, chosen at its first round: its other rounds and its title
+     * go to the same one, whatever is picked meanwhile.
+     */
+    private var target: Pair<Server, String>? = null
+
     /** Asks the model for a short name, once the first answer is in (chats kept in the history only). */
     private fun nameIt() {
+        val to = target
         if (!persist || name != null || unattended) return
         val request = messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content } ?: return
         val answer = lastAnswer?.content?.take(600) ?: return
@@ -305,6 +312,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     "You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.",
                     listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), thinking = false,
                     oneShot = true,
+                    to = to,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) }
                 // Markdown first, so "**Title:** Fajr times" loses its label too.
                 b.toString().replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
@@ -322,7 +330,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
         val watch = launch { watchStart(r, round) }
         try {
-            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id).collect { e ->
+            val to = target ?: Gateway.target().also { target = it }
+            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id, to = to).collect { e ->
                 watch.cancel()
                 r.status = null
                 take(r, round, e)
@@ -478,6 +487,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private fun answer() {
         mend()
         busy = true
+        target = null
         job = scope.launch {
             val me = coroutineContext[Job]
             var reply: Msg? = null

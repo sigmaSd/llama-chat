@@ -172,10 +172,17 @@ async function loadState() {
 /** A model's option in the picker: its server's address and its id (two servers may list the same model). */
 const optionValue = (server: string, id: string) => JSON.stringify([server, id]);
 
-/** The model picked, as the server lists it (undefined while it isn't listed). */
-const picked = () =>
-  state?.models.find((m) => m.id === state?.settings.model && m.server === state.settings.server) ??
-  state?.models.find((m) => m.id === state?.settings.model);
+/**
+ * The model picked, as its server lists it (undefined while it isn't listed). Another server's model of the
+ * same name stands in only when the picked server is gone from Settings, as the core does (#serverOf).
+ */
+const picked = () => {
+  if (!state) return undefined;
+  const { model, server, servers } = state.settings;
+  const exact = state.models.find((m) => m.id === model && m.server === server);
+  if (exact || servers.some((s) => s.baseUrl === server)) return exact;
+  return state.models.find((m) => m.id === model);
+};
 
 function renderModels() {
   if (!state) return;
@@ -191,7 +198,7 @@ function renderModels() {
     const where = settings.servers.find((x) => x.baseUrl === settings.server)?.name;
     options.unshift({
       value: optionValue(settings.server, settings.model),
-      text: where ? `${settings.model} · ${where}` : settings.model,
+      text: `${where ? `${settings.model} · ${where}` : settings.model} (not listed now)`,
     });
   }
   select.replaceChildren(

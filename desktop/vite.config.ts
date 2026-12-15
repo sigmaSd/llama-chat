@@ -45,7 +45,8 @@ export default defineConfig({
     testTimeout: 20_000, // the gateway tests start a fake OpenAI-compatible server
   },
   pack: {
-    entry: { electron: "shell/electron/main.ts" },
+    // calc-worker: the `calculate` tool's worker thread (src/calc.ts), a file of its own
+    entry: { electron: "shell/electron/main.ts", "calc-worker": "src/calc-worker.ts" },
     outDir: "dist/app",
     format: "esm",
     platform: "node",
