@@ -304,6 +304,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 Gateway.stream(
                     "You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.",
                     listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), thinking = false,
+                    oneShot = true,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) }
                 // Markdown first, so "**Title:** Fajr times" loses its label too.
                 b.toString().replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
@@ -321,7 +322,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
         val watch = launch { watchStart(r, round) }
         try {
-            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null).collect { e ->
+            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id).collect { e ->
                 watch.cancel()
                 r.status = null
                 take(r, round, e)

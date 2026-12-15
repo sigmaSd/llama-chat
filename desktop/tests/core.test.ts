@@ -45,6 +45,12 @@ test("core: a request gets its answer streamed, saved, and the chat a title from
     unknown
   >;
   expect(file).toMatchObject({ id, task: "Chat", name: "Fajr times", mailed: false });
+  // the chat's id with its request, the title asked on its own (acp-chat's gateway keeps sessions by them)
+  const asked = fake!.requests.filter((r) => r.path.endsWith("/chat/completions"));
+  expect(asked.map((r) => [r.conversation, r.oneShot])).toEqual([
+    [id, undefined],
+    [undefined, "1"],
+  ]);
 });
 
 test("core: the transcribe model is not offered for chat", async () => {

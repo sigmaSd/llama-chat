@@ -1,7 +1,9 @@
 // The OpenAI-compatible server the chats go to: llamatop's gateway, llama-server, Ollama, vLLM, a hosted API…
 // Lists its models and streams chat completions (server-sent events). The desktop twin of the Android app's
 // Gateway.kt: the same requests, the same llamatop extras (a model's meta.ready, meta.n_ctx, meta.kind), the
-// same fallback for servers that refuse `chat_template_kwargs`.
+// same fallback for servers that refuse `chat_template_kwargs`. Each request says which chat it belongs to
+// (`x-conversation`) or that it stands alone (`x-one-shot`: a title): acp-chat's gateway keeps an agent's
+// session per chat by them, other servers ignore them.
 
 /** A model the server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. */
 export interface Model {
@@ -116,18 +118,32 @@ export class Gateway {
    */
   async *stream(
     e: Endpoint,
-    request: { model: string; messages: ApiMessage[]; thinking: boolean; tools?: unknown[] },
+    request: {
+      model: string;
+      messages: ApiMessage[];
+      thinking: boolean;
+      tools?: unknown[];
+      /** The chat's id (x-conversation). */
+      conversation?: string;
+      /** A request on its own, outside any chat (x-one-shot): a chat's title. */
+      oneShot?: boolean;
+    },
     signal?: AbortSignal,
   ): AsyncGenerator<Event> {
     const body: Record<string, unknown> = { model: request.model, stream: true, messages: request.messages };
     if (!this.#noTemplateKwargs.has(e.baseUrl))
       body.chat_template_kwargs = { enable_thinking: request.thinking };
     if (request.tools?.length) body.tools = request.tools;
+    const sent = {
+      ...headers(e),
+      ...(request.conversation ? { "x-conversation": request.conversation } : {}),
+      ...(request.oneShot ? { "x-one-shot": "1" } : {}),
+    };
     const send = async () => {
       try {
         return await fetch(url(e, "/chat/completions"), {
           method: "POST",
-          headers: headers(e),
+          headers: sent,
           body: JSON.stringify(body),
           signal,
         });

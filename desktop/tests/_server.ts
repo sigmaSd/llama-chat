@@ -6,7 +6,14 @@ import { createServer, type IncomingMessage } from "node:http";
 
 export interface Fake {
   url: string;
-  requests: { path: string; auth: string; body: Record<string, unknown> }[];
+  /** `conversation`, `oneShot`: the x-conversation and x-one-shot headers (acp-chat's gateway reads them). */
+  requests: {
+    path: string;
+    auth: string;
+    body: Record<string, unknown>;
+    conversation?: string;
+    oneShot?: string;
+  }[];
   close: () => void;
 }
 
@@ -35,7 +42,17 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
       const text = await read(req);
       const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
       const auth = req.headers.authorization ?? "";
-      requests.push({ path: req.url ?? "", auth, body });
+      const header = (name: string) => {
+        const value = req.headers[name];
+        return typeof value === "string" ? value : undefined;
+      };
+      requests.push({
+        path: req.url ?? "",
+        auth,
+        body,
+        conversation: header("x-conversation"),
+        oneShot: header("x-one-shot"),
+      });
       if (o.key && auth !== `Bearer ${o.key}`) {
         res.writeHead(401, { "content-type": "application/json" });
         return res.end(JSON.stringify({ error: { message: "Invalid API key" } }));

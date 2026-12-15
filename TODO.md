@@ -32,9 +32,8 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   "Claude · pc"). For acp-chat's gateway (Claude Code, Codex, opencode on the PC's subscriptions, its own server
   on port 9932 beside llamatop's 9931: ../acp-chat/docs/plans/gateway.md), and for a second PC. Once llamatop
   and the gateway let the user's own devices in without a key, a server needs only its address (the phone
-  can't list tailnet devices itself: no `tailscale` command on Android).
-  For the gateway, each request also sends the chat's id (`x-conversation: Conversation.id`, one line in
-  Gateway.kt) so the agent's session follows the chat.
+  can't list tailnet devices itself: no `tailscale` command on Android). Requests already send the chat's id
+  (`x-conversation`) and mark titles and pages' `ask` as `x-one-shot`, in both apps.
 - Gmail: tried on the phone with a real account (Connect, search_email, read_email, a PDF attachment and its
   text, a web search after reading mail waiting for a tap). Not tried yet: draft_email, a scheduled run that
   reads mail, an agent or new_chat carrying the rule on.

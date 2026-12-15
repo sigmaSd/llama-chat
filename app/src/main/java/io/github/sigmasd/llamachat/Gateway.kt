@@ -128,8 +128,19 @@ object Gateway {
         return m
     }
 
-    /** Streams a chat completion (server-sent events). Cancelling the collector cancels the request. */
-    fun stream(system: String, messages: List<Msg>, thinking: Boolean, tools: JSONArray? = null): Flow<Event> = flow {
+    /**
+     * Streams a chat completion (server-sent events). Cancelling the collector cancels the request. [conversation]
+     * (the chat's id) or [oneShot] (a request outside any chat: a title, a page's `ask`) go as the x-conversation
+     * and x-one-shot headers: acp-chat's gateway keeps an agent's session per chat by them, other servers ignore them.
+     */
+    fun stream(
+        system: String,
+        messages: List<Msg>,
+        thinking: Boolean,
+        tools: JSONArray? = null,
+        conversation: String? = null,
+        oneShot: Boolean = false,
+    ): Flow<Event> = flow {
         val s = Prefs.current
         val body = JSONObject()
             .put("model", model())
@@ -145,6 +156,8 @@ object Gateway {
         stoppable {
             fun send() = call(
                 request(s, "/chat/completions")
+                    .apply { if (conversation != null) header("x-conversation", conversation) }
+                    .apply { if (oneShot) header("x-one-shot", "1") }
                     .post(body.toString().toRequestBody("application/json".toMediaType()))
                     .build(),
             )

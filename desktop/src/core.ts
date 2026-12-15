@@ -272,7 +272,7 @@ export class Core {
       const thinking = this.settings.thinking.includes(model);
       for await (const e of this.#gateway.stream(
         this.#endpoint,
-        { model, messages, thinking },
+        { model, messages, thinking, conversation: chat.id },
         stop.signal,
       )) {
         if (e.type === "text") {
@@ -313,7 +313,7 @@ export class Core {
       ];
       for await (const e of this.#gateway.stream(
         this.#endpoint,
-        { model, messages, thinking: false },
+        { model, messages, thinking: false, oneShot: true },
         AbortSignal.timeout(60_000),
       ))
         if (e.type === "text") reply += e.content ?? "";
