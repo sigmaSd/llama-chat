@@ -66,6 +66,8 @@ class ArtifactActivity : ComponentActivity() {
     private var asking by mutableStateOf<Asking?>(null)
     /** The page asked for the microphone: the answer is no (null), once (false), or always (true). */
     private var askingMic by mutableStateOf<CompletableDeferred<Boolean?>?>(null)
+    /** The page asked to wake on a schedule: when (as said), and the answer. */
+    private var askingWake by mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null)
     private val oneAtATime = Mutex()
     private var permission: CompletableDeferred<Boolean>? = null
     private val permit = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permission?.complete(it) }
@@ -96,6 +98,28 @@ class ArtifactActivity : ComponentActivity() {
             }
             if (p != null && !permitted(p.first) && p.second) return null
             this@ArtifactActivity
+        }
+
+        /**
+         * Asks once: after a yes, a new time is just taken; after a no (or the menu's switch turned off),
+         * the page gets false without asking again, until the switch is turned on.
+         */
+        override suspend fun wake(days: Set<Int>, hour: Int, minute: Int): Boolean = oneAtATime.withLock {
+            val old = Schedules.wakeOf(id)
+            if (old != null && !old.enabled) return false
+            if (old == null) {
+                val d = CompletableDeferred<Boolean>()
+                askingWake = wakeText(days, hour, minute) to d
+                val yes = try {
+                    d.await()
+                } finally {
+                    askingWake = null
+                }
+                Schedules.put(Schedule("page-$id", "", hour, minute, days, enabled = yes, artifact = id))
+                return yes
+            }
+            if (old.days != days || old.hour != hour || old.minute != minute) Schedules.put(old.copy(hour = hour, minute = minute, days = days))
+            true
         }
 
         override fun notify(title: String, text: String) {
@@ -147,7 +171,7 @@ class ArtifactActivity : ComponentActivity() {
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         w.settings.mediaPlaybackRequiresUserGesture = false
-        bridge = Files.Bridge({ true }, host).also { it.web = w }
+        bridge = Files.Bridge({ true }, host, a.id).also { it.web = w }
         w.addJavascriptInterface(bridge!!, "llamachatNative")
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -181,7 +205,7 @@ class ArtifactActivity : ComponentActivity() {
         }
         frame.addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
-        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask(); AskMic() } } })
+        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask(); AskMic(); AskWake() } } })
         web = w
         if (savedInstanceState == null || w.restoreState(savedInstanceState) == null) w.loadUrl(Artifacts.url(a))
         onBackPressedDispatcher.addCallback(this) {
@@ -229,6 +253,24 @@ class ArtifactActivity : ComponentActivity() {
             },
             confirmButton = { TextButton(onClick = { d.complete(always) }) { Text("Allow") } },
             dismissButton = { TextButton(onClick = { d.complete(null) }) { Text("Don't allow") } },
+        )
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun AskWake() {
+        val (time, d) = askingWake ?: return
+        AlertDialog(
+            onDismissRequest = { d.complete(false) },
+            title = { Text("Wake up $time?") },
+            text = {
+                Text(
+                    "“${Artifacts.get(id)?.name.orEmpty()}” wants to run by itself $time, without opening, to plan its reminders.\n\n" +
+                        "While it runs hidden it can only set and clear its own reminders, show notifications, and use its files. " +
+                        "You can turn it off in its menu on the Artifacts screen.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { d.complete(true) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { d.complete(false) }) { Text("Don't allow") } },
         )
     }
 
@@ -294,6 +336,17 @@ function of(e){if(!e)return null;var s=getComputedStyle(e);
 var c=s.backgroundColor;if(c&&c!=='transparent'&&!/rgba\(.*,\s*0\)$/.test(c))return [c,c];
 var g=(s.backgroundImage||'').match(/rgba?\([^)]*\)/g);return g?[g[0],g[g.length-1]]:null}
 return JSON.stringify(of(document.body)||of(document.documentElement)||[])})()"""
+
+/** "every Sunday at 01:00", "every day at 06:00", "on Mon Thu at 18:30". */
+fun wakeText(days: Set<Int>, hour: Int, minute: Int): String {
+    val at = "at %02d:%02d".format(hour, minute)
+    val names = java.time.DayOfWeek.entries
+    return when {
+        days.isEmpty() || days.size == 7 -> "every day $at"
+        days.size == 1 -> "every " + names[days.first() - 1].getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH) + " $at"
+        else -> "on " + days.sorted().joinToString(" ") { names[it - 1].getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) } + " $at"
+    }
+}
 
 /** What [Artifacts.allow] keeps for a page that may record without asking. */
 private const val MICROPHONE = "microphone"

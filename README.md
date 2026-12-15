@@ -35,6 +35,7 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
   small app) that it opens on your screen.
 - **Artifacts**: a small app the model made can be kept. It opens full screen, can go on your home screen,
   keeps its data, can ask your model things, and can use its tools (reminders, notifications, the calendar…).
+  It can also wake by itself on a schedule to plan its own reminders, like prayer times for the week ahead.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
 - **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you

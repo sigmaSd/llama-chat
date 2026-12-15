@@ -279,7 +279,7 @@ private fun SchedulesSection(askNotifications: () -> Unit) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.outline,
     )
-    Schedules.list.forEach { s ->
+    Schedules.list.filter { !it.isPage }.forEach { s ->
         Column(
             Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),

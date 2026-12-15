@@ -57,6 +57,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
     val pin = rememberPin()
     var deleting by remember { mutableStateOf<Artifact?>(null) }
     var allowedOf by remember { mutableStateOf<String?>(null) }
+    var runsOf by remember { mutableStateOf<String?>(null) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -91,7 +92,8 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(a.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Version ${a.version}" + (if (a.version < a.latest) " of ${a.latest}" else "") + " · ${date.format(Date(a.updated))}",
+                            "Version ${a.version}" + (if (a.version < a.latest) " of ${a.latest}" else "") + " · ${date.format(Date(a.updated))}" +
+                                (Schedules.wakeOf(a.id)?.takeIf { it.enabled }?.let { " · wakes " + wakeText(it.days, it.hour, it.minute) } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline,
                         )
@@ -112,6 +114,22 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                             if (a.allowed.isNotEmpty()) {
                                 DropdownMenuItem(text = { Text("Allowed without asking") }, onClick = { menu = false; allowedOf = a.id })
                             }
+                            Schedules.wakeOf(a.id)?.let { w ->
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text("Wakes up")
+                                            Text(wakeText(w.days, w.hour, w.minute), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                                        }
+                                    },
+                                    trailingIcon = { Checkbox(checked = w.enabled, onCheckedChange = null) },
+                                    onClick = { menu = false; Schedules.put(w.copy(enabled = !w.enabled)) },
+                                )
+                                DropdownMenuItem(text = { Text("Run now") }, onClick = { menu = false; Schedules.runHere(w.id); runsOf = a.id })
+                                DropdownMenuItem(text = { Text("Last runs") }, onClick = { menu = false; runsOf = a.id })
+                                HorizontalDivider()
+                            }
                             val versions = Artifacts.versions(a).filter { it != a.version }
                             if (versions.isNotEmpty()) {
                                 HorizontalDivider()
@@ -130,6 +148,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
             }
         }
     }
+    runsOf?.let(Artifacts::get)?.let { a -> Runs(a) { runsOf = null } }
     allowedOf?.let(Artifacts::get)?.let { a ->
         AlertDialog(
             onDismissRequest = { allowedOf = null },
@@ -160,6 +179,33 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
 }
 
 /** The example that comes with the app, to add: an artifact that asks the model. */
+/** The page's last runs on its schedule: when, how long, and what it did (or why it failed). */
+@Composable
+private fun Runs(a: Artifact, close: () -> Unit) {
+    val f = remember { SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("“${a.name}” · last runs") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (a.id in PageRuns.running) Text("Running now…", color = MaterialTheme.colorScheme.primary)
+                if (a.runs.isEmpty() && a.id !in PageRuns.running) Text("It hasn't run by itself yet.", color = MaterialTheme.colorScheme.outline)
+                a.runs.forEach { r ->
+                    Column {
+                        Text(
+                            (if (r.ok) "✓ " else "! ") + f.format(Date(r.at)) + " · " + (if (r.ms < 1000) "${r.ms} ms" else "%.1f s".format(r.ms / 1000.0)),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (r.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                        )
+                        Text(r.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Close") } },
+    )
+}
+
 @Composable
 private fun Example() {
     val context = LocalContext.current

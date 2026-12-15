@@ -42,10 +42,14 @@ data class Schedule(
     val lastRun: Long = 0,
     /** Once a month on this day (1 to 28) instead of on [days]; 0 for not monthly. */
     val monthDay: Int = 0,
+    /** An artifact's id: its page runs hidden ([PageRuns]) instead of a prompt; empty for a prompt. */
+    val artifact: String = "",
 ) {
-    /** The request's start, cut at a word. */
+    val isPage get() = artifact.isNotEmpty()
+
+    /** The request's start, cut at a word (a page's: its name). */
     val title: String
-        get() = prompt.lineSequence().first().let { if (it.length <= 60) it else it.take(60).substringBeforeLast(' ').trimEnd(',', '.', ';', ':') + "…" }
+        get() = if (isPage) Artifacts.get(artifact)?.name ?: "A page" else prompt.lineSequence().first().let { if (it.length <= 60) it else it.take(60).substringBeforeLast(' ').trimEnd(',', '.', ';', ':') + "…" }
 
     /** "Every day at 07:00", "Mon Fri at 18:30". */
     val whenText: String
@@ -66,11 +70,21 @@ data class Schedule(
     /** Today's time if it has passed without a run (the phone was off, or Android didn't let it run). */
     fun missed(now: LocalDateTime = LocalDateTime.now()): Boolean {
         if (!enabled) return false
+        // A page plans days ahead: its last time, whenever it was in the past week, still runs.
+        if (isPage) return lastRun < previous(now).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         // A monthly run still counts for a week (it prepares the month); a daily one for its day.
         val due = if (monthDay > 0) due(now).takeIf { !now.isAfter(it.plusDays(7)) } ?: return false
         else if (days.isNotEmpty() && now.dayOfWeek.value !in days) return false
         else now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
         return !due.isAfter(now) && lastRun < due.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    /** The last time it was due, up to now (a week back at most, for a page). */
+    private fun previous(now: LocalDateTime): LocalDateTime {
+        var t = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+        if (t.isAfter(now)) t = t.minusDays(1)
+        repeat(7) { if (days.isEmpty() || t.dayOfWeek.value in days) return t; t = t.minusDays(1) }
+        return t
     }
 
     /** This month's time, for a monthly task. */
@@ -90,6 +104,8 @@ data class Reminder(
     val alarm: Boolean = false,
     /** The label of the batch it was set in ("Fajr, December"), shown as one group; empty for none. */
     val group: String = "",
+    /** The artifact whose page set it (its own, which it replaces), or empty. */
+    val page: String = "",
 )
 
 val DAY_NAMES = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -117,13 +133,13 @@ object Schedules {
                 for (i in 0 until a.length()) {
                     val s = a.getJSONObject(i)
                     val d = s.optJSONArray("days") ?: JSONArray()
-                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()), s.optInt("monthDay"))
+                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()), s.optInt("monthDay"), s.optString("artifact"))
                 }
             }
             j.optJSONArray("reminders")?.let { a ->
                 for (i in 0 until a.length()) {
                     val r = a.getJSONObject(i)
-                    reminders += Reminder(r.getString("id"), r.getString("text"), r.getLong("at"), r.optBoolean("alarm"), r.optString("group"))
+                    reminders += Reminder(r.getString("id"), r.getString("text"), r.getLong("at"), r.optBoolean("alarm"), r.optString("group"), r.optString("page"))
                 }
             }
         } catch (_: Exception) {
@@ -150,10 +166,10 @@ object Schedules {
         val j = JSONObject()
             .put("schedules", JSONArray().apply {
                 list.forEach { s ->
-                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay))
+                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay).put("artifact", s.artifact))
                 }
             })
-            .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm).put("group", it.group)) } })
+            .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm).put("group", it.group).put("page", it.page)) } })
         val tmp = File(file.path + ".tmp")
         tmp.writeText(j.toString())
         tmp.renameTo(file)
@@ -183,6 +199,12 @@ object Schedules {
      * run stopped halfway leaves no chat (the next try makes its own) and throws the cancellation on.
      */
     suspend fun execute(s: Schedule) {
+        if (s.isPage) {
+            val a = Artifacts.get(s.artifact) ?: return remove(s.id)
+            PageRuns.run(app, a)
+            ranToTheEnd(s.id)
+            return
+        }
         val c = Conversation(Task.Chat).apply {
             persist = true
             unattended = true
@@ -211,8 +233,33 @@ object Schedules {
     /** Run now, pressed in the app: it runs here, kept going by the answering notification like any chat. */
     fun runHere(id: String) {
         val s = list.firstOrNull { it.id == id } ?: return
-        if (id in live) return
+        if (id in live || s.artifact in PageRuns.running) return
         scope.launch { execute(s) }
+    }
+
+    /** The schedule that wakes an artifact's page, if it asked for one. */
+    fun wakeOf(artifact: String) = list.firstOrNull { it.artifact == artifact }
+
+    /**
+     * Replaces the reminders an artifact's page set with [list] (text, time, rings), shown as a group with
+     * the artifact's [name]. Times past are left out; the alarms are set in one go.
+     */
+    fun setPageReminders(page: String, name: String, list: List<Triple<String, Long, Boolean>>): Int {
+        val now = System.currentTimeMillis()
+        reminders.filter { it.page == page }.forEach { alarms().cancel(pending(Alarms.ACTION_REMIND, it.id)) }
+        reminders.removeAll { it.page == page }
+        val added = list.filter { it.second > now }.sortedBy { it.second }
+            .map { (text, at, ring) -> Reminder(java.util.UUID.randomUUID().toString(), text, at, ring, name, page) }
+        reminders += added
+        persist()
+        added.forEach(::arm)
+        return added.size
+    }
+
+    /** An artifact was deleted: its wake and its reminders go with it. */
+    fun forgetPage(page: String) {
+        wakeOf(page)?.let { remove(it.id) }
+        setPageReminders(page, "", emptyList())
     }
 
     /** Android stopped a run: try again in a couple of minutes, a few times. */
@@ -294,8 +341,10 @@ object Schedules {
         val js = app.getSystemService(JobScheduler::class.java)
         val jobId = id.hashCode()
         if (id in live || js.getPendingJob(jobId) != null) return // already waiting or running
+        val page = list.firstOrNull { it.id == id }?.isPage == true
         fun job(expedited: Boolean) = JobInfo.Builder(jobId, ComponentName(app, ScheduledRun::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            // A page plans on the phone: it doesn't wait for a network (the model does).
+            .setRequiredNetworkType(if (page) JobInfo.NETWORK_TYPE_NONE else JobInfo.NETWORK_TYPE_ANY)
             .setExtras(PersistableBundle().apply { putString("id", id); putInt("tries", tries) })
             .apply { if (expedited && Build.VERSION.SDK_INT >= 31) setExpedited(true) }
             .build()
@@ -306,7 +355,9 @@ object Schedules {
     internal fun ran(id: String) = list.firstOrNull { it.id == id }?.let(::arm)
 
     fun fire(r: Reminder) {
-        if (r.alarm) ring(r) else notify(CHANNEL_REMINDERS, r.id.hashCode(), "Reminder", r.text, Intent(app, MainActivity::class.java))
+        val page = r.page.takeIf { it.isNotEmpty() }?.let(Artifacts::get)
+        if (r.alarm) ring(r) else if (page != null) notify(CHANNEL_REMINDERS, r.id.hashCode(), page.name, r.text, Artifacts.intent(app, page))
+        else notify(CHANNEL_REMINDERS, r.id.hashCode(), "Reminder", r.text, Intent(app, MainActivity::class.java))
         reminders.removeAll { it.id == r.id }
         persist()
     }
