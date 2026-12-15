@@ -1,17 +1,26 @@
-// The settings, in <data>/settings.json. The API key is kept encrypted when the shell can (Electron's
-// safeStorage: the system keyring), the way the Android app keeps it in the Android Keystore; without one
-// (tests, the browser mode) it is written as it is.
+// The settings, in <data>/settings.json. The servers' API keys are kept encrypted when the shell can
+// (Electron's safeStorage: the system keyring), the way the Android app keeps them in the Android Keystore;
+// without one (tests, the browser mode) they are written as they are.
 
 import { readFileSync, writeFileSync } from "node:fs";
 
 export type Theme = "auto" | "light" | "dark";
 
-export interface Settings {
-  /** The server, with its /v1 (llamatop's gateway: http://<pc>.<tailnet>.ts.net:9931/v1). */
+/** A server the models come from: llamatop's gateway, acp-chat's gateway, llama-server… */
+export interface Server {
+  /** Where it runs, shown after each of its models ("Qwen4-35B-A3B · pc"): the host's name unless given one. */
+  name: string;
+  /** Its address, with its /v1 (llamatop's gateway: http://<pc>.<tailnet>.ts.net:9931/v1). Tells servers apart. */
   baseUrl: string;
   apiKey: string;
+}
+
+export interface Settings {
+  servers: Server[];
   /** The model requests go to; empty until one is picked (or the first one listed is taken). */
   model: string;
+  /** The address of the server [model] is on (two servers may list the same model). */
+  server: string;
   /** The models whose answers start with thinking on: the Thinking switch is remembered for each model. */
   thinking: string[];
   /** The user's own instructions, put on top of the system prompt. */
@@ -20,21 +29,48 @@ export interface Settings {
 }
 
 export const defaults: Settings = {
-  baseUrl: "",
-  apiKey: "",
+  servers: [],
   model: "",
+  server: "",
   thinking: [],
   instructions: "",
   theme: "auto",
 };
 
-/** Encrypts and decrypts the key (the shell's safeStorage); absent, the key is stored as it is. */
+/** A server's name from its address: the host's first label ("my-pc.tailnet.ts.net" → "my-pc"), an IP whole. */
+export function serverName(baseUrl: string): string {
+  const host = baseUrl
+    .trim()
+    .replace(/^\w+:\/\//, "")
+    .split(/[/?#]/)[0]
+    .replace(/:\d+$/, "");
+  if (!host) return "server";
+  if (/^[\d.]+$/.test(host) || host.startsWith("[")) return host;
+  return host.split(".")[0];
+}
+
+/** Encrypts and decrypts the keys (the shell's safeStorage); absent, the keys are stored as they are. */
 export interface Protect {
   encrypt(text: string): Promise<string>;
   decrypt(text: string): Promise<string>;
 }
 
-/** The settings from the file, cleaned: anything missing or of the wrong type gets its default. */
+/** A key as stored: `apiKeyProtected` (encrypted) or `apiKey`. A keyring that changed gives "": asked again. */
+async function readKey(raw: Record<string, unknown>, protect?: Protect): Promise<string> {
+  if (typeof raw.apiKeyProtected === "string" && protect) {
+    try {
+      return await protect.decrypt(raw.apiKeyProtected);
+    } catch {
+      return "";
+    }
+  }
+  return typeof raw.apiKey === "string" ? raw.apiKey : "";
+}
+
+/**
+ * The settings from the file, cleaned: anything missing or of the wrong type gets its default. A file from
+ * before the list (one `baseUrl` and its key) gives a list of one.
+ */
 export async function readSettings(file: string, protect?: Protect): Promise<Settings> {
   let raw: Record<string, unknown> = {};
   try {
@@ -42,21 +78,25 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
   } catch {
     /* first start */
   }
-  const str = (k: keyof Settings) =>
-    typeof raw[k] === "string" ? (raw[k] as string) : (defaults[k] as string);
-  let apiKey = str("apiKey");
-  if (typeof raw.apiKeyProtected === "string" && protect) {
-    try {
-      apiKey = await protect.decrypt(raw.apiKeyProtected);
-    } catch {
-      apiKey = ""; // the keyring changed: asked again in Settings
-    }
+  const str = (k: string) => (typeof raw[k] === "string" ? (raw[k] as string) : "");
+  const listed = Array.isArray(raw.servers)
+    ? raw.servers.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null)
+    : str("baseUrl")
+      ? [raw]
+      : [];
+  const servers: Server[] = [];
+  for (const x of listed) {
+    const baseUrl = typeof x.baseUrl === "string" ? x.baseUrl.trim() : "";
+    if (!baseUrl || servers.some((s) => s.baseUrl === baseUrl)) continue;
+    const name = typeof x.name === "string" && x.name.trim() ? x.name.trim() : serverName(baseUrl);
+    servers.push({ name, baseUrl, apiKey: await readKey(x, protect) });
   }
   const theme = raw.theme === "light" || raw.theme === "dark" ? raw.theme : "auto";
   return {
-    baseUrl: str("baseUrl"),
-    apiKey,
+    servers,
     model: str("model"),
+    // an old file's model is on its one server
+    server: str("server") || (str("model") && servers.length === 1 ? servers[0].baseUrl : ""),
     thinking: Array.isArray(raw.thinking) ? raw.thinking.map(String) : [],
     instructions: str("instructions"),
     theme,
@@ -64,7 +104,10 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
 }
 
 export async function writeSettings(file: string, s: Settings, protect?: Protect) {
-  const { apiKey, ...rest } = s;
-  const out = protect && apiKey ? { ...rest, apiKeyProtected: await protect.encrypt(apiKey) } : s;
-  writeFileSync(file, JSON.stringify(out, null, 2));
+  const servers = await Promise.all(
+    s.servers.map(async ({ apiKey, ...rest }) =>
+      protect && apiKey ? { ...rest, apiKeyProtected: await protect.encrypt(apiKey) } : { ...rest, apiKey },
+    ),
+  );
+  writeFileSync(file, JSON.stringify({ ...s, servers }, null, 2));
 }

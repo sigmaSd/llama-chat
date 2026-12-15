@@ -51,6 +51,8 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
   return {
     settings: (b) => core.setSettings(b),
     models: () => core.refreshModels(),
+    "server-save": (b) => core.saveServer(b),
+    "server-remove": (b) => core.removeServer(str(b.baseUrl)),
     thinking: (b) => core.setThinking(str(b.model), b.on === true),
     send: (b) => core.send(str(b.chat) || null, str(b.text)),
     stop: (b) => core.stop(str(b.chat)),

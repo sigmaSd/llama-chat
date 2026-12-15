@@ -1,15 +1,17 @@
-// Llama Chat's core on the desktop: the settings, the server's models, the chats and the answers being
+// Llama Chat's core on the desktop: the settings, the servers' models, the chats and the answers being
 // written. No Electron in here (node:* and web standards only): shell/electron/main.ts runs it in the main
 // process and gives it what only the shell can do (the keyring, the theme); tools/dev.ts runs it on plain Node.
 // The window reaches it through src/server.ts and hears of changes through onChange.
 
 import { join } from "node:path";
-import { type ApiMessage, type Endpoint, Gateway, GatewayError, type Model } from "./gateway.ts";
+import { type ApiMessage, Gateway, GatewayError, type Model } from "./gateway.ts";
 import { type Chat, type ChatInfo, History, message, type Message } from "./history.ts";
 import {
   defaults,
   type Protect,
   readSettings,
+  type Server,
+  serverName,
   type Settings,
   type Theme,
   writeSettings,
@@ -19,6 +21,12 @@ import {
 export interface Shell {
   protect?: Protect;
   setTheme?: (theme: Theme) => void;
+}
+
+/** A model as the picker lists it: on which server ([server], its address), shown as "id · [where]". */
+export interface Listed extends Model {
+  server: string;
+  where: string;
 }
 
 /** A mistake of the user's or the server's, shown in the window as it is (not a crash). */
@@ -76,8 +84,9 @@ export class Core {
   appVersion = "dev";
   shell: Shell = {};
   settings: Settings = { ...defaults };
-  models: Model[] = [];
-  /** Why the models couldn't be listed (shown in the window), or null. */
+  /** Every server's models, in the servers' order. */
+  models: Listed[] = [];
+  /** Why some server's models couldn't be listed (shown in the window), or null. */
   modelsError: string | null = null;
   history: History;
 
@@ -91,6 +100,8 @@ export class Core {
   #status = new Map<string, string>();
   #listeners = new Set<(c: Change) => void>();
   #pending = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Which listing is the latest: an older one finishing late (the servers changed meanwhile) is dropped. */
+  #listing = 0;
   /** The settings' writes, one after the other (the key is encrypted on the way: a later write can't overtake). */
   #saving: Promise<void> = Promise.resolve();
 
@@ -107,10 +118,6 @@ export class Core {
 
   get #settingsFile() {
     return join(this.#dir, "settings.json");
-  }
-
-  get #endpoint(): Endpoint {
-    return { baseUrl: this.settings.baseUrl, apiKey: this.settings.apiKey };
   }
 
   /** Tells the window. A chat's notices are spaced 50 ms apart: one per word would flood it. */
@@ -131,12 +138,12 @@ export class Core {
     return () => this.#listeners.delete(listener);
   }
 
-  /** What the window shows besides the chats themselves. The key never leaves the core: only whether there is one. */
+  /** What the window shows besides the chats themselves. Keys never leave the core: only whether there is one. */
   state() {
-    const { apiKey, ...settings } = this.settings;
+    const servers = this.settings.servers.map(({ apiKey, ...s }) => ({ ...s, hasKey: Boolean(apiKey) }));
     return {
       version: this.appVersion,
-      settings: { ...settings, hasKey: Boolean(apiKey) },
+      settings: { ...this.settings, servers },
       models: this.models.filter((m) => m.kind !== "transcribe"),
       modelsError: this.modelsError,
       chats: this.history.chats satisfies ChatInfo[],
@@ -165,17 +172,60 @@ export class Core {
     return this.#saving;
   }
 
+  /** The model picked (`model`, with `server`: its server's address), the instructions, the theme. */
   async setSettings(patch: Record<string, unknown>) {
     const s = { ...this.settings };
-    const serverChanged = (k: "baseUrl" | "apiKey") => typeof patch[k] === "string" && patch[k] !== s[k];
-    const refresh = serverChanged("baseUrl") || serverChanged("apiKey");
-    for (const k of ["baseUrl", "apiKey", "model", "instructions"] as const)
+    for (const k of ["model", "server", "instructions"] as const)
       if (typeof patch[k] === "string") s[k] = (patch[k] as string).trim();
     if (patch.theme === "auto" || patch.theme === "light" || patch.theme === "dark") s.theme = patch.theme;
     this.settings = s;
     this.shell.setTheme?.(s.theme);
     this.#notify({ what: "state" });
-    if (refresh) void this.refreshModels();
+    await this.#save();
+  }
+
+  /**
+   * Adds a server, or changes the one at [was] (its old address) or at the same address. A key left out
+   * keeps the one saved; a name left empty is the host's. Its models are listed again.
+   */
+  async saveServer(b: Record<string, unknown>) {
+    const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const baseUrl = str(b.baseUrl).replace(/\/+$/, "");
+    if (!/^https?:\/\/[^/]/i.test(baseUrl))
+      throw new UserError("The address starts with http:// or https://, like http://my-pc:9931/v1");
+    const was = str(b.was) || baseUrl;
+    const servers = [...this.settings.servers];
+    const at = servers.findIndex((x) => x.baseUrl === was);
+    const old = at >= 0 ? servers[at] : undefined;
+    if (servers.some((x, i) => i !== at && x.baseUrl === baseUrl))
+      throw new UserError("That server is already in the list");
+    const server: Server = {
+      name: str(b.name) || (old && old.baseUrl === baseUrl ? old.name : serverName(baseUrl)),
+      baseUrl,
+      apiKey: typeof b.apiKey === "string" ? b.apiKey.trim() : (old?.apiKey ?? ""),
+    };
+    if (at >= 0) servers[at] = server;
+    else servers.push(server);
+    // the picked model stays on its server when the address changes
+    const picked = this.settings.server === was ? baseUrl : this.settings.server;
+    this.settings = { ...this.settings, servers, server: picked };
+    this.#notify({ what: "state" });
+    void this.refreshModels();
+    await this.#save();
+  }
+
+  /** Takes a server out of the list; its models go, and the model picked if it was one of them. */
+  async removeServer(baseUrl: string) {
+    const servers = this.settings.servers.filter((x) => x.baseUrl !== baseUrl);
+    const gone = this.settings.server === baseUrl;
+    this.settings = {
+      ...this.settings,
+      servers,
+      ...(gone ? { model: "", server: "" } : {}),
+    };
+    this.models = this.models.filter((m) => m.server !== baseUrl);
+    this.#notify({ what: "state" });
+    void this.refreshModels();
     await this.#save();
   }
 
@@ -189,39 +239,53 @@ export class Core {
     await this.#save();
   }
 
+  /** Lists every server's models, all at once: one that can't be reached leaves the others' models listed. */
   async refreshModels() {
-    if (!this.settings.baseUrl) {
-      this.models = [];
-      this.modelsError = null;
-      return this.#notify({ what: "state" });
-    }
-    try {
-      this.models = await this.#gateway.models(this.#endpoint, AbortSignal.timeout(15_000));
-      this.modelsError = null;
-    } catch (e) {
-      this.models = [];
-      this.modelsError = e instanceof Error ? e.message : String(e);
-    }
+    const listing = ++this.#listing;
+    const servers = this.settings.servers;
+    const lists = await Promise.allSettled(
+      servers.map((s) => this.#gateway.models(s, AbortSignal.timeout(15_000))),
+    );
+    if (listing !== this.#listing) return;
+    const errors: string[] = [];
+    this.models = lists.flatMap((r, i) => {
+      const { baseUrl, name } = servers[i];
+      if (r.status === "fulfilled") return r.value.map((m) => ({ ...m, server: baseUrl, where: name }));
+      const why = r.reason instanceof Error ? r.reason.message : String(r.reason);
+      errors.push(servers.length > 1 ? `${name}: ${why}` : why);
+      return [];
+    });
+    this.modelsError = errors.length ? errors.join("\n") : null;
     this.#notify({ what: "state" });
   }
 
-  /** The model to use: the one picked, else the first running one (and remember it). */
-  async #model(): Promise<string> {
-    if (this.settings.model) return this.settings.model;
+  /** The server a model is on: the one picked with it, else the first that lists it, else the first. */
+  #serverOf(model: string, address: string): Server {
+    const { servers } = this.settings;
+    const listed = this.models.find((m) => m.id === model)?.server;
+    const server =
+      servers.find((s) => s.baseUrl === address) ?? servers.find((s) => s.baseUrl === listed) ?? servers[0];
+    if (!server) throw new GatewayError("No server yet: add one in Settings");
+    return server;
+  }
+
+  /** The model to use and its server: the one picked, else the first running one (and remember it). */
+  async #model(): Promise<{ model: string; server: Server }> {
+    const { model, server } = this.settings;
+    if (model) return { model, server: this.#serverOf(model, server) };
     if (!this.models.length) await this.refreshModels();
-    if (this.modelsError) throw new GatewayError(this.modelsError);
     const chat = this.models.filter((m) => m.kind !== "transcribe");
-    const m = (chat.find((x) => x.ready) ?? chat[0])?.id;
-    if (!m) throw new GatewayError("The server lists no models");
-    void this.setSettings({ model: m });
-    return m;
+    const m = chat.find((x) => x.ready) ?? chat[0];
+    if (!m) throw new GatewayError(this.modelsError ?? "The servers list no models");
+    void this.setSettings({ model: m.id, server: m.server });
+    return { model: m.id, server: this.#serverOf(m.id, m.server) };
   }
 
   /** Sends a request: into the chat [id], or a new chat. Returns the chat's id; the answer streams in. */
   send(id: string | null, text: string): { id: string } {
     const request = text.trim();
     if (!request) throw new UserError("Write something first");
-    if (!this.settings.baseUrl) throw new UserError("Add your server's address in Settings first");
+    if (!this.settings.servers.length) throw new UserError("Add a server in Settings first");
     const chat: Chat = id
       ? this.#open(id)
       : { id: crypto.randomUUID(), task: "Chat", name: null, mailed: false, messages: [] };
@@ -264,14 +328,14 @@ export class Core {
     this.#notify({ what: "chat", id: chat.id });
     this.#notify({ what: "state" });
     try {
-      const model = await this.#model();
-      if (!this.models.find((m) => m.id === model)?.ready)
+      const { model, server } = await this.#model();
+      if (!this.models.find((m) => m.id === model && m.server === server.baseUrl)?.ready)
         this.#status.set(chat.id, "Starting the model (the first answer can take a while)…");
       this.#notify({ what: "chat", id: chat.id });
       const messages = apiMessages(systemPrompt(this.settings.instructions), chat.messages.slice(0, -1));
       const thinking = this.settings.thinking.includes(model);
       for await (const e of this.#gateway.stream(
-        this.#endpoint,
+        server,
         { model, messages, thinking, conversation: chat.id },
         stop.signal,
       )) {
@@ -306,13 +370,13 @@ export class Core {
     const ask = `Title this chat.\n\n<request>\n${request}\n</request>\n\n<start of the answer>\n${answer.slice(0, 300)}\n</start of the answer>`;
     try {
       let reply = "";
-      const model = await this.#model();
+      const { model, server } = await this.#model();
       const messages: ApiMessage[] = [
         { role: "system", content: NAMING },
         { role: "user", content: ask },
       ];
       for await (const e of this.#gateway.stream(
-        this.#endpoint,
+        server,
         { model, messages, thinking: false, oneShot: true },
         AbortSignal.timeout(60_000),
       ))

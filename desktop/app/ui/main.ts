@@ -10,13 +10,22 @@ interface Model {
   id: string;
   ready: boolean;
   context: number;
+  /** Its server's address, and the server's name ("pc"). */
+  server: string;
+  where: string;
+}
+interface Server {
+  name: string;
+  baseUrl: string;
+  hasKey: boolean;
 }
 interface State {
   version: string;
   settings: {
-    baseUrl: string;
-    hasKey: boolean;
+    servers: Server[];
     model: string;
+    /** The picked model's server (its address). */
+    server: string;
     thinking: string[];
     instructions: string;
     theme: "auto" | "light" | "dark";
@@ -142,32 +151,57 @@ async function loadState() {
   renderModels();
   renderSide();
   renderComposer();
-  if (!$("settings").hidden) return;
-  if (!state.settings.baseUrl) openSettings();
+  if (!$("settings").hidden) return renderServers();
+  if (!state.settings.servers.length) openSettings();
 }
+
+/** A model's option in the picker: its server's address and its id (two servers may list the same model). */
+const optionValue = (server: string, id: string) => JSON.stringify([server, id]);
+
+/** The model picked, as the server lists it (undefined while it isn't listed). */
+const picked = () =>
+  state?.models.find((m) => m.id === state?.settings.model && m.server === state.settings.server) ??
+  state?.models.find((m) => m.id === state?.settings.model);
 
 function renderModels() {
   if (!state) return;
   const select = $<HTMLSelectElement>("model");
   const { models, settings } = state;
-  const ids = models.map((m) => m.id);
-  if (settings.model && !ids.includes(settings.model)) ids.unshift(settings.model);
+  const options: { value: string; text: string }[] = models.map((m) => ({
+    value: optionValue(m.server, m.id),
+    text: `${m.id} · ${m.where}${m.ready ? "" : " (starts when asked)"}`,
+  }));
+  const current = picked();
+  // the one picked, while its server isn't listing it
+  if (settings.model && !current) {
+    const where = settings.servers.find((x) => x.baseUrl === settings.server)?.name;
+    options.unshift({
+      value: optionValue(settings.server, settings.model),
+      text: where ? `${settings.model} · ${where}` : settings.model,
+    });
+  }
   select.replaceChildren(
-    ...ids.map((id) => {
-      const m = models.find((x) => x.id === id);
+    ...options.map(({ value, text }) => {
       const o = el("option");
-      o.value = id;
-      o.textContent = m && !m.ready ? `${id} (starts when asked)` : id;
+      o.value = value;
+      o.textContent = text;
       return o;
     }),
   );
-  if (!ids.length) {
+  if (!options.length) {
     const o = el("option");
     o.textContent = state.modelsError ? "Server not reached" : "No models";
     select.append(o);
   }
   // none picked yet: the one the core will take (the first running model)
-  select.value = settings.model || models.find((m) => m.ready)?.id || ids[0] || "";
+  const first = models.find((m) => m.ready) ?? models[0];
+  select.value = current
+    ? optionValue(current.server, current.id)
+    : settings.model
+      ? optionValue(settings.server, settings.model)
+      : first
+        ? optionValue(first.server, first.id)
+        : "";
   select.title = state.modelsError ?? "The model that answers";
 }
 
@@ -261,7 +295,7 @@ function renderMessages() {
       el(
         "div",
         "empty",
-        `<h1>What can I help with?</h1><p>${state?.settings.model ? `Answers come from ${escape(state.settings.model)}.` : ""}</p>`,
+        `<h1>What can I help with?</h1><p>${state?.settings.model ? `Answers come from ${escape(state.settings.model)}${picked() ? ` on ${escape(picked()!.where)}` : ""}.` : ""}</p>`,
       ),
     );
     return;
@@ -291,7 +325,7 @@ function renderComposer() {
   thinking.classList.toggle("on", Boolean(model && state?.settings.thinking.includes(model)));
   // how full the model's context is, from the last answer's numbers
   const last = chat?.messages.findLast((m) => m.stats);
-  const context = state?.models.find((m) => m.id === model)?.context ?? 0;
+  const context = picked()?.context ?? 0;
   const used = last?.stats ? last.stats[1] + last.stats[2] + last.stats[3] : 0;
   const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
   $("context").textContent = used
@@ -330,12 +364,19 @@ function openSettings() {
   const sheet = $("settings");
   sheet.innerHTML = `
     <header><h1>Settings</h1><span class="spacer"></span><button class="ghost" id="settings-close" title="Close (Esc)">${icon("close")}</button></header>
-    <label for="set-url">Server address</label>
+    <h2>Servers</h2>
+    <p class="hint">Their models are all in the picker, each with where it runs.</p>
+    <div id="set-servers"></div>
+    <label for="set-url" id="set-url-label">Add a server</label>
     <input id="set-url" placeholder="http://my-pc.tailnet-name.ts.net:9931/v1" spellcheck="false" />
-    <p class="hint">Any OpenAI-compatible server, with its /v1: llamatop's gateway (Settings → Gateway shows it), llama-server, Ollama, vLLM or a hosted API.</p>
+    <p class="hint">Any OpenAI-compatible server, with its /v1: llamatop's gateway (Settings → Gateway shows it; 9931), acp-chat's gateway (Claude, Codex, opencode; 9932), llama-server, Ollama, vLLM or a hosted API.</p>
     <label for="set-key">Key</label>
     <input id="set-key" type="password" spellcheck="false" />
     <p class="hint">The server's API key, if it asks for one (llamatop's gateway key). Kept encrypted by your system's keyring.</p>
+    <label for="set-name">Name</label>
+    <input id="set-name" spellcheck="false" />
+    <p class="hint">Shown after its models: “Qwen4-35B-A3B · pc”. Empty: the host's name.</p>
+    <div class="buttons"><button id="set-add">Add</button><button class="ghost" id="set-new" hidden>Cancel</button></div>
     <p class="hint" id="set-models"></p>
     <label for="set-instructions">Your instructions</label>
     <textarea id="set-instructions" dir="auto" placeholder="Anything the model should always know or do: your name, your language, how you like answers"></textarea>
@@ -343,41 +384,103 @@ function openSettings() {
     <select id="set-theme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select>
     <div class="buttons"><button class="primary" id="set-save">Save</button><button id="set-cancel">Cancel</button></div>
     <div class="about">Llama Chat ${escape(state.version)} · <a href="${SOURCE}" target="_blank" rel="noopener">Source</a> · <a href="${SOURCE}/issues" target="_blank" rel="noopener">Report a problem</a> · GPL-3.0-or-later</div>`;
-  $<HTMLInputElement>("set-url").value = s.baseUrl;
-  $<HTMLInputElement>("set-key").placeholder = s.hasKey ? "Saved (type to change)" : "None";
   $<HTMLTextAreaElement>("set-instructions").value = s.instructions;
   $<HTMLSelectElement>("set-theme").value = s.theme;
-  $("set-models").textContent = state.modelsError
-    ? state.modelsError
-    : state.models.length
-      ? `Connected: ${state.models.length} model${state.models.length === 1 ? "" : "s"}.`
-      : "";
+  editServer(null);
+  renderServers();
   const close = () => {
     sheet.hidden = true;
     $("input").focus();
   };
   $("settings-close").onclick = close;
   $("set-cancel").onclick = close;
-  $("set-save").onclick = () => {
-    const patch: Record<string, unknown> = {
-      baseUrl: $<HTMLInputElement>("set-url").value,
-      instructions: $<HTMLTextAreaElement>("set-instructions").value,
-      theme: $<HTMLSelectElement>("set-theme").value,
-    };
-    const key = $<HTMLInputElement>("set-key").value;
-    if (key) patch.apiKey = key;
-    post("settings", patch).then(close, fail);
+  $("set-add").onclick = () => saveServer().catch(fail);
+  $("set-new").onclick = () => editServer(null);
+  $("set-save").onclick = async () => {
+    try {
+      // an address typed and not added yet is added with the rest
+      if ($<HTMLInputElement>("set-url").value.trim()) await saveServer();
+      await post("settings", {
+        instructions: $<HTMLTextAreaElement>("set-instructions").value,
+        theme: $<HTMLSelectElement>("set-theme").value,
+      });
+      close();
+    } catch (e) {
+      fail(e);
+    }
   };
   sheet.hidden = false;
   $("set-url").focus();
+}
+
+/** The server being changed in the form (its address), or null: the form adds one. */
+let editing: string | null = null;
+
+function editServer(server: Server | null) {
+  editing = server?.baseUrl ?? null;
+  $<HTMLInputElement>("set-url").value = server?.baseUrl ?? "";
+  $<HTMLInputElement>("set-key").value = "";
+  $<HTMLInputElement>("set-key").placeholder = server?.hasKey ? "Saved (type to change)" : "None";
+  $<HTMLInputElement>("set-name").value = server?.name ?? "";
+  $("set-url-label").textContent = server ? `Change ${server.name}` : "Add a server";
+  $("set-add").textContent = server ? "Save" : "Add";
+  $("set-new").hidden = !server;
+}
+
+async function saveServer() {
+  const body: Record<string, unknown> = {
+    baseUrl: $<HTMLInputElement>("set-url").value,
+    name: $<HTMLInputElement>("set-name").value,
+    was: editing,
+  };
+  const key = $<HTMLInputElement>("set-key").value;
+  if (key) body.apiKey = key;
+  await post("server-save", body);
+  editServer(null);
+}
+
+/** The servers in the open Settings, each with its number of models (or why it can't be reached). */
+function renderServers() {
+  if (!state) return;
+  const { servers } = state.settings;
+  const box = $("set-servers");
+  if (!box) return;
+  box.replaceChildren(
+    ...servers.map((x) => {
+      const row = el("div", "server");
+      const text = el("div", "server-text");
+      const name = el("strong");
+      name.textContent = x.name;
+      const count = state!.models.filter((m) => m.server === x.baseUrl).length;
+      const detail = el("span", "hint");
+      detail.textContent = `${x.baseUrl}${x.hasKey ? " · key saved" : ""}${count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}`;
+      text.append(name, detail);
+      const change = el("button", "ghost", "Change");
+      change.onclick = () => editServer(x);
+      const remove = el("button", "ghost", "Remove");
+      remove.onclick = () => {
+        if (!confirm(`Remove ${x.name} (${x.baseUrl})?`)) return;
+        post("server-remove", { baseUrl: x.baseUrl })
+          .then(() => editing === x.baseUrl && editServer(null))
+          .catch(fail);
+      };
+      row.append(text, change, remove);
+      return row;
+    }),
+  );
+  if (!servers.length) box.append(el("p", "hint", "None yet: add your server's address below."));
+  $("set-models").textContent = state.modelsError ?? "";
+  $("set-models").classList.toggle("error", Boolean(state.modelsError));
 }
 
 $("new-chat").innerHTML = icon("plus");
 $("new-chat").onclick = () => setOpen(null);
 $("settings-button").innerHTML = icon("gear");
 $("settings-button").onclick = openSettings;
-$<HTMLSelectElement>("model").onchange = (e) =>
-  post("settings", { model: (e.target as HTMLSelectElement).value }).catch(fail);
+$<HTMLSelectElement>("model").onchange = (e) => {
+  const [server, model] = JSON.parse((e.target as HTMLSelectElement).value) as [string, string];
+  post("settings", { model, server }).catch(fail);
+};
 $("thinking").onclick = () => {
   const model = state?.settings.model;
   if (!model) return toast("Pick a model first");

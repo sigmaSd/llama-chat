@@ -26,7 +26,15 @@ export interface FakeOptions {
   key?: string;
   /** Wait this long between words (ms). */
   delay?: number;
+  /** What /v1/models lists (llamatop's: qwen not ready, gemma ready, whisper for speech). */
+  models?: { id: string; meta?: Record<string, unknown> }[];
 }
+
+const LLAMATOP_MODELS = [
+  { id: "qwen", meta: { ready: false, n_ctx: 32768 } },
+  { id: "gemma", meta: { ready: true, n_ctx: 8192 } },
+  { id: "whisper", meta: { ready: true, kind: "transcribe" } },
+];
 
 const read = (req: IncomingMessage) =>
   new Promise<string>((done) => {
@@ -59,15 +67,7 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
       }
       if (req.url === "/v1/models") {
         res.writeHead(200, { "content-type": "application/json" });
-        return res.end(
-          JSON.stringify({
-            data: [
-              { id: "qwen", meta: { ready: false, n_ctx: 32768 } },
-              { id: "gemma", meta: { ready: true, n_ctx: 8192 } },
-              { id: "whisper", meta: { ready: true, kind: "transcribe" } },
-            ],
-          }),
-        );
+        return res.end(JSON.stringify({ data: o.models ?? LLAMATOP_MODELS }));
       }
       if (req.url !== "/v1/chat/completions") {
         res.writeHead(404);

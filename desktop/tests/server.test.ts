@@ -40,7 +40,7 @@ test("server: changes need the app's header; a user's mistake is a 400 with its 
   expect((await post({})).status).toBe(403);
   const r = await post({ "x-llamachat": "1" });
   expect(r.status).toBe(400);
-  expect(await r.json()).toEqual({ error: "Add your server's address in Settings first" });
+  expect(await r.json()).toEqual({ error: "Add a server in Settings first" });
 });
 
 test("server: the port is kept from one launch to the next", async () => {

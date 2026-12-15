@@ -27,13 +27,13 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   copy what it read once into the page.
 - The model added up money from calendar events in its head and the user didn't trust it: tell it in the
   system prompt to use `calculate` for any total, or not to total at all unless asked.
-- Several servers: today Settings takes one address and key. Keep a list instead, each added by its QR code
-  or typed, and show their models in one picker, each with where it runs ("Qwen4-35B-A3B · pc",
-  "Claude · pc"). For acp-chat's gateway (Claude Code, Codex, opencode on the PC's subscriptions, its own server
-  on port 9932 beside llamatop's 9931: ../acp-chat/docs/plans/gateway.md), and for a second PC. Once llamatop
-  and the gateway let the user's own devices in without a key, a server needs only its address (the phone
-  can't list tailnet devices itself: no `tailscale` command on Android). Requests already send the chat's id
-  (`x-conversation`) and mark titles and pages' `ask` as `x-one-shot`, in both apps.
+- Several servers, on the phone: both apps keep a list of servers now (Settings; QR codes or typed on Android,
+  typed on the desktop), with all their models in one picker as "Qwen4-35B-A3B · pc", each request sent to its
+  model's server, and old settings read as a list of one. The desktop was tried with two fake servers; Android
+  only compiles and its settings parsing has unit tests. Try it on the phone: an upgrade keeping the old
+  server, llamatop (9931) and acp-chat's gateway (9932) added by QR code, a chat on each, the dot and the error
+  line when one PC is off. Once llamatop and the gateway let the user's own devices in without a key, a server
+  needs only its address (the phone can't list tailnet devices itself: no `tailscale` command on Android).
 - Gmail: tried on the phone with a real account (Connect, search_email, read_email, a PDF attachment and its
   text, a web search after reading mail waiting for a tap). Not tried yet: draft_email, a scheduled run that
   reads mail, an agent or new_chat carrying the rule on.

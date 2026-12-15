@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -180,7 +181,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Main(vm: ChatModel) {
     // "chat", "settings", "reminders", "files", "skills" or "artifacts"
-    var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
+    var screen by rememberSaveable { mutableStateOf(if (Prefs.current.servers.isEmpty()) "settings" else "chat") }
     BackHandler(screen != "chat") { screen = "chat" }
     // A chat that went on in a new one (new_chat) hands it over here.
     Handoff.conversation?.let { c ->
@@ -524,15 +525,20 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
 private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     val s by Prefs.state.collectAsState()
     val context = LocalContext.current
-    var url by rememberSaveable { mutableStateOf(s.baseUrl) }
-    var key by rememberSaveable { mutableStateOf(s.apiKey) }
+    // The form under the servers: adds one, or changes the one at [editing] (its address).
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var url by rememberSaveable { mutableStateOf("") }
+    var key by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
+    var serverError by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<Server?>(null) }
     var lang by rememberSaveable { mutableStateOf(s.translateTo) }
     var langElse by rememberSaveable { mutableStateOf(s.translateElse) }
     val roles = context.getSystemService(RoleManager::class.java)
     var isAssistant by remember { mutableStateOf(roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) }
     LaunchedEffect(Unit) { isAssistant = roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) }
-    fun save() = Prefs.update { it.copy(baseUrl = url.trim(), apiKey = key.trim(), translateTo = lang.trim().ifEmpty { "English" }, translateElse = langElse.trim()) }
+    fun save() = Prefs.update { it.copy(translateTo = lang.trim().ifEmpty { "English" }, translateElse = langElse.trim()) }
 
     // Setting up by scanning QR codes (llamatop shows two, under Settings → Gateway → Show QR codes): one for
     // the address, one for the key. A code starting with http(s):// is the address, anything else the key.
@@ -541,6 +547,31 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     var scannedKey by rememberSaveable { mutableStateOf(false) }
     var scanNote by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraDenied by remember { mutableStateOf(false) }
+    fun clearForm() {
+        editing = null
+        url = ""
+        key = ""
+        name = ""
+        scannedUrl = false
+        scannedKey = false
+        scanNote = null
+        serverError = null
+    }
+    /** Saves the form's server (the form stays on it), and lists the models again; false if it can't. */
+    fun saveServer(): Boolean {
+        val address = url.trim().trimEnd('/')
+        if (address.isBlank()) return false
+        if (!Regex("(?i)^https?://[^/\\s]").containsMatchIn(address)) {
+            serverError = "The address starts with http:// or https://, like $EXAMPLE_URL"
+            return false
+        }
+        serverError = Prefs.saveServer(Server(name, address, key.trim()), was = editing)
+        if (serverError != null) return false
+        editing = address
+        url = address
+        Models.load()
+        return true
+    }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         cameraDenied = !granted
         scanning = granted
@@ -560,9 +591,9 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             key = value
             scannedKey = true
         }
-        save()
+        // Saved at once (a key scanned first waits for its address); a key scanned next goes to the same server.
+        saveServer()
         scanNote = if (isUrl) "Address filled from the QR code." else "API key filled from the QR code."
-        if (url.isNotBlank() && key.isNotBlank()) Models.load()
     }
     BackHandler(scanning) { scanning = false }
     if (scanning) {
@@ -573,12 +604,29 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
         )
         return
     }
+    removing?.let { server ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${server.name}?") },
+            text = { Text("${server.baseUrl}\nIts models leave the list" + if (server.apiKey.isNotBlank()) ", and its key is forgotten." else ".") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Prefs.removeServer(server.baseUrl)
+                    if (editing == server.baseUrl) clearForm()
+                    removing = null
+                    Models.load()
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
-                navigationIcon = { IconButton(onClick = { save(); close() }) { Ic(R.drawable.ic_back, "Back") } },
+                // an address typed and not saved yet is saved on the way out
+                navigationIcon = { IconButton(onClick = { saveServer(); save(); close() }) { Ic(R.drawable.ic_back, "Back") } },
             )
         },
     ) { pad ->
@@ -586,14 +634,46 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Server", style = MaterialTheme.typography.titleMedium)
-            if (s.baseUrl.isBlank()) {
+            Text("Servers", style = MaterialTheme.typography.titleMedium)
+            if (s.servers.isEmpty()) {
                 Text(
-                    "Llama Chat works with any OpenAI-compatible server: llama-server, Ollama, vLLM or a hosted API. " +
-                        "Enter its address and key, or scan them from QR codes.",
+                    "Llama Chat works with any OpenAI-compatible server: llamatop's gateway, acp-chat's gateway (Claude, Codex, opencode), " +
+                        "llama-server, Ollama, vLLM or a hosted API. Enter its address and key, or scan them from QR codes.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            } else {
+                Text(
+                    "Their models are all in one list, each with where it runs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
+            s.servers.forEach { server ->
+                val count = Models.chat.count { it.server == server.baseUrl }
+                val error = Models.errors[server.baseUrl]
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(server.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(server.baseUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        when {
+                            error != null -> Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            count > 0 -> Text("$count model${if (count == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    TextButton(onClick = {
+                        clearForm()
+                        editing = server.baseUrl
+                        url = server.baseUrl
+                        key = server.apiKey
+                        name = server.name
+                    }) { Text("Change") }
+                    TextButton(onClick = { removing = server }) { Text("Remove") }
+                }
+            }
+            Text(
+                if (editing != null) "Change ${s.servers.firstOrNull { it.baseUrl == editing }?.name ?: "the server"}" else "Add a server",
+                style = MaterialTheme.typography.titleSmall,
+            )
             OutlinedTextField(
                 url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Address") }, singleLine = true,
                 placeholder = { Text(EXAMPLE_URL) },
@@ -605,6 +685,11 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
                 supportingText = { Text("Leave it empty if the server needs none") },
+            )
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
+                placeholder = { Text(if (url.isNotBlank()) serverName(url) else "pc") },
+                supportingText = { Text("Shown after its models: “Qwen4-35B-A3B · pc”. Empty: the host's name") },
             )
             OutlinedButton(onClick = ::scan) { Text("Scan QR code") }
             scanNote?.let { note ->
@@ -618,11 +703,11 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             }
             if (cameraDenied) Text("Scanning needs the camera: allow it in the app's settings, or type the values.", color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { save(); Models.load() }) { Text("Save and connect") }
+                Button(onClick = { if (saveServer()) clearForm() }) { Text(if (editing != null) "Save" else "Add and connect") }
+                if (editing != null || url.isNotBlank()) TextButton(onClick = ::clearForm) { Text(if (editing != null) "Done" else "Clear") }
                 if (Models.loading) Text("Connecting…")
-                else if (Models.error == null && Models.chat.isNotEmpty()) Text("Connected", color = MaterialTheme.colorScheme.primary)
             }
-            if (!Models.loading) Models.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             if (Models.chat.isNotEmpty()) {
                 HorizontalDivider()
@@ -632,14 +717,16 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
+                val picked = Models.picked(s)
                 Models.chat.forEach { m ->
+                    fun pick() = Prefs.update { it.copy(model = m.id, server = m.server) }
                     Row(
-                        Modifier.fillMaxWidth().clickable { Prefs.update { it.copy(model = m.id) } },
+                        Modifier.fillMaxWidth().clickable { pick() },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = s.model == m.id, onClick = { Prefs.update { it.copy(model = m.id) } })
+                        RadioButton(selected = m == picked, onClick = { pick() })
                         Column {
-                            Text(m.id)
+                            Text("${m.id} · ${m.where}")
                             Text(
                                 (if (m.ready) "running" else "not running") + if (m.context > 0) " · ${m.context / 1024}k context" else "",
                                 style = MaterialTheme.typography.labelSmall,

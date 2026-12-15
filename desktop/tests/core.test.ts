@@ -8,7 +8,12 @@ import { readSettings } from "../src/settings.ts";
 import { type Fake, fakeServer } from "./_server.ts";
 
 let fake: Fake | undefined;
-afterEach(() => fake?.close());
+let other: Fake | undefined;
+afterEach(() => {
+  fake?.close();
+  other?.close();
+  other = undefined;
+});
 
 async function until(check: () => boolean, ms = 5000) {
   const end = Date.now() + ms;
@@ -22,7 +27,7 @@ async function core(name: string, words?: string[], delay?: number) {
   fake = await fakeServer({ words, delay });
   const c = new Core(scratch(name));
   await c.init();
-  await c.setSettings({ baseUrl: fake.url });
+  await c.saveServer({ baseUrl: fake.url });
   await until(() => c.models.length > 0);
   return c;
 }
@@ -89,11 +94,94 @@ test("core: retry writes the last answer again", async () => {
 test("core: an unreachable server leaves the error on the answer", async () => {
   const c = new Core(scratch("down"));
   await c.init();
-  await c.setSettings({ baseUrl: "http://127.0.0.1:39999/v1", model: "x" });
+  await c.saveServer({ baseUrl: "http://127.0.0.1:39999/v1" });
+  await c.setSettings({ model: "x" });
   const { id } = c.send(null, "Hi");
   await until(() => !c.chat(id).running);
   expect(c.chat(id).messages[1].error).toMatch(/Can't reach/);
-  expect(() => new Core(scratch("none")).send(null, "Hi")).toThrow(/server's address/);
+  expect(() => new Core(scratch("none")).send(null, "Hi")).toThrow(/Add a server/);
+});
+
+/** Two servers: llamatop's models on "pc", acp-chat's agents on "laptop" (with a key), each a fake. */
+async function two(name: string) {
+  fake = await fakeServer({ words: ["From", " pc"] });
+  other = await fakeServer({
+    key: "k2",
+    words: ["From", " laptop"],
+    models: [{ id: "Claude" }, { id: "gemma", meta: { ready: true, n_ctx: 4096 } }],
+  });
+  const c = new Core(scratch(name));
+  await c.init();
+  await c.saveServer({ baseUrl: fake.url, name: "pc" });
+  await c.saveServer({ baseUrl: `${other.url}/`, name: "laptop", apiKey: "k2" });
+  await until(() => c.models.length === 5);
+  return c;
+}
+
+const completions = (f: Fake) => f.requests.filter((r) => r.path.endsWith("/chat/completions"));
+
+test("servers: every server's models in one picker, each with where it runs", async () => {
+  const c = await two("two");
+  expect(c.state().models.map((m) => `${m.id} · ${m.where}`)).toEqual([
+    "qwen · pc",
+    "gemma · pc",
+    "Claude · laptop",
+    "gemma · laptop",
+  ]);
+  // the trailing slash went; the key stays in the core
+  expect(c.state().settings.servers).toEqual([
+    { name: "pc", baseUrl: fake!.url, hasKey: false },
+    { name: "laptop", baseUrl: other!.url, hasKey: true },
+  ]);
+  expect(c.modelsError).toBeNull();
+});
+
+test("servers: a request goes to its model's server, even when another lists a model of that name", async () => {
+  const c = await two("route");
+  await c.setSettings({ model: "gemma", server: other!.url });
+  const { id } = c.send(null, "Hi");
+  await until(() => !c.chat(id).running && c.history.chats[0]?.title === "From laptop");
+  expect(c.chat(id).messages[1].content).toBe("From laptop");
+  // the answer and its title both asked of the laptop, with its key; nothing asked of the pc
+  expect(completions(other!).map((r) => [r.auth, r.body.model, r.conversation ?? r.oneShot])).toEqual([
+    ["Bearer k2", "gemma", id],
+    ["Bearer k2", "gemma", "1"],
+  ]);
+  expect(completions(fake!)).toEqual([]);
+  // picked on the pc instead, the next answer comes from there
+  await c.setSettings({ model: "gemma", server: fake!.url });
+  c.retry(id);
+  await until(() => !c.chat(id).running && completions(fake!).length === 1);
+  expect(c.chat(id).messages[1].content).toBe("From pc");
+});
+
+test("servers: one that can't be reached leaves the others' models, and says which it is", async () => {
+  fake = await fakeServer();
+  const c = new Core(scratch("down-one"));
+  await c.init();
+  await c.saveServer({ baseUrl: fake.url, name: "pc" });
+  await c.saveServer({ baseUrl: "http://127.0.0.1:39999/v1", name: "laptop" });
+  await until(() => c.modelsError !== null);
+  expect(c.state().models.map((m) => m.id)).toEqual(["qwen", "gemma"]);
+  expect(c.modelsError).toMatch(/^laptop: Can't reach 127\.0\.0\.1:39999/);
+  // the first running model is taken, on the server that answered
+  const { id } = c.send(null, "Hi");
+  await until(() => !c.chat(id).running);
+  expect([c.settings.model, c.settings.server]).toEqual(["gemma", fake.url]);
+});
+
+test("servers: changing one keeps its key and the model picked on it; removing it forgets the model", async () => {
+  const c = await two("edit");
+  await c.setSettings({ model: "Claude", server: other!.url });
+  await c.saveServer({ was: other!.url, baseUrl: other!.url, name: "box" });
+  expect(c.settings.servers[1]).toEqual({ name: "box", baseUrl: other!.url, apiKey: "k2" });
+  await expect(c.saveServer({ was: other!.url, baseUrl: fake!.url })).rejects.toThrow(/already/);
+  await expect(c.saveServer({ baseUrl: "my-pc:9931" })).rejects.toThrow(/http/);
+  await c.removeServer(other!.url);
+  expect(c.settings.servers.map((x) => x.name)).toEqual(["pc"]);
+  expect([c.settings.model, c.settings.server]).toEqual(["", ""]);
+  await until(() => c.models.length === 3);
+  expect(c.models.every((m) => m.server === fake!.url)).toBe(true);
 });
 
 test("settings: the key is kept protected, and never sent to the window", async () => {
@@ -101,16 +189,41 @@ test("settings: the key is kept protected, and never sent to the window", async 
   const c = new Core(dir);
   c.shell = { protect: { encrypt: async (t) => `enc:${t}`, decrypt: async (t) => t.slice(4) } };
   await c.init();
-  await c.setSettings({ apiKey: "secret", theme: "dark" });
+  await c.saveServer({ baseUrl: "http://127.0.0.1:39999/v1", apiKey: "secret" });
+  await c.setSettings({ theme: "dark" });
   const file = readFileSync(join(dir, "settings.json"), "utf8");
   expect(file).not.toContain('"secret"');
   expect(file).toContain("enc:secret");
   expect(await readSettings(join(dir, "settings.json"), c.shell.protect)).toMatchObject({
-    apiKey: "secret",
+    servers: [{ name: "127.0.0.1", baseUrl: "http://127.0.0.1:39999/v1", apiKey: "secret" }],
     theme: "dark",
   });
   expect(JSON.stringify(c.state())).not.toContain("secret");
-  expect(c.state().settings.hasKey).toBe(true);
+  expect(c.state().settings.servers[0].hasKey).toBe(true);
+});
+
+test("settings: a file from before the list (one address and key) reads as a list of one", async () => {
+  const dir = scratch("old");
+  const protect = { encrypt: async (t: string) => `enc:${t}`, decrypt: async (t: string) => t.slice(4) };
+  const file = join(dir, "settings.json");
+  const old = { baseUrl: "http://my-pc.tail1234.ts.net:9931/v1", model: "qwen", thinking: ["qwen"] };
+  writeFileSync(file, JSON.stringify({ ...old, apiKeyProtected: "enc:k1" }));
+  expect(await readSettings(file, protect)).toEqual({
+    servers: [{ name: "my-pc", baseUrl: old.baseUrl, apiKey: "k1" }],
+    model: "qwen",
+    server: old.baseUrl,
+    thinking: ["qwen"],
+    instructions: "",
+    theme: "auto",
+  });
+  // the key as it is (no keyring then)
+  writeFileSync(file, JSON.stringify({ ...old, apiKey: "plain" }));
+  expect((await readSettings(file)).servers).toEqual([
+    { name: "my-pc", baseUrl: old.baseUrl, apiKey: "plain" },
+  ]);
+  // no server at all
+  writeFileSync(file, JSON.stringify({ theme: "dark" }));
+  expect(await readSettings(file)).toMatchObject({ servers: [], server: "", theme: "dark" });
 });
 
 test("history: reads a chat the Android app wrote", () => {

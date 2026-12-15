@@ -434,6 +434,31 @@ details.reasoning .text {
   min-height: 100px;
   resize: vertical;
 }
+.sheet h2 {
+  font-size: 15px;
+  margin: 18px 0 0;
+}
+.sheet .server {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sheet .server-text {
+  flex: 1;
+  min-width: 0;
+}
+.sheet .server-text .hint {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet .hint.error {
+  color: var(--danger);
+  white-space: pre-line;
+}
 .sheet .buttons {
   display: flex;
   gap: 8px;

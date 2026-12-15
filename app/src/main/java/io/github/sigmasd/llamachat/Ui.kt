@@ -669,7 +669,7 @@ private fun AgentSteps(agent: Conversation, running: Boolean) {
 @Composable
 fun ContextRing(c: Conversation) {
     val s by Prefs.state.collectAsState()
-    val size = Models.list.firstOrNull { it.id == s.model }?.context ?: 0
+    val size = Models.picked(s)?.context ?: 0
     val used = c.tokens
     if (size <= 0 || used <= 0) return
     val colors = MaterialTheme.colorScheme
@@ -756,7 +756,7 @@ fun ServerDot() {
     )
 }
 
-/** The model and thinking, as one chip that opens the server's list of models. */
+/** The model and thinking, as one chip that opens the servers' list of models. */
 @Composable
 fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
     val s by Prefs.state.collectAsState()
@@ -776,8 +776,10 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ServerDot()
+            // where it runs, once there are several servers to tell apart
+            val where = if (s.servers.size > 1) s.servers.firstOrNull { it.baseUrl == s.server }?.name else null
             Text(
-                shortModel(s.model) + if (thinking) " · Thinking" else "",
+                shortModel(s.model) + (if (s.model.isNotBlank() && where != null) " · $where" else "") + if (thinking) " · Thinking" else "",
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
@@ -795,13 +797,13 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
                 DropdownMenuItem(
                     text = {
                         Column {
-                            Text(m.id, style = MaterialTheme.typography.bodyMedium)
+                            Text("${m.id} · ${m.where}", style = MaterialTheme.typography.bodyMedium)
                             Text(if (m.ready) "running" else "starts when used", style = MaterialTheme.typography.labelSmall, color = colors.outline)
                         }
                     },
-                    trailingIcon = { if (m.id == s.model) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
+                    trailingIcon = { if (m == Models.picked(s)) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
                     onClick = {
-                        Prefs.update { it.copy(model = m.id) }
+                        Prefs.update { it.copy(model = m.id, server = m.server) }
                         onThinking(Prefs.thinks(m.id))
                         open = false
                     },

@@ -340,10 +340,11 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun watchStart(r: Msg, round: Int) {
         delay(800)
         val id = Prefs.current.model
+        val server = Gateway.serverOf() ?: return
         var started = false
         while (true) {
             val m = try {
-                Gateway.models().firstOrNull { it.id == id }
+                Gateway.models(server).firstOrNull { it.id == id }
             } catch (_: Exception) {
                 null
             }
@@ -393,7 +394,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     /** About how many tokens the chat takes, and the model's context: the last answer's count plus what came since, at ~3 characters a token. */
     private fun usage(): Pair<Int, Int>? {
-        val size = Models.list.firstOrNull { it.id == Prefs.current.model }?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
+        val size = Models.picked()?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
         val last = messages.lastOrNull { it.stats != null } ?: return null
         val used = last.stats!!.total + messages.takeLastWhile { it !== last }.sumOf { it.content.length + it.images.size * 3000 } / 3
         return used to size
