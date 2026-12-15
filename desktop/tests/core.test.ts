@@ -2,7 +2,7 @@ import { TMP, scratch } from "./_env.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
-import { apiMessages, cleanTitle, Core } from "../src/core.ts";
+import { apiMessages, cleanTitle, Core, mend } from "../src/core.ts";
 import { History, message } from "../src/history.ts";
 import { readSettings } from "../src/settings.ts";
 import { type Fake, fakeServer } from "./_server.ts";
@@ -37,10 +37,14 @@ test("core: a request gets its answer streamed, saved, and the chat a title from
   const { id } = c.send(null, "When is fajr in Tunis?");
   await until(() => !c.chat(id).running && c.history.chats[0]?.title === "Fajr times");
   const chat = c.chat(id);
-  expect(chat.messages.map((m) => [m.role, m.content])).toEqual([
+  expect(chat.messages.map((m) => [m.role, m.shown ?? m.content])).toEqual([
     ["User", "When is fajr in Tunis?"],
     ["Assistant", "Fajr times"],
   ]);
+  // the model reads when it was asked
+  expect(chat.messages[0].content).toMatch(
+    /^\[\w{3} \d{1,2} \w{3} \d{4}, \d\d:\d\d\]\nWhen is fajr in Tunis\?$/,
+  );
   expect(chat.messages[1].stats).toEqual([42.5, 10, 20, 3]);
   // the first ready chat model was taken, and remembered
   expect(c.settings.model).toBe("gemma");
@@ -215,6 +219,7 @@ test("settings: a file from before the list (one address and key) reads as a lis
     thinking: ["qwen"],
     instructions: "",
     theme: "auto",
+    searxng: "",
   });
   // the key as it is (no keyring then)
   writeFileSync(file, JSON.stringify({ ...old, apiKey: "plain" }));
@@ -297,4 +302,137 @@ test("titles: labels, markdown and quotes go; a judgement of the answer is no ti
   expect(cleanTitle("# Fajr times in Tunis\nmore")).toBe("Fajr times in Tunis");
   expect(cleanTitle("The assistant's response appears to be")).toBeNull();
   expect(cleanTitle("أوقات الفجر في تونس")).toBe("أوقات الفجر في تونس");
+});
+
+test("core: a message with attachments keeps them, and the model gets the files' text and the images", async () => {
+  const c = await core("attach", ["ok"]);
+  const { id } = c.send(null, "Read it", {
+    images: ["data:image/jpeg;base64,AAAA"],
+    files: [{ name: "a.txt", text: "hello" }],
+    docs: [],
+  });
+  await until(() => !c.chat(id).running);
+  const sent = c.chat(id).messages[0];
+  expect(sent.shown).toBe("Read it\n📎 a.txt");
+  expect(sent.images).toEqual(["data:image/jpeg;base64,AAAA"]);
+  expect(new History(join(TMP, "attach", "chats")).load(id)?.messages[0].content).toContain(
+    '<file name="a.txt">',
+  );
+});
+
+async function coreWith(name: string, options: Parameters<typeof fakeServer>[0], shell: Core["shell"] = {}) {
+  fake = await fakeServer(options);
+  const c = new Core(scratch(name));
+  c.shell = shell;
+  await c.init();
+  await c.saveServer({ baseUrl: fake.url });
+  await until(() => c.models.length > 0);
+  return c;
+}
+
+test("tools: the model's calls run, their results go back, and the answer that follows ends the turn", async () => {
+  const copied: string[] = [];
+  const c = await coreWith(
+    "tools",
+    {
+      words: ["It's 42."],
+      toolCalls: [
+        { name: "calculate", arguments: JSON.stringify({ code: "6 * 7" }) },
+        { name: "copy_text", arguments: JSON.stringify({ text: "42" }) },
+      ],
+    },
+    { copy: (t) => copied.push(t) },
+  );
+  const { id } = c.send(null, "What's 6 times 7? Copy it");
+  await until(() => !c.chat(id).running);
+  const chat = c.chat(id);
+  expect(chat.messages.map((m) => [m.role, m.role === "Tool" ? m.content : (m.shown ?? m.content)])).toEqual([
+    ["User", "What's 6 times 7? Copy it"],
+    ["Assistant", ""],
+    ["Tool", "42"],
+    ["Tool", "Copied."],
+    ["Assistant", "It's 42."],
+  ]);
+  expect(chat.messages[1].toolCalls.map((t) => [t.id, t.name, t.state])).toEqual([
+    ["t0", "calculate", "Done"],
+    ["t1", "copy_text", "Done"],
+  ]);
+  expect(copied).toEqual(["42"]);
+  // the second request carries the calls and their results, as the server expects them
+  const second = fake!.requests.filter((r) => r.path.endsWith("/chat/completions"))[1].body.messages as {
+    role: string;
+    tool_calls?: unknown[];
+    tool_call_id?: string;
+  }[];
+  expect(second.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool", "tool"]);
+  expect(second[2].tool_calls).toEqual([
+    { id: "t0", type: "function", function: { name: "calculate", arguments: '{"code":"6 * 7"}' } },
+    { id: "t1", type: "function", function: { name: "copy_text", arguments: '{"text":"42"}' } },
+  ]);
+  expect(second[4].tool_call_id).toBe("t1");
+});
+
+test("tools: opening a link waits for the user's OK; declined, the model is told", async () => {
+  const opened: string[] = [];
+  const c = await coreWith(
+    "confirm",
+    { words: ["Fine."], toolCalls: [{ name: "open_url", arguments: '{"url":"https://example.org/"}' }] },
+    { openExternal: (u) => opened.push(u) },
+  );
+  const { id } = c.send(null, "Open example.org");
+  await until(() => c.chat(id).messages[1]?.toolCalls[0]?.state === "Confirm");
+  c.decide(id, "t0", false);
+  await until(() => !c.chat(id).running);
+  expect(opened).toEqual([]);
+  expect(c.chat(id).messages[2].content).toBe("The user declined.");
+  const again = c.send(id, "Open it now");
+  await until(() => c.chat(again.id).messages.at(-1)?.toolCalls[0]?.state === "Confirm");
+  c.decide(id, "t0", true);
+  await until(() => !c.chat(id).running);
+  expect(opened).toEqual(["https://example.org/"]);
+});
+
+test("tools: a server that refuses them is asked again without, and from then on", async () => {
+  const c = await coreWith("no-tools", { words: ["Hi"], noTools: true });
+  const { id } = c.send(null, "Hello");
+  await until(() => !c.chat(id).running);
+  expect(c.chat(id).messages[1]).toMatchObject({ content: "Hi", error: null });
+  const asked = fake!.requests.filter((r) => r.path.endsWith("/chat/completions") && !r.oneShot);
+  expect(asked.map((r) => "tools" in r.body)).toEqual([true, false]);
+});
+
+test("tools: after a stop, half-written calls go and the others get a result, so the chat can go on", () => {
+  const call = (id: string, state: "Streaming" | "Done" | "Waiting") => ({
+    id,
+    name: "web_search",
+    arguments: state === "Streaming" ? '{"que' : '{"query":"x"}',
+    state,
+    result: state === "Done" ? "1. x" : "",
+    browser: false,
+    page: null,
+  });
+  const chat = {
+    id: "c",
+    task: "Chat",
+    name: null,
+    mailed: false,
+    messages: [
+      message("User", "find x"),
+      message("Assistant", "", {
+        toolCalls: [call("a", "Done"), call("b", "Waiting"), call("c", "Streaming")],
+      }),
+      message("Tool", "1. x", { toolCallId: "a" }),
+    ],
+  };
+  mend(chat);
+  expect(chat.messages.map((m) => [m.role, m.toolCallId, m.content])).toEqual([
+    ["User", null, "find x"],
+    ["Assistant", null, ""],
+    ["Tool", "a", "1. x"],
+    ["Tool", "b", "Stopped by the user."],
+  ]);
+  expect(chat.messages[1].toolCalls.map((t) => [t.id, t.state])).toEqual([
+    ["a", "Done"],
+    ["b", "Declined"],
+  ]);
 });

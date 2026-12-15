@@ -5,6 +5,9 @@
 
 import "./desktop.ts";
 import MarkdownIt from "markdown-it";
+import { type Attached, isEmpty, nothing } from "../../src/attach.ts";
+import { add, entries } from "./attach.ts";
+import { label as toolLabel } from "../../src/tool-labels.ts";
 
 interface Model {
   id: string;
@@ -29,6 +32,7 @@ interface State {
     thinking: string[];
     instructions: string;
     theme: "auto" | "light" | "dark";
+    searxng: string;
   };
   models: Model[];
   modelsError: string | null;
@@ -42,7 +46,16 @@ interface Message {
   shown: string | null;
   error: string | null;
   stats: [number, number, number, number] | null;
+  images: string[];
   auto: boolean;
+  toolCalls: ToolCall[];
+}
+interface ToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+  state: "Streaming" | "Waiting" | "Running" | "Confirm" | "Done" | "Declined" | "Failed";
+  result: string;
 }
 interface Chat {
   id: string;
@@ -62,6 +75,7 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  clip: '<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/>',
   bulb: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>',
 };
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
@@ -241,7 +255,17 @@ function messageView(m: Message, last: boolean): HTMLElement {
     const row = el("div", "msg user");
     const bubble = el("div", "bubble");
     bubble.dir = "auto";
-    bubble.textContent = m.shown ?? m.content;
+    if (m.images.length) {
+      const pics = el("div", "pics");
+      for (const url of m.images) {
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = "";
+        pics.append(img);
+      }
+      bubble.append(pics);
+    }
+    bubble.append(m.shown ?? m.content);
     row.append(bubble);
     return row;
   }
@@ -258,6 +282,7 @@ function messageView(m: Message, last: boolean): HTMLElement {
     box.append(d);
   }
   if (m.content) box.append(el("div", "md", md.render(m.content)));
+  for (const c of m.toolCalls) box.append(toolView(c));
   if (last && chat?.status) {
     const s = el("div", "status");
     s.textContent = chat.status;
@@ -268,7 +293,8 @@ function messageView(m: Message, last: boolean): HTMLElement {
     e.textContent = m.error;
     box.append(e);
   }
-  if (!(last && chat?.running)) {
+  // a step that only called tools has no Copy, Retry or speed of its own: the answer after it does
+  if (!(last && chat?.running) && (last || m.content || !m.toolCalls.length)) {
     const meta = el("div", "meta");
     if (m.content) {
       const copy = el("button", "ghost", `${icon("copy")}Copy`);
@@ -284,6 +310,42 @@ function messageView(m: Message, last: boolean): HTMLElement {
     box.append(meta);
   }
   return box;
+}
+
+const TOOL_STATES: Record<ToolCall["state"], string> = {
+  Streaming: "…",
+  Waiting: "Waiting",
+  Running: "Running…",
+  Confirm: "",
+  Done: "",
+  Declined: "Declined",
+  Failed: "Failed",
+};
+
+/** A tool call's card: what it does, its state, Allow / Decline while it waits, its result when opened. */
+function toolView(c: ToolCall): HTMLElement {
+  const card = el("details", `tool ${c.state.toLowerCase()}`);
+  const head = el("summary");
+  head.append(el("span", "name"), el("span", "state", TOOL_STATES[c.state]));
+  head.firstChild!.textContent = toolLabel(c as Parameters<typeof toolLabel>[0]);
+  card.append(head);
+  if (c.state === "Confirm") {
+    card.open = true;
+    const row = el("div", "buttons");
+    const allow = el("button", "primary", "Allow");
+    const decline = el("button", "", "Decline");
+    const decide = (yes: boolean) => post("tool-decide", { chat: chat?.id, call: c.id, yes }).catch(fail);
+    allow.onclick = () => decide(true);
+    decline.onclick = () => decide(false);
+    row.append(allow, decline);
+    card.append(row);
+  }
+  if (c.result) {
+    const pre = el("pre", "result");
+    pre.textContent = c.result.length > 4000 ? `${c.result.slice(0, 4000)}…` : c.result;
+    card.append(pre);
+  }
+  return card;
 }
 
 function renderMessages() {
@@ -341,14 +403,60 @@ function grow() {
   t.style.height = `${t.scrollHeight}px`;
 }
 
+/** What goes with the next message. */
+let attached: Attached = nothing();
+/** Files being read (a PDF takes a moment): sending waits for them. */
+let reading: Promise<unknown> = Promise.resolve();
+
+function renderAttached() {
+  const box = $("attached");
+  const list = entries(attached);
+  box.hidden = !list.length;
+  box.replaceChildren(
+    ...list.map((e) => {
+      const b = el("button", "attachment");
+      b.type = "button";
+      b.title = `Remove ${e.label}`;
+      if (e.image) {
+        const img = document.createElement("img");
+        img.src = e.image;
+        img.alt = "";
+        b.append(img);
+      } else b.append(el("span", "", `${icon("clip")}`), e.label);
+      b.append(el("span", "x", icon("close")));
+      b.onclick = () => {
+        e.remove();
+        renderAttached();
+      };
+      return b;
+    }),
+  );
+}
+
+function attach(files: Iterable<File>) {
+  const all = [...files];
+  if (!all.length) return;
+  reading = Promise.all([
+    reading,
+    ...all.map((f) =>
+      add(attached, f)
+        .then(renderAttached)
+        .catch((e: Error) => toast(e.message)),
+    ),
+  ]);
+}
+
 async function submit() {
+  await reading;
   if (chat?.running) return void post("stop", { chat: chat.id }).catch(fail);
   const input = $<HTMLTextAreaElement>("input");
   const text = input.value;
-  if (!text.trim()) return;
+  if (!text.trim() && isEmpty(attached)) return;
   try {
-    const { id } = await post<{ id: string }>("send", { chat: openId, text });
+    const { id } = await post<{ id: string }>("send", { chat: openId, text, attached });
     input.value = "";
+    attached = nothing();
+    renderAttached();
     grow();
     if (id !== openId) setOpen(id);
     else void loadChat();
@@ -380,12 +488,16 @@ function openSettings() {
     <p class="hint" id="set-models"></p>
     <label for="set-instructions">Your instructions</label>
     <textarea id="set-instructions" dir="auto" placeholder="Anything the model should always know or do: your name, your language, how you like answers"></textarea>
+    <label for="set-searxng">Web search</label>
+    <input id="set-searxng" placeholder="DuckDuckGo" spellcheck="false" />
+    <p class="hint">The model searches the web with DuckDuckGo, which asks for a check after many quick searches. The address of your own SearXNG searches there instead (its settings.yml needs “json” in search.formats).</p>
     <label for="set-theme">Look</label>
     <select id="set-theme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select>
     <div class="buttons"><button class="primary" id="set-save">Save</button><button id="set-cancel">Cancel</button></div>
     <div class="about">Llama Chat ${escape(state.version)} · <a href="${SOURCE}" target="_blank" rel="noopener">Source</a> · <a href="${SOURCE}/issues" target="_blank" rel="noopener">Report a problem</a> · GPL-3.0-or-later</div>`;
   $<HTMLTextAreaElement>("set-instructions").value = s.instructions;
   $<HTMLSelectElement>("set-theme").value = s.theme;
+  $<HTMLInputElement>("set-searxng").value = s.searxng;
   editServer(null);
   renderServers();
   const close = () => {
@@ -403,6 +515,7 @@ function openSettings() {
       await post("settings", {
         instructions: $<HTMLTextAreaElement>("set-instructions").value,
         theme: $<HTMLSelectElement>("set-theme").value,
+        searxng: $<HTMLInputElement>("set-searxng").value,
       });
       close();
     } catch (e) {
@@ -490,7 +603,24 @@ $("composer").onsubmit = (e) => {
   e.preventDefault();
   void submit();
 };
+$("attach").innerHTML = icon("clip");
+$("attach").onclick = () => $("files").click();
+$<HTMLInputElement>("files").onchange = (e) => {
+  const f = e.target as HTMLInputElement;
+  attach(f.files ?? []);
+  f.value = "";
+};
+// a file dropped anywhere on the window, or an image pasted into the composer, is attached
+window.addEventListener("drop", (e) => {
+  if ($("settings").hidden) attach(e.dataTransfer?.files ?? []);
+});
 const input = $<HTMLTextAreaElement>("input");
+input.onpaste = (e) => {
+  const files = [...(e.clipboardData?.files ?? [])];
+  if (!files.length) return;
+  e.preventDefault();
+  attach(files);
+};
 input.oninput = grow;
 input.onkeydown = (e) => {
   // Enter sends, Shift+Enter is a new line; not while an input method is composing a word

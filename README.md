@@ -40,6 +40,9 @@ Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). I
 - **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you
   type `/` and pick it. Export a skill as a .zip to move it to another phone or share it.
 
+On a Linux computer, the desktop app (early: chats with the same files, attachments and web tools) is in
+[desktop/](desktop/).
+
 ## Build
 
 You need JDK 17+ and an Android SDK with platform 37. Set `sdk.dir` in `local.properties`, then run:
@@ -47,6 +50,9 @@ You need JDK 17+ and an Android SDK with platform 37. Set `sdk.dir` in `local.pr
 ```bash
 systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 ./gradlew assembleDebug
 ```
+
+The desktop app needs Node 24 and [Vite+](https://viteplus.dev): in `desktop/`, `vp install`, then
+`vp run install-app` builds it and installs it for your user (`vp run dist` builds the .rpm and .deb too).
 
 To make a release, see [RELEASING.md](RELEASING.md). Planned work is in [TODO.md](TODO.md).
 

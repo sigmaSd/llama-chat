@@ -90,6 +90,8 @@ function failure(status: number, text: string): GatewayError {
 export class Gateway {
   /** Servers that refused `chat_template_kwargs`, by address: asked without it from then on. */
   #noTemplateKwargs = new Set<string>();
+  /** Servers that refused tools (llama-server without --jinja), by address: asked without them from then on. */
+  #noTools = new Set<string>();
 
   async models(e: Endpoint, signal?: AbortSignal): Promise<Model[]> {
     let r: Response;
@@ -133,7 +135,7 @@ export class Gateway {
     const body: Record<string, unknown> = { model: request.model, stream: true, messages: request.messages };
     if (!this.#noTemplateKwargs.has(e.baseUrl))
       body.chat_template_kwargs = { enable_thinking: request.thinking };
-    if (request.tools?.length) body.tools = request.tools;
+    if (request.tools?.length && !this.#noTools.has(e.baseUrl)) body.tools = request.tools;
     const sent = {
       ...headers(e),
       ...(request.conversation ? { "x-conversation": request.conversation } : {}),
@@ -152,11 +154,17 @@ export class Gateway {
       }
     };
     let r = await send();
-    if (r.status >= 400 && r.status <= 422 && "chat_template_kwargs" in body) {
+    // a field the server refuses: asked again without it (each once)
+    // (llama-server refuses tools without --jinja with a 500)
+    for (let i = 0; i < 2 && r.status >= 400 && r.status <= 500; i++) {
       const text = await r.text();
-      if (!text.includes("chat_template_kwargs")) throw failure(r.status, text);
-      this.#noTemplateKwargs.add(e.baseUrl);
-      delete body.chat_template_kwargs;
+      if ("chat_template_kwargs" in body && text.includes("chat_template_kwargs")) {
+        this.#noTemplateKwargs.add(e.baseUrl);
+        delete body.chat_template_kwargs;
+      } else if ("tools" in body && /tool/i.test(text)) {
+        this.#noTools.add(e.baseUrl);
+        delete body.tools;
+      } else throw failure(r.status, text);
       r = await send();
     }
     if (!r.ok || !r.body) throw failure(r.status, await r.text());

@@ -381,6 +381,111 @@ details.reasoning .text {
   gap: 8px;
   user-select: none;
 }
+/* A tool call: one line (what it does, its state), opened for its result or while it waits for an OK. */
+details.tool {
+  margin: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 13px;
+}
+details.tool summary {
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+details.tool summary::-webkit-details-marker {
+  display: none;
+}
+details.tool .name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+details.tool .state {
+  opacity: 0.7;
+}
+details.tool.failed .state {
+  color: var(--error, #c0392b);
+  opacity: 1;
+}
+details.tool.confirm {
+  border-color: var(--accent);
+}
+details.tool .buttons {
+  display: flex;
+  gap: 8px;
+  padding: 0 10px 8px;
+}
+details.tool .result {
+  margin: 0;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+#attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  user-select: none;
+}
+#attached .attachment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  height: 48px;
+  padding: 0 22px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+#attached .attachment:has(img) {
+  padding: 0;
+  width: 48px;
+}
+#attached img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+}
+#attached .x {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+}
+#attached .x svg {
+  width: 14px;
+  height: 14px;
+}
+.msg.user .pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
+.msg.user .pics img {
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 10px;
+}
 #send {
   border-radius: 999px;
   padding: 6px 10px;

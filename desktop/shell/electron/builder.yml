@@ -1,0 +1,65 @@
+# Packaging Llama Chat (`vp run dist`, after `vp build` and `vp pack`): electron-builder, into dist/packages/.
+# The package holds Electron, the bundled main process and server (dist/app/), the built window (app/ui/dist/)
+# and the icon: no node_modules, everything is bundled. Linux: AppImage (runs anywhere), .rpm and .deb (the
+# .rpm needs rpm-build and libxcrypt-compat on the machine that builds it: tools/dist-check.ts says so first;
+# `vp run install-app` builds the AppImage alone). Only Linux has been tried; Windows and macOS are untested.
+
+appId: io.github.sigmasd.llamachat
+productName: Llama Chat
+copyright: Copyright © 2026 Bedis Nbiba
+directories:
+  output: dist/packages
+files:
+  - dist/app/**
+  - app/ui/dist/**
+  - app/icon.png
+  - package.json
+  - "!**/node_modules/**"
+asar: true
+
+linux:
+  target: [AppImage, deb, rpm]
+  category: Utility
+  icon: app/icon.png
+  executableName: llama-chat
+  maintainer: Bedis Nbiba
+  synopsis: Chat with your own AI models, on any OpenAI-compatible server
+  description: A chat window for your own models (llama.cpp's llama-server, llamatop, any OpenAI-compatible server), with the same chats as Llama Chat on Android.
+  syncDesktopName: true # the window belongs to llama-chat.desktop (package.json desktopName)
+  desktop:
+    entry:
+      Name: Llama Chat
+      Comment: Chat with your own AI models
+      Keywords: llama;llm;chat;ai;model;
+appImage:
+  artifactName: llama-chat-${version}-${arch}.AppImage
+# the current AppImage runtime (libfuse 3 built in), as in llamatop: the old default needs FUSE 2, gone from Fedora
+toolsets:
+  appimage: "1.0.3"
+deb:
+  artifactName: llama-chat_${version}_${arch}.deb
+rpm:
+  artifactName: llama-chat-${version}.${arch}.rpm
+  # no /usr/lib/.build-id links: every Electron app ships the same binaries, so two of them installed with
+  # dnf conflict ("file /usr/lib/.build-id/… conflicts with file from package …")
+  fpm: ["--rpm-rpmbuild-define", "_build_id_links none"]
+
+win:
+  target: nsis
+  icon: app/icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: llama-chat-${version}-setup.exe
+
+mac:
+  target: [dmg, zip]
+  category: public.app-category.productivity
+  icon: app/icon.png
+  # not signed with a developer certificate; ad-hoc signed because Apple Silicon refuses an unsigned app
+  identity: "-"
+  hardenedRuntime: false
+
+# Automatic updates: none yet, the app never looks. Desktop releases would share the Android app's GitHub
+# releases (sigmaSd/llama-chat), so they wait for a tag scheme of their own.

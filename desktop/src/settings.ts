@@ -26,6 +26,8 @@ export interface Settings {
   /** The user's own instructions, put on top of the system prompt. */
   instructions: string;
   theme: Theme;
+  /** The user's SearXNG for web searches (its address); empty: DuckDuckGo. */
+  searxng: string;
 }
 
 export const defaults: Settings = {
@@ -35,6 +37,7 @@ export const defaults: Settings = {
   thinking: [],
   instructions: "",
   theme: "auto",
+  searxng: "",
 };
 
 /** A server's name from its address: the host's first label ("my-pc.tailnet.ts.net" → "my-pc"), an IP whole. */
@@ -100,6 +103,7 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
     thinking: Array.isArray(raw.thinking) ? raw.thinking.map(String) : [],
     instructions: str("instructions"),
     theme,
+    searxng: str("searxng"),
   };
 }
 

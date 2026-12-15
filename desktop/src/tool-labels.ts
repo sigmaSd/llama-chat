@@ -1,0 +1,43 @@
+// What a tool call's card says (src/tools.ts runs them): apart, so the window can import it without the
+// tools themselves (the calculator's engine, the web code).
+
+import type { ToolCallRecord } from "./history.ts";
+
+/** The call's arguments; {} when they aren't JSON (a model's slip, or cut off). */
+export function args(call: ToolCallRecord): Record<string, unknown> {
+  try {
+    const a = JSON.parse(call.arguments || "{}") as unknown;
+    return a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const short = (url: string) =>
+  url
+    .replace(/^https?:\/\/(www\.)?/, "")
+    .replace(/\/$/, "")
+    .slice(0, 60);
+
+/** What the call's card says. */
+export function label(call: ToolCallRecord): string {
+  const a = args(call);
+  const s = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
+  switch (call.name) {
+    case "web_search":
+      return `Search: ${s("query")}`;
+    case "read_page": {
+      const keep = Array.isArray(a.keep) && a.keep.length ? ` (${a.keep.join(", ")})` : "";
+      const offset = typeof a.offset === "number" && a.offset > 0 ? ` from ${a.offset}` : "";
+      return `Read ${short(s("url"))}${keep}${offset}`;
+    }
+    case "calculate":
+      return "Calculate";
+    case "copy_text":
+      return `Copy “${s("text").slice(0, 60)}”`;
+    case "open_url":
+      return `Open ${short(s("url"))}`;
+    default:
+      return call.name;
+  }
+}

@@ -22,8 +22,16 @@
       <main id="main">
         <div id="messages"></div>
         <form id="composer">
+          <div id="attached" hidden></div>
           <textarea id="input" rows="1" dir="auto" placeholder="Ask anything" autofocus></textarea>
           <div class="row">
+            <button
+              type="button"
+              class="ghost"
+              id="attach"
+              title="Attach images, PDFs or text files"
+            ></button>
+            <input type="file" id="files" multiple hidden />
             <button
               type="button"
               class="chip"

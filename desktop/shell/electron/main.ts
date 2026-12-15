@@ -6,7 +6,17 @@
 //   --no-window  start without opening the window (testing; stop it with Ctrl+C)
 // LLAMACHAT_USERDATA moves the app's own files (testing: never the real settings, chats and window place).
 
-import { app, type BrowserWindow, dialog, Menu, nativeTheme, safeStorage, session } from "electron";
+import {
+  app,
+  type BrowserWindow,
+  clipboard,
+  dialog,
+  Menu,
+  nativeTheme,
+  safeStorage,
+  session,
+  shell,
+} from "electron";
 import { createWriteStream, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,6 +85,9 @@ async function main() {
         }
       : undefined,
     setTheme: (theme) => (nativeTheme.themeSource = themeSource(theme)),
+    // the model's copy_text and open_url (the core checked the address and the user allowed it)
+    copy: (text) => clipboard.writeText(text),
+    openExternal: (url) => void shell.openExternal(url),
   };
   await core.init();
 

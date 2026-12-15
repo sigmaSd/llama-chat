@@ -4,8 +4,9 @@
 // The window reaches it through src/server.ts and hears of changes through onChange.
 
 import { join } from "node:path";
+import { type Attached, isEmpty, nothing, request as withAttached } from "./attach.ts";
 import { type ApiMessage, Gateway, GatewayError, type Model } from "./gateway.ts";
-import { type Chat, type ChatInfo, History, message, type Message } from "./history.ts";
+import { type Chat, type ChatInfo, History, message, type Message, type ToolCallRecord } from "./history.ts";
 import {
   defaults,
   type Protect,
@@ -16,12 +17,19 @@ import {
   type Theme,
   writeSettings,
 } from "./settings.ts";
+import { DEFINITIONS, run as runTool, TOOL_NOTE } from "./tools.ts";
 
 /** What the shell does for the core (absent in tests and the browser mode). */
 export interface Shell {
   protect?: Protect;
   setTheme?: (theme: Theme) => void;
+  /** For the tools: the system clipboard, and a link opened in the user's browser. */
+  copy?: (text: string) => void;
+  openExternal?: (url: string) => void;
 }
+
+/** Model turns per answer: each can call tools (searches, pages); the last one has none, so it answers. */
+const MAX_ROUNDS = 25;
 
 /** A model as the picker lists it: on which server ([server], its address), shown as "id · [where]". */
 export interface Listed extends Model {
@@ -40,10 +48,35 @@ concisely; give detail when asked for it. Use Markdown only where it helps (list
 
 const NAMING = `You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.`;
 
-/** The system prompt as sent: the user's own instructions on top. */
+/** The system prompt as sent: the user's own instructions on top, what the tools are for below. */
 export function systemPrompt(instructions: string): string {
   const own = instructions.trim();
-  return (own ? `The user's own instructions:\n${own}\n\n` : "") + SYSTEM.replace(/\n/g, " ");
+  return (
+    (own ? `The user's own instructions:\n${own}\n\n` : "") +
+    `${SYSTEM.replace(/\n/g, " ")}\n\n${TOOL_NOTE.replace(/\n/g, " ")}`
+  );
+}
+
+/** "[Tue 15 Dec 2026, 13:05]": put before each request, so the system prompt stays the same (Android's too). */
+export function stamp(now = new Date()): string {
+  const day = now.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  const time = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return `[${day.replace(/,/g, "")}, ${time}]`;
+}
+
+/** The arguments as sent back: JSON, or {} when the model's were cut off (the server would refuse the chat). */
+function sentArguments(call: ToolCallRecord): string {
+  try {
+    JSON.parse(call.arguments || "{}");
+    return call.arguments || "{}";
+  } catch {
+    return "{}";
+  }
 }
 
 /** The chat as the server takes it: answers that failed before writing anything are left out. */
@@ -53,7 +86,19 @@ export function apiMessages(system: string, messages: Message[]): ApiMessage[] {
     if (m.role === "Tool") out.push({ role: "tool", tool_call_id: m.toolCallId ?? "", content: m.content });
     else if (m.role === "Assistant") {
       if (!m.content && !m.toolCalls.length) continue;
-      out.push({ role: "assistant", content: m.content });
+      out.push(
+        m.toolCalls.length
+          ? {
+              role: "assistant",
+              content: m.content,
+              tool_calls: m.toolCalls.map((c) => ({
+                id: c.id,
+                type: "function" as const,
+                function: { name: c.name, arguments: sentArguments(c) },
+              })),
+            }
+          : { role: "assistant", content: m.content },
+      );
     } else if (m.images.length)
       out.push({
         role: "user",
@@ -65,6 +110,26 @@ export function apiMessages(system: string, messages: Message[]): ApiMessage[] {
     else out.push({ role: "user", content: m.content });
   }
   return out;
+}
+
+/**
+ * After a stop: calls cut off while being written go (their half arguments would make the server refuse the
+ * chat), the ones that never ran are Declined, and each call has its result, so the chat can go on.
+ */
+export function mend(chat: Chat) {
+  for (let i = 0; i < chat.messages.length; i++) {
+    const m = chat.messages[i];
+    if (m.role !== "Assistant" || !m.toolCalls.length) continue;
+    m.toolCalls = m.toolCalls.filter((c) => c.state !== "Streaming" && c.name);
+    let end = i + 1;
+    while (end < chat.messages.length && chat.messages[end].role === "Tool") end++;
+    for (const c of m.toolCalls) {
+      if (chat.messages.slice(i + 1, end).some((t) => t.toolCallId === c.id)) continue;
+      if (c.state !== "Done" && c.state !== "Failed") c.state = "Declined";
+      c.result ||= "Stopped by the user.";
+      chat.messages.splice(end++, 0, message("Tool", c.result, { toolCallId: c.id }));
+    }
+  }
 }
 
 /** A title from the model's reply: its first line without markdown, labels or quotes; null if it's no title. */
@@ -96,6 +161,8 @@ export class Core {
   #chats = new Map<string, Chat>();
   /** The answers being written, by chat: their stop. */
   #running = new Map<string, AbortController>();
+  /** Calls waiting for the user's OK, by "<chat>/<call id>": their answer. */
+  #asking = new Map<string, (yes: boolean) => void>();
   /** What an answer waits for before its first word ("Starting the model…"), by chat. */
   #status = new Map<string, string>();
   #listeners = new Set<(c: Change) => void>();
@@ -175,7 +242,7 @@ export class Core {
   /** The model picked (`model`, with `server`: its server's address), the instructions, the theme. */
   async setSettings(patch: Record<string, unknown>) {
     const s = { ...this.settings };
-    for (const k of ["model", "server", "instructions"] as const)
+    for (const k of ["model", "server", "instructions", "searxng"] as const)
       if (typeof patch[k] === "string") s[k] = (patch[k] as string).trim();
     if (patch.theme === "auto" || patch.theme === "light" || patch.theme === "dark") s.theme = patch.theme;
     this.settings = s;
@@ -282,16 +349,19 @@ export class Core {
   }
 
   /** Sends a request: into the chat [id], or a new chat. Returns the chat's id; the answer streams in. */
-  send(id: string | null, text: string): { id: string } {
-    const request = text.trim();
-    if (!request) throw new UserError("Write something first");
+  send(id: string | null, text: string, attached: Attached = nothing()): { id: string } {
+    if (!text.trim() && isEmpty(attached)) throw new UserError("Write something first");
     if (!this.settings.servers.length) throw new UserError("Add a server in Settings first");
     const chat: Chat = id
       ? this.#open(id)
       : { id: crypto.randomUUID(), task: "Chat", name: null, mailed: false, messages: [] };
     if (this.#running.has(chat.id)) throw new UserError("Wait for the answer, or stop it");
     this.#chats.set(chat.id, chat);
-    chat.messages.push(message("User", request));
+    // the chat shows what was typed; the model also reads when (stamp) and the files' text
+    const m = withAttached(text, attached);
+    chat.messages.push(
+      message("User", `${stamp()}\n${m.content}`, { images: m.images, shown: m.shown ?? m.content }),
+    );
     this.history.save(chat);
     this.#notify({ what: "state" });
     void this.#answer(chat);
@@ -302,7 +372,7 @@ export class Core {
   retry(id: string) {
     const chat = this.#open(id);
     if (this.#running.has(id)) return;
-    const last = chat.messages.findLastIndex((m) => m.role === "User");
+    const last = chat.messages.findLastIndex((m) => m.role === "User" && !m.auto);
     if (last < 0) return;
     chat.messages.splice(last + 1);
     void this.#answer(chat);
@@ -312,6 +382,11 @@ export class Core {
     this.#running.get(id)?.abort();
   }
 
+  /** The user's answer to a call waiting for an OK (its card's Allow or Decline). */
+  decide(id: string, call: string, yes: boolean) {
+    this.#asking.get(`${id}/${call}`)?.(yes);
+  }
+
   deleteChat(id: string) {
     this.stop(id);
     this.#chats.delete(id);
@@ -319,10 +394,14 @@ export class Core {
     this.#notify({ what: "state" });
   }
 
+  /**
+   * Streams an answer; when it calls tools, runs them (a link opened once the user allows it) and streams
+   * the next answer with their results, until one calls none. As on Android (Conversation.answer).
+   */
   async #answer(chat: Chat) {
     const stop = new AbortController();
     this.#running.set(chat.id, stop);
-    const answer = message("Assistant");
+    let answer = message("Assistant");
     chat.messages.push(answer);
     this.#status.set(chat.id, "Waiting for the server…");
     this.#notify({ what: "chat", id: chat.id });
@@ -332,24 +411,75 @@ export class Core {
       if (!this.models.find((m) => m.id === model && m.server === server.baseUrl)?.ready)
         this.#status.set(chat.id, "Starting the model (the first answer can take a while)…");
       this.#notify({ what: "chat", id: chat.id });
-      const messages = apiMessages(systemPrompt(this.settings.instructions), chat.messages.slice(0, -1));
       const thinking = this.settings.thinking.includes(model);
-      for await (const e of this.#gateway.stream(
-        server,
-        { model, messages, thinking, conversation: chat.id },
-        stop.signal,
-      )) {
-        if (e.type === "text") {
-          this.#status.delete(chat.id);
-          answer.reasoning += e.reasoning ?? "";
-          answer.content += e.content ?? "";
-        } else if (e.type === "stats") answer.stats = [e.perSecond, e.cached, e.prompt, e.predicted];
+      for (let round = 0; ; round++) {
+        const last = round === MAX_ROUNDS - 1;
+        if (round > 0) {
+          if (last)
+            chat.messages.push(
+              message("User", "[That's enough tools for this request: answer now with what you found.]", {
+                auto: true,
+              }),
+            );
+          answer = message("Assistant");
+          chat.messages.push(answer);
+          this.history.save(chat);
+        }
+        const messages = apiMessages(systemPrompt(this.settings.instructions), chat.messages.slice(0, -1));
+        for await (const e of this.#gateway.stream(
+          server,
+          { model, messages, thinking, conversation: chat.id, tools: last ? undefined : DEFINITIONS },
+          stop.signal,
+        )) {
+          if (e.type === "text") {
+            this.#status.delete(chat.id);
+            answer.reasoning += e.reasoning ?? "";
+            answer.content += e.content ?? "";
+          } else if (e.type === "tool") {
+            this.#status.delete(chat.id);
+            const calls = answer.toolCalls;
+            while (calls.length <= e.index)
+              calls.push({
+                id: `call_${round}_${calls.length}`,
+                name: "",
+                arguments: "",
+                state: "Streaming",
+                result: "",
+                browser: false,
+                page: null,
+              });
+            const c = calls[e.index];
+            if (e.id) c.id = e.id;
+            if (e.name) c.name += e.name;
+            if (e.arguments) c.arguments += e.arguments;
+          } else if (e.type === "stats") answer.stats = [e.perSecond, e.cached, e.prompt, e.predicted];
+          this.#notify({ what: "chat", id: chat.id });
+        }
+        // Qwen answers start with a blank line after thinking
+        answer.content = answer.content.trim();
+        if (!answer.toolCalls.length) break;
+        for (const c of answer.toolCalls) c.state = "Waiting"; // they run one after another
         this.#notify({ what: "chat", id: chat.id });
+        for (const call of answer.toolCalls) {
+          call.state = "Running";
+          this.#notify({ what: "chat", id: chat.id });
+          call.result = await runTool(call, {
+            searxng: this.settings.searxng,
+            copy: this.shell.copy,
+            openExternal: this.shell.openExternal,
+            signal: stop.signal,
+            confirm: (c) => this.#ask(chat, c, stop.signal),
+          });
+          chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
+          this.#notify({ what: "chat", id: chat.id });
+        }
+        this.history.save(chat);
       }
     } catch (e) {
       // stopped by the user: what was written stays, no error
       if (!stop.signal.aborted) answer.error = e instanceof Error ? e.message : String(e);
     } finally {
+      if (stop.signal.aborted) mend(chat);
       this.#running.delete(chat.id);
       this.#status.delete(chat.id);
       this.history.save(chat);
@@ -357,6 +487,22 @@ export class Core {
       this.#notify({ what: "state" });
     }
     if (!chat.name && answer.content && !answer.error) void this.#name(chat, answer.content);
+  }
+
+  /** Shows the call's Allow / Decline and waits for the user (a stop declines it). */
+  #ask(chat: Chat, call: ToolCallRecord, signal: AbortSignal): Promise<boolean> {
+    const key = `${chat.id}/${call.id}`;
+    this.#notify({ what: "chat", id: chat.id });
+    return new Promise((done) => {
+      const end = (yes: boolean) => {
+        this.#asking.delete(key);
+        signal.removeEventListener("abort", no);
+        done(yes);
+      };
+      const no = () => end(false);
+      this.#asking.set(key, end);
+      signal.addEventListener("abort", no);
+    });
   }
 
   /**

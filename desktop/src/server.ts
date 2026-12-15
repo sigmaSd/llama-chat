@@ -10,12 +10,14 @@ import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } f
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
+import { readAttached } from "./attach.ts";
 import { type Core, UserError } from "./core.ts";
 import { CSP, guard, newSecret } from "./guard.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -29,7 +31,7 @@ export interface Served {
   close: () => void;
 }
 
-function readBody(req: IncomingMessage, limit = 8 << 20): Promise<Buffer> {
+function readBody(req: IncomingMessage, limit = 32 << 20): Promise<Buffer> {
   return new Promise((done, reject) => {
     const chunks: Buffer[] = [];
     let n = 0;
@@ -54,8 +56,9 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "server-save": (b) => core.saveServer(b),
     "server-remove": (b) => core.removeServer(str(b.baseUrl)),
     thinking: (b) => core.setThinking(str(b.model), b.on === true),
-    send: (b) => core.send(str(b.chat) || null, str(b.text)),
+    send: (b) => core.send(str(b.chat) || null, str(b.text), readAttached(b.attached)),
     stop: (b) => core.stop(str(b.chat)),
+    "tool-decide": (b) => core.decide(str(b.chat), str(b.call), b.yes === true),
     retry: (b) => core.retry(str(b.chat)),
     "chat-delete": (b) => core.deleteChat(str(b.chat)),
   };

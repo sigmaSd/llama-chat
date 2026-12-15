@@ -12,3 +12,10 @@ share formats, not code: a chat file written by one is read by the other (src/hi
 - Temporary files go in ~/dev/tmp, never /tmp.
 - `src/` has no Electron in it (node:* and web standards only): everything Electron is in `shell/electron/`.
 - A change to a format the Android app also reads (chats, settings it may import) changes both apps.
+- Packages: `vp run install-app` builds the AppImage and installs it for the user (menu entry, `llama-chat`);
+  `vp run dist` also builds the .rpm and .deb (shell/electron/builder.yml). Run the installed copy once on
+  scratch data (`LLAMACHAT_USERDATA=<dir> llama-chat --dev --no-window`) after touching the build: the
+  calculator's WebAssembly and pdf.js are bundled, and break only there.
+- The model's tools (src/tools.ts) keep the Android app's names and arguments; anything that reaches outside
+  the app by itself (opening a link) waits for the user's Allow. read_page never reads this computer or the
+  local network (src/web.ts checkUrl).

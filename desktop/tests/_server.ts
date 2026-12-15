@@ -26,6 +26,10 @@ export interface FakeOptions {
   key?: string;
   /** Wait this long between words (ms). */
   delay?: number;
+  /** Called (in pieces) when the chat's last message is the user's, before any words; answered after the results. */
+  toolCalls?: { name: string; arguments: string }[];
+  /** Refuse tools as llama-server without --jinja does. */
+  noTools?: boolean;
   /** What /v1/models lists (llamatop's: qwen not ready, gemma ready, whisper for speech). */
   models?: { id: string; meta?: Record<string, unknown> }[];
 }
@@ -79,8 +83,40 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
           JSON.stringify({ error: { message: "Unrecognized request argument: chat_template_kwargs" } }),
         );
       }
+      if (o.noTools && "tools" in body) {
+        res.writeHead(500, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ error: { message: "tools param requires --jinja flag" } }));
+      }
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (x: unknown) => res.write(`data: ${JSON.stringify(x)}\n\n`);
+      const messages = (body.messages ?? []) as { role: string }[];
+      if (o.toolCalls && "tools" in body && messages.at(-1)?.role === "user") {
+        for (const [index, c] of o.toolCalls.entries()) {
+          const half = Math.floor(c.arguments.length / 2);
+          send({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index,
+                      id: `t${index}`,
+                      function: { name: c.name, arguments: c.arguments.slice(0, half) },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+          send({
+            choices: [
+              { delta: { tool_calls: [{ index, function: { arguments: c.arguments.slice(half) } }] } },
+            ],
+          });
+        }
+        send({ choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+        return res.end("data: [DONE]\n\n");
+      }
       if (o.reasoning) send({ choices: [{ delta: { reasoning_content: o.reasoning } }] });
       for (const w of o.words ?? ["Hello", " there", "!"]) {
         if (o.delay) await new Promise((r) => setTimeout(r, o.delay));
