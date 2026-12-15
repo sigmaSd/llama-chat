@@ -292,13 +292,23 @@ object Files {
      * Notification, which WebView doesn't have, shows through `notify`.
      */
     private const val SHIM = """(function(){var n=window.llamachatNative;if(!n||window.llamachat)return;
-var waiting={},next=0;
+var waiting={},next=0,wakeFn=null;
 window.__llamachatAnswer=function(id,text,error){var w=waiting[id];if(!w)return;delete waiting[id];if(error!=null)w[1](new Error(error));else w[0](text)};
+var call=function(f){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];f(id)})};
+var wake=function(d,t){return call(function(id){n.wake(id,d,String(t))}).then(function(x){return x==='true'})};
+var json=function(s,d){try{return JSON.parse(s)}catch(_){return d}};
+window.__llamachatWake=function(){var tries=0;(function go(){if(!wakeFn){if(++tries<30)return setTimeout(go,100);return n.woke(false,'The page has no llamachat.onWake(…)')}
+Promise.resolve().then(function(){return wakeFn()}).then(function(r){n.woke(true,r==null?'':String(r))},function(e){n.woke(false,String(e&&e.message||e))})})()};
 window.llamachat={read:function(p){return n.read(String(p))},write:function(p,t){return n.write(String(p),String(t))},
 list:function(){return n.list()},remove:function(p){return n.remove(String(p))},
 ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.ask(id,String(prompt),String(o.system||''))})},
 tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.tool(id,String(name),JSON.stringify(args||{}))})},
-notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))}};
+notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))},
+hidden:n.hidden(),onWake:function(f){wakeFn=f},
+wake:{daily:function(t){return wake('',t)},weekly:function(d,t){return wake(String(d),t)},status:function(){return json(n.wakeStatus(),null)}},
+reminders:{list:function(){return json(n.reminders(),[])},
+replace:function(l){var r=(l||[]).map(function(x){return{at:x.at instanceof Date?x.at.getTime():x.at,text:String(x.text==null?'':x.text),ring:!!(x.ring||x.alarm)}});
+return call(function(id){n.setReminders(id,JSON.stringify(r))}).then(Number)}}};
 if(!window.Notification){var N=function(title,o){o=o||{};n.notify(String(title),String(o.body||''))};N.permission='granted';
 N.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('granted')};window.Notification=N}
 if(!window.speechSynthesis&&n.speak){
@@ -325,7 +335,14 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
      * and delete the files, so a page keeps its data (a tracker, a list it edits), and ask the model. Only
      * while [allowed]: other sites get nothing from it.
      */
-    class Bridge(private val allowed: () -> Boolean, private val host: Host? = null) {
+    class Bridge(
+        private val allowed: () -> Boolean,
+        private val host: Host? = null,
+        /** The artifact the page is (its own reminders and wake), or null for a page of the model's files. */
+        private val page: String? = null,
+        /** Running hidden on its schedule ([PageRuns]): nobody is there to ask, or to hear it. */
+        private val hidden: Boolean = false,
+    ) {
         init {
             Speech.warm(app)
         }
@@ -336,6 +353,9 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
             suspend fun ask(call: ToolCall): android.content.Context?
 
             fun notify(title: String, text: String)
+
+            /** The user's OK for the page to wake on [days] (none: every day) at [hour]:[minute]; true once it's on. */
+            suspend fun wake(days: Set<Int>, hour: Int, minute: Int): Boolean
         }
 
         companion object {
@@ -366,6 +386,7 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
         @JavascriptInterface
         fun ask(id: String, prompt: String, system: String) {
             if (!allowed()) return answer(id, null, "not allowed here")
+            if (hidden) return answer(id, null, HIDDEN)
             scope.launch {
                 try {
                     val b = StringBuilder()
@@ -384,6 +405,7 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
         @JavascriptInterface
         fun tool(id: String, name: String, args: String) {
             if (!allowed()) return answer(id, null, "not allowed here")
+            if (hidden) return answer(id, null, HIDDEN)
             scope.launch {
                 try {
                     val call = Tools.fromPage(name, args, host?.let { h -> h::ask })
@@ -407,6 +429,7 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
             val h = host
             main.post {
                 when {
+                    hidden -> page?.let(Artifacts::get)?.let { a -> Artifacts.notify(a, title, text) }
                     h != null -> h.notify(title, text)
                     Browser.shown && Schedules.canNotify() -> Schedules.notify(
                         Schedules.CHANNEL_REMINDERS, (title + text + System.nanoTime()).hashCode(), title.ifBlank { "Llama Chat" }, text,
@@ -426,6 +449,98 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
         @JavascriptInterface
         fun voices(): String = guard { Speech.voices() } ?: "[]"
 
+        @JavascriptInterface
+        fun hidden(): Boolean = hidden
+
+        /** Called by a page run hidden when its `llamachat.onWake` is done: whether it worked, and what it said. */
+        var onWoke: ((Boolean, String) -> Unit)? = null
+
+        /** How many reminders the page set in this run (null: none set). */
+        @Volatile
+        var set: Int? = null
+
+        @JavascriptInterface
+        fun woke(ok: Boolean, message: String) {
+            onWoke?.invoke(ok, message)
+        }
+
+        /**
+         * `llamachat.wake.weekly(day, time)` / `.daily(time)`: in the artifact, the user's OK (once); in the
+         * chat's check, only noted; hidden, whether it's on.
+         */
+        @JavascriptInterface
+        fun wake(id: String, days: String, time: String) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            val d = days.split(',', ' ').filter { it.isNotBlank() }.map { DAY_NAMES.indexOf(it.trim().take(3).lowercase()) + 1 }
+            if (d.any { it == 0 }) return answer(id, null, "days are mon, tue, wed, thu, fri, sat, sun")
+            val hm = time.split(':').mapNotNull { it.trim().toIntOrNull() }
+            if (hm.size < 2 || hm[0] !in 0..23 || hm[1] !in 0..59) return answer(id, null, "give the time as HH:MM")
+            scope.launch {
+                val on = when {
+                    host != null -> host.wake(d.toSet(), hm[0], hm[1])
+                    page != null -> Schedules.wakeOf(page)?.enabled == true
+                    else -> true.also { Browser.note("llamachat.wake(${days.ifBlank { "every day" }} at $time): in the artifact, it asks the user once, then wakes the page hidden at that time") }
+                }
+                answer(id, on.toString(), null)
+            }
+        }
+
+        /** The page's wake: `{on, days, time, lastRun}`, or null when it has none. */
+        @JavascriptInterface
+        fun wakeStatus(): String = guard {
+            val s = page?.let(Schedules::wakeOf) ?: return@guard "null"
+            JSONObject().put("on", s.enabled).put("days", JSONArray(s.days.sorted().map { DAY_NAMES[it - 1] })).put("time", "%02d:%02d".format(s.hour, s.minute))
+                .put("lastRun", s.lastRun).toString()
+        } ?: "null"
+
+        /** The page's own reminders, soonest first: `[{at: "YYYY-MM-DDTHH:MM", text, ring}]`. */
+        @JavascriptInterface
+        fun reminders(): String = guard {
+            val f = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.ROOT)
+            JSONArray(Schedules.reminders.filter { it.page == page && page != null }.sortedBy { it.at }.map { JSONObject().put("at", f.format(it.at)).put("text", it.text).put("ring", it.alarm) }).toString()
+        } ?: "[]"
+
+        /** `llamachat.reminders.replace(list)`: the page's reminders become [json]'s; answers how many were set. */
+        @JavascriptInterface
+        fun setReminders(id: String, json: String) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            val list = try {
+                val a = JSONArray(json)
+                if (a.length() > MAX_PAGE_REMINDERS) throw IllegalArgumentException("at most $MAX_PAGE_REMINDERS reminders: plan fewer days ahead")
+                (0 until a.length()).map { i ->
+                    val r = a.getJSONObject(i)
+                    val at = time(r.opt("at")) ?: throw IllegalArgumentException("reminder ${i + 1}: “at” is a Date, a time in ms, or \"YYYY-MM-DDTHH:MM\"")
+                    val text = r.optString("text").trim().ifEmpty { throw IllegalArgumentException("reminder ${i + 1} has no text") }
+                    Triple(text.take(200), at, r.optBoolean("ring"))
+                }
+            } catch (e: Exception) {
+                return answer(id, null, e.message ?: e.toString())
+            }
+            main.post {
+                val p = page
+                if (p == null) {
+                    val f = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.ENGLISH)
+                    val times = list.map { it.second }.sorted()
+                    Browser.note("llamachat.reminders.replace: ${list.size} reminders" + (if (times.isEmpty()) "" else ", ${f.format(times.first())} to ${f.format(times.last())}") + ": set when the page runs as the user's artifact")
+                    return@post answer(id, list.count { it.second > System.currentTimeMillis() }.toString(), null)
+                }
+                val n = Schedules.setPageReminders(p, Artifacts.get(p)?.name ?: "A page", list)
+                set = n
+                answer(id, n.toString(), null)
+            }
+        }
+
+        /** A Date's time (ms), an ISO time with its zone, or a local "YYYY-MM-DDTHH:MM". */
+        private fun time(v: Any?): Long? = when (v) {
+            is Number -> v.toLong()
+            is String -> runCatching { java.time.OffsetDateTime.parse(v.trim()).toInstant().toEpochMilli() }.getOrNull()
+                ?: runCatching {
+                    java.time.LocalDateTime.parse(v.trim().replace(' ', 'T').let { if (it.length == 16) "$it:00" else it }.take(19))
+                        .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }.getOrNull()
+            else -> null
+        }
+
         /** Says an utterance, telling the page when it starts and ends (its events). */
         @JavascriptInterface
         fun speak(id: String, text: String, lang: String, rate: Float, pitch: Float) {
@@ -435,7 +550,7 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
                 main.post { web?.evaluateJavascript(js, null) }
             }
             // The model checking its page out of sight: nothing said aloud, but the page goes on as if it was.
-            if (host == null && !Browser.shown) {
+            if (hidden || (host == null && !Browser.shown)) {
                 Browser.note("speechSynthesis said “${text.take(80)}”: it speaks when the user has the page on screen")
                 tell("start")
                 tell("end")
@@ -461,6 +576,12 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
         }
     }
 }
+
+/** Why a page run hidden can't use the model or the tools. */
+private const val HIDDEN = "Not while the page runs hidden: it can use its files, its reminders (llamachat.reminders) and llamachat.notify."
+
+/** The most reminders one page keeps (Android allows an app about 500 alarms in all). */
+private const val MAX_PAGE_REMINDERS = 300
 
 /** What a page's `llamachat.ask` gets as instructions when it gives none. */
 private const val ASK_SYSTEM = "You answer requests from a small app on the user's phone. Reply with exactly what the request asks for, with no introduction or comments."

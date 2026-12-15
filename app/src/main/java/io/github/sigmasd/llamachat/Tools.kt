@@ -327,6 +327,13 @@ object Tools {
                     "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
                     "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
                     "the web's Notification doesn't exist here, and a page's timers stop when it's closed, so for later use the remind tool. " +
+                    "A saved artifact can also run by itself, hidden, to plan reminders whose times change (prayer times, a medicine course): " +
+                    "llamachat.onWake(async () => {…}) is what runs then (return a short summary). await llamachat.wake.weekly('sun', '01:00') (or wake.daily('01:00')), called as the page opens, " +
+                    "asks the user once to let it wake at that time, and is true while it's on. await llamachat.reminders.replace([{at: a Date or 'YYYY-MM-DDTHH:MM', text, ring}]) sets the page's own reminders, " +
+                    "replacing every one it set before, with no tap from the user (ring: true rings like an alarm); llamachat.reminders.list() gives them. " +
+                    "Take times from an API when there's one (prayer times: api.aladhan.com, a month per request), keep its last answer (localStorage) and plan from that, so a run without internet still works. " +
+                    "Plan about 10 days ahead, and plan again on wake, each time the page opens, and when its settings change. " +
+                    "llamachat.hidden is true while it runs hidden: then only its files, localStorage, its reminders and notify work. " +
                     "While you check a page, its notifications and the tools that ask the user don't run: the page's reading says what it did, so don't check with read_notifications.",
                 JSONObject().put("path", p("string", "Like notes/shopping.md or fajr/index.html")).put("content", p("string", "The whole file")),
                 listOf("path", "content"),
@@ -1008,7 +1015,7 @@ object Tools {
         if (t + r == 0) "" else "\n\nAlso set up: $t scheduled task${if (t == 1) "" else "s"}, $r reminder${if (r == 1) "" else "s"} (list_scheduled_tasks)."
     }
 
-    private fun taskList() = Schedules.list.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
+    private fun taskList() = Schedules.list.filter { !it.isPage }.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
 
     private fun schedule(a: JSONObject): Schedule? {
         val (h, m) = a.optString("time").split(':').mapNotNull { it.trim().toIntOrNull() }.takeIf { it.size >= 2 }?.let { it[0] to it[1] } ?: return null

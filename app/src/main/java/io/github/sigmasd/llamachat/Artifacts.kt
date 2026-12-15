@@ -46,6 +46,8 @@ data class Artifact(
     val allowed: Set<String> = emptySet(),
     /** It opens with the status bar and the navigation buttons hidden (a swipe shows them for a moment). */
     val fullScreen: Boolean = false,
+    /** Its page's last runs on its schedule ([PageRuns]), newest first. */
+    val runs: List<PageRun> = emptyList(),
 )
 
 object Artifacts {
@@ -82,6 +84,9 @@ object Artifacts {
                 j.getString("entry"), j.getInt("version"), j.getInt("latest"), j.optLong("updated"),
                 j.optJSONArray("allowed")?.let { l -> (0 until l.length()).map(l::getString).toSet() } ?: emptySet(),
                 j.optBoolean("fullScreen"),
+                j.optJSONArray("runs")?.let { l ->
+                    (0 until l.length()).map { k -> l.getJSONObject(k).let { r -> PageRun(r.getLong("at"), r.optLong("ms"), r.optBoolean("ok"), r.optString("text")) } }
+                } ?: emptyList(),
             )
         }
     }
@@ -92,7 +97,8 @@ object Artifacts {
             a.put(
                 JSONObject().put("id", it.id).put("name", it.name).put("icon", it.icon).put("color", it.color).put("source", it.source)
                     .put("entry", it.entry).put("version", it.version).put("latest", it.latest).put("updated", it.updated)
-                    .put("allowed", JSONArray(it.allowed.sorted())).put("fullScreen", it.fullScreen),
+                    .put("allowed", JSONArray(it.allowed.sorted())).put("fullScreen", it.fullScreen)
+                    .put("runs", JSONArray(it.runs.map { r -> JSONObject().put("at", r.at).put("ms", r.ms).put("ok", r.ok).put("text", r.text) })),
             )
         }
         val tmp = File(root, "index.json.tmp")
@@ -135,6 +141,7 @@ object Artifacts {
             source, entry, version, version, System.currentTimeMillis(),
             old?.allowed ?: emptySet(), // like an app's permissions after an update
             old?.fullScreen ?: false,
+            old?.runs ?: emptyList(),
         )
         list.removeAll { it.id == id }
         list.add(0, a)
@@ -198,6 +205,13 @@ object Artifacts {
         store()
     }
 
+    /** Keeps a run of its page, with the few before it. */
+    fun logRun(id: String, run: PageRun) {
+        val i = list.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return
+        list[i] = list[i].copy(runs = (listOf(run) + list[i].runs).take(10))
+        store()
+    }
+
     /** A notification from its page (`llamachat.notify`), which opens it. */
     fun notify(a: Artifact, title: String, text: String) =
         Schedules.notify(Schedules.CHANNEL_REMINDERS, (a.id + System.nanoTime()).hashCode(), title.ifBlank { a.name }, text, intent(app, a))
@@ -222,6 +236,7 @@ object Artifacts {
 
     /** Deletes it, its versions and what it kept in its own storage; its folder in the files stays. */
     fun delete(a: Artifact) {
+        Schedules.forgetPage(a.id)
         File(root, a.id).deleteRecursively()
         list.removeAll { it.id == a.id }
         store()
@@ -248,7 +263,7 @@ object Artifacts {
     /** Opens it full screen, as a task of its own (the same one the home-screen icon opens). */
     fun open(context: Context, a: Artifact) = context.startActivity(intent(context, a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
-    private fun intent(context: Context, a: Artifact) =
+    fun intent(context: Context, a: Artifact) =
         Intent(Intent.ACTION_VIEW, Uri.parse("llamachat-artifact://${a.id}"), context, ArtifactActivity::class.java)
 
     private fun shortcutId(a: Artifact) = "artifact-${a.id}"

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.3
+
+- Artifacts that wake by themselves: a page can ask once to run on a schedule (every Sunday at 01:00, say),
+  hidden, to plan its own reminders. A prayer times page gets the coming days' times and sets them, and
+  never runs out. While hidden it can only use its files, its own reminders and notifications. Its menu on
+  the Artifacts screen has a switch to turn the wake off, Run now, and its last runs with what each one did.
+  A wake missed while the phone was off runs as soon as Llama Chat starts again.
+- A page sets and replaces its own reminders without a tap (`llamachat.reminders`): they show as one group
+  with the page's name, open the page when tapped, and go away when the page is deleted.
+- The model is told to take times from an API when there's one (prayer times from AlAdhan), keep its last
+  answer for when there's no internet, and plan about 10 days ahead.
+
 ## 0.4.2
 
 - Full screen for artifacts: a switch in an artifact's menu on the Artifacts screen hides the status bar and

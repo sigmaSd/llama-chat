@@ -1,0 +1,1 @@
+Artifacts that wake by themselves: a page can ask once to run on a schedule, hidden, to plan its own reminders (a prayer times page sets the coming days' times and never runs out). Its menu has a switch, Run now and its last runs. A page replaces its own reminders without a tap.
