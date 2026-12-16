@@ -189,6 +189,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         get() = mailed || messages.any { m -> m.toolCalls.any { it.name in Tools.mailReading && it.state == ToolCall.State.Done } }
     /** Its name in the history: given by the model after the first answer (or by a schedule). */
     var name by mutableStateOf<String?>(null)
+    /** The user named it: the model's title never replaces theirs. */
+    var named = false
     private val scope = MainScope()
     private var job: Job? = null
 
@@ -257,6 +259,15 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         if (persist) History.save(this)
     }
 
+    /** The user's name for it, [to] cleaned up (blank: nothing changes); the model's title never replaces it. */
+    fun rename(to: String) {
+        val clean = to.replace(Regex("\\s+"), " ").trim().take(120)
+        if (clean.isEmpty()) return
+        name = clean
+        named = true
+        save()
+    }
+
     /** The history's name for it: its [name], else the start of the first request. */
     val title: String
         get() = name ?: messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content }
@@ -317,6 +328,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 b.toString().replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
                     .trim('"', '“', '”', '.', ' ').lineSequence().firstOrNull()?.take(60)
                     ?.takeIf { it.firstOrNull()?.isLetterOrDigit() == true && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.let {
+                    // renamed by the user meanwhile: theirs stays
+                    if (named) return@let
                     name = it
                     save()
                 }
