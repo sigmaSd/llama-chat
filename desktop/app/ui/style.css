@@ -137,17 +137,6 @@ button.primary {
 button.primary:hover {
   filter: brightness(1.08);
 }
-button.chip {
-  border-radius: 999px;
-  padding: 3px 10px;
-  font-size: 13px;
-  color: var(--muted);
-}
-button.chip.on {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
 select {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -420,10 +409,20 @@ button.effort-chip {
 #chat-menu button.danger {
   color: var(--danger, #d03b3b);
 }
-.effort-note {
-  padding: 6px 10px 4px;
-  font-size: 12px;
-  color: var(--faint);
+/* Off, apart from the levels */
+#effort-menu button.apart {
+  margin-top: 5px;
+  position: relative;
+}
+#effort-menu button.apart::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  inset-inline: 6px;
+  border-top: 1px solid var(--line);
+}
+.effort-chip.off .value {
+  color: var(--muted);
 }
 
 /* The top bar is the window's title bar: drag it to move the window; the window's buttons are drawn over its

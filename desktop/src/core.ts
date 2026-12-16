@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { AGENTS_SERVER, type AgentsHost, agentsUrl } from "./agents.ts";
 import { type Attached, isEmpty, nothing, request as withAttached } from "./attach.ts";
 import { type ApiMessage, Gateway, GatewayError, type Model } from "./gateway.ts";
+import { choiceFor, requestFor } from "./thinking.ts";
 import { type Chat, type ChatInfo, History, message, type Message, type ToolCallRecord } from "./history.ts";
 import {
   defaults,
@@ -52,23 +53,6 @@ concisely; give detail when asked for it. Use Markdown only where it helps (list
 const NAMING = `You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.`;
 
 /** The system prompt as sent: the user's own instructions on top, what the tools are for below. */
-/** The efforts that turn thinking off, as templates name them (Qwen4: "off"; Inkling 2: "none"). */
-const OFF = ["off", "none"];
-
-/**
- * The effort a request sends, from the model's efforts: with Thinking off, the one that turns it off (when the
- * model has one); otherwise the one picked, if the model still offers it; else none (the model's own).
- */
-export function effortFor(
-  efforts: string[],
-  thinking: boolean,
-  picked: string | undefined,
-): string | undefined {
-  const off = efforts.find((e) => OFF.includes(e));
-  if (!thinking && off) return off;
-  return picked && efforts.includes(picked) && !OFF.includes(picked) ? picked : undefined;
-}
-
 export function systemPrompt(instructions: string): string {
   const own = instructions.trim();
   return (
@@ -388,21 +372,10 @@ export class Core {
     await this.#save();
   }
 
-  /** Thinking on or off for a model's next answers (remembered per model). */
-  async setThinking(model: string, on: boolean) {
-    const set = new Set(this.settings.thinking);
-    if (on) set.add(model);
-    else set.delete(model);
-    this.settings = { ...this.settings, thinking: [...set] };
-    this.#notify({ what: "state" });
-    await this.#save();
-  }
-
-  /** The effort for a model's next answers ("" for the model's own), remembered per model. */
+  /** How a model thinks in its next answers: "" (Default, or On), a level, or "off"; remembered per model. */
   async setEffort(model: string, effort: string) {
-    const efforts = { ...this.settings.efforts };
-    if (effort) efforts[model] = effort;
-    else delete efforts[model];
+    // kept even when "": the Thinking switch that came before (settings.thinking) no longer speaks for it
+    const efforts = { ...this.settings.efforts, [model]: effort };
     this.settings = { ...this.settings, efforts };
     this.#notify({ what: "state" });
     await this.#save();
@@ -545,11 +518,10 @@ export class Core {
       if (!this.models.find((m) => m.id === model && m.server === server.baseUrl)?.ready)
         this.#status.set(chat.id, "Starting the model (the first answer can take a while)…");
       this.#notify({ what: "chat", id: chat.id });
-      const thinking = this.settings.thinking.includes(model);
-      const effort = effortFor(
-        this.models.find((m) => m.id === model && m.server === server.baseUrl)?.efforts ?? [],
-        thinking,
-        this.settings.efforts[model],
+      const listed = this.models.find((m) => m.id === model && m.server === server.baseUrl) ?? { id: model };
+      const { thinking, effort } = requestFor(
+        listed,
+        choiceFor(listed, this.settings.efforts[model], this.settings.thinking),
       );
       for (let round = 0; round < MAX_ROUNDS; round++) {
         const last = round === MAX_ROUNDS - 1;

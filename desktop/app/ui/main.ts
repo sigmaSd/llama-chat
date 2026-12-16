@@ -9,7 +9,8 @@ import { type Attached, isEmpty, nothing } from "../../src/attach.ts";
 import { add, entries } from "./attach.ts";
 import { label as toolLabel } from "../../src/tool-labels.ts";
 import { AGENTS_SERVER } from "../../src/agents.ts";
-import { label, modelKey, OFF } from "../../src/picker.ts";
+import { label, modelKey } from "../../src/picker.ts";
+import { choiceFor, choices, onOff } from "../../src/thinking.ts";
 import { Picker } from "./picker.ts";
 import { ChatList } from "./chat-list.ts";
 import { type Efforts, EffortMenu } from "./effort.ts";
@@ -24,6 +25,8 @@ interface Model {
   /** Who serves it ("llamatop"…), the efforts it takes, and acp-chat's agents' details (src/gateway.ts Model). */
   owner: string;
   efforts: string[];
+  /** Its template reads enable_thinking: its thinking can be turned off. */
+  thinkingSwitch: boolean;
   title: string;
   description: string;
   agent: string;
@@ -41,7 +44,7 @@ interface State {
     model: string;
     /** The picked model's server (its address). */
     server: string;
-    thinking: string[];
+    thinking: string[] | null;
     efforts: Record<string, string>;
     instructions: string;
     theme: "auto" | "light" | "dark";
@@ -101,7 +104,6 @@ const ICONS = {
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
   clip: '<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/>',
-  bulb: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>',
 };
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
 
@@ -225,26 +227,18 @@ const chatList = new ChatList($("side"), {
       .catch(fail);
   },
 });
-// the effort of the model picked, beside it (remembered per model by the core)
+// how the model picked thinks, beside it: the one thinking control (remembered per model by the core)
 const effortMenu = new EffortMenu($<HTMLButtonElement>("effort"), (effort) => {
   const m = picked();
   if (m) post("effort", { model: m.id, effort }).catch(fail);
 });
 
-/**
- * A model's efforts for the picker: the levels it takes (not those that turn thinking off: the Thinking switch
- * does), the one picked for it, and whether Thinking off decides instead (a model with an "off" effort is sent
- * that one).
- */
-function efforts(m: { id: string; efforts?: string[] }): Efforts {
-  const all = m.efforts ?? [];
-  const levels = all.filter((l) => !OFF.includes(l));
-  const picked = state?.settings.efforts[m.id] ?? "";
-  const thinking = Boolean(state?.settings.thinking.includes(m.id));
+/** The picked model's thinking choices for the Thinking menu (src/thinking.ts). */
+function efforts(m: { id: string; efforts?: string[]; thinkingSwitch?: boolean }): Efforts {
   return {
-    levels,
-    current: levels.includes(picked) ? picked : "",
-    locked: all.some((l) => OFF.includes(l)) && !thinking ? "Thinking is off" : null,
+    options: choices(m),
+    current: choiceFor(m, state?.settings.efforts[m.id], state?.settings.thinking ?? null),
+    onOff: onOff(m),
   };
 }
 
@@ -413,11 +407,6 @@ function renderComposer() {
   const send = $("send");
   send.innerHTML = running ? icon("stop") : icon("send");
   send.title = running ? "Stop" : "Send (Enter)";
-  const model = state?.settings.model ?? "";
-  const thinking = $("thinking");
-  thinking.innerHTML = `${icon("bulb")}Thinking`;
-  const on = Boolean(model && state?.settings.thinking.includes(model));
-  thinking.classList.toggle("on", on);
   // how full the model's context is, from the last answer's numbers
   const last = chat?.messages.findLast((m) => m.stats);
   const context = picked()?.context ?? 0;
@@ -672,11 +661,6 @@ $("new-chat").innerHTML = icon("plus");
 $("new-chat").onclick = () => setOpen(null);
 $("settings-button").innerHTML = icon("gear");
 $("settings-button").onclick = openSettings;
-$("thinking").onclick = () => {
-  const model = state?.settings.model;
-  if (!model) return toast("Pick a model first");
-  post("thinking", { model, on: !state?.settings.thinking.includes(model) }).catch(fail);
-};
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   void submit();

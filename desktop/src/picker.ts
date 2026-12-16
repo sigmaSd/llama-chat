@@ -273,6 +273,3 @@ const EFFORT_NAMES: Record<string, string> = {
 };
 /** An effort as the window shows it ("xhigh" → "Extra high"; "" → "Default"). */
 export const effortName = (e: string) => (e ? (EFFORT_NAMES[e] ?? capital(e)) : "Default");
-
-/** The efforts that turn thinking off (the Thinking switch does that): not offered as efforts. */
-export const OFF = ["off", "none"];

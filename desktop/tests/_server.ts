@@ -38,6 +38,8 @@ export interface FakeOptions {
     owned_by?: string;
     meta?: Record<string, unknown>;
   }[];
+  /** llama-server's /props chat_template (served only when given). */
+  template?: string;
 }
 
 const LLAMATOP_MODELS = [
@@ -78,6 +80,10 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
       if (req.url === "/v1/models") {
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify({ data: o.models ?? LLAMATOP_MODELS }));
+      }
+      if (req.url === "/props" && o.template !== undefined) {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ chat_template: o.template }));
       }
       if (req.url !== "/v1/chat/completions") {
         res.writeHead(404);

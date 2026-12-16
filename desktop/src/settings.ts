@@ -21,9 +21,12 @@ export interface Settings {
   model: string;
   /** The address of the server [model] is on (two servers may list the same model). */
   server: string;
-  /** The models whose answers start with thinking on: the Thinking switch is remembered for each model. */
-  thinking: string[];
-  /** The effort picked for each model that offers some (model → "high"…); absent: the model's own. */
+  /**
+   * The Thinking switch that came before the Thinking menu: the models it was on for (off for the others), or
+   * null (a file without it). Read only for the models nothing was picked for since (src/thinking.ts choiceFor).
+   */
+  thinking: string[] | null;
+  /** The thinking picked for each model (model → "high", "off"…; "" its Default, or On); absent: none yet. */
   efforts: Record<string, string>;
   /** The user's own instructions, put on top of the system prompt. */
   instructions: string;
@@ -40,7 +43,7 @@ export const defaults: Settings = {
   servers: [],
   model: "",
   server: "",
-  thinking: [],
+  thinking: null,
   efforts: {},
   instructions: "",
   theme: "auto",
@@ -109,7 +112,7 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
     model: str("model"),
     // an old file's model is on its one server
     server: str("server") || (str("model") && servers.length === 1 ? servers[0].baseUrl : ""),
-    thinking: Array.isArray(raw.thinking) ? raw.thinking.map(String) : [],
+    thinking: Array.isArray(raw.thinking) ? raw.thinking.map(String) : null,
     efforts:
       typeof raw.efforts === "object" && raw.efforts !== null && !Array.isArray(raw.efforts)
         ? Object.fromEntries(

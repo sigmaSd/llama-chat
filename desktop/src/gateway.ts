@@ -17,6 +17,12 @@ export interface Model {
    * them is the one that turns thinking off.
    */
   efforts: string[];
+  /**
+   * Its template reads `chat_template_kwargs.enable_thinking`, so its thinking can be turned on and off: llamatop
+   * lists it (`meta.enable_thinking`, from the template it scans); a llama-server serving one model is asked for
+   * its template (/props).
+   */
+  thinkingSwitch: boolean;
   /** Who serves it (`owned_by`): "llamatop", "acp-chat"…, or "". */
   owner: string;
   /** acp-chat's agents: the agent's name for the model ("Sonnet"), and its line about it; else "". */
@@ -108,6 +114,29 @@ const textOf = (v: unknown) => (typeof v === "string" ? v : "");
 const ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const rank = (effort: string) => (ORDER.indexOf(effort) + ORDER.length + 1) % (ORDER.length + 1);
 
+/** A llama-server's chat template, from its /props (at the server's root, beside /v1); "" when it won't say. */
+async function template(e: Endpoint, signal?: AbortSignal): Promise<string> {
+  try {
+    const root = e.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+    const r = await fetch(`${root}/props`, {
+      headers: headers(e),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(3000)]) : AbortSignal.timeout(3000),
+    });
+    if (!r.ok) return "";
+    return textOf(((await r.json()) as { chat_template?: unknown }).chat_template);
+  } catch {
+    return ""; /* not llama-server, or too slow: nothing known of its thinking */
+  }
+}
+
+/** The efforts a template accepts (`reasoning_effort not in ('xhigh', 'high', 'low', 'off')`), as llamatop reads them. */
+function templateEfforts(t: string): string[] {
+  const found = new Set<string>();
+  for (const m of t.matchAll(/reasoning_effort\s+(?:not\s+)?in\s*[([]([^)\]]*)[)\]]/g))
+    for (const q of m[1].matchAll(/['"]([\w-]+)['"]/g)) found.add(q[1]);
+  return [...found];
+}
+
 export class Gateway {
   /** Servers that refused `chat_template_kwargs`, by address: asked without it from then on. */
   #noTemplateKwargs = new Set<string>();
@@ -126,7 +155,7 @@ export class Gateway {
     const text = await r.text();
     if (!r.ok) throw failure(r.status, text);
     const data = (JSON.parse(text) as { data?: unknown[] }).data ?? [];
-    return data.map((x) => {
+    const models = data.map((x) => {
       const m = x as {
         id: string;
         owned_by?: unknown;
@@ -139,6 +168,7 @@ export class Gateway {
           description?: unknown;
           agent?: unknown;
           model?: unknown;
+          enable_thinking?: unknown;
         };
       };
       // "default" is no effort sent: the window's own Default
@@ -156,8 +186,17 @@ export class Gateway {
         description: textOf(m.meta?.description),
         agent: textOf(m.meta?.agent),
         opens: textOf(m.meta?.model),
+        thinkingSwitch: m.meta?.enable_thinking === true,
       };
     });
+    // llama-server on its own (one model, owned by "llamacpp") lists nothing of its template: its /props has it
+    const only = models.length === 1 ? models[0] : null;
+    if (only?.owner === "llamacpp" && !only.efforts.length && !only.thinkingSwitch) {
+      const t = await template(e, signal);
+      only.thinkingSwitch = /\benable_thinking\b/.test(t);
+      only.efforts = templateEfforts(t).sort((a, b) => rank(a) - rank(b));
+    }
+    return models;
   }
 
   /**
@@ -171,7 +210,8 @@ export class Gateway {
     request: {
       model: string;
       messages: ApiMessage[];
-      thinking: boolean;
+      /** enable_thinking, for a template that reads it; left out: the model's own. */
+      thinking?: boolean;
       /** The effort ("low", "high"…, or the model's "off"); none: the model's own. */
       effort?: string;
       tools?: unknown[];
@@ -183,11 +223,12 @@ export class Gateway {
     signal?: AbortSignal,
   ): AsyncGenerator<Event> {
     const body: Record<string, unknown> = { model: request.model, stream: true, messages: request.messages };
-    if (!this.#noTemplateKwargs.has(e.baseUrl))
-      body.chat_template_kwargs = {
-        enable_thinking: request.thinking,
-        ...(request.effort ? { reasoning_effort: request.effort } : {}),
-      };
+    const kwargs = {
+      ...(request.thinking !== undefined ? { enable_thinking: request.thinking } : {}),
+      ...(request.effort ? { reasoning_effort: request.effort } : {}),
+    };
+    if (Object.keys(kwargs).length && !this.#noTemplateKwargs.has(e.baseUrl))
+      body.chat_template_kwargs = kwargs;
     if (request.effort && !this.#noEffort.has(e.baseUrl)) body.reasoning_effort = request.effort;
     if (request.tools?.length && !this.#noTools.has(e.baseUrl)) body.tools = request.tools;
     const sent = {

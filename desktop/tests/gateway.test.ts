@@ -26,6 +26,7 @@ test("gateway: lists the models with llamatop's meta", async () => {
       description: "",
       agent: "",
       opens: "",
+      thinkingSwitch: false,
     },
     {
       id: "gemma",
@@ -38,6 +39,7 @@ test("gateway: lists the models with llamatop's meta", async () => {
       description: "",
       agent: "",
       opens: "",
+      thinkingSwitch: false,
     },
     {
       id: "whisper",
@@ -50,6 +52,7 @@ test("gateway: lists the models with llamatop's meta", async () => {
       description: "",
       agent: "",
       opens: "",
+      thinkingSwitch: false,
     },
   ]);
   expect(fake.requests[0].auth).toBe("Bearer k1");
@@ -60,6 +63,20 @@ test("gateway: the server's own error message comes through", async () => {
   await expect(new Gateway().models({ baseUrl: fake.url, apiKey: "wrong" })).rejects.toThrow(
     "401: Invalid API key",
   );
+});
+
+test("gateway: llama-server on its own: whether it can stop thinking is read from its template (/props)", async () => {
+  const fake = await fakeServer({
+    models: [{ id: "qwen3.gguf", owned_by: "llamacpp", meta: { n_ctx_train: 40960 } }],
+    template:
+      "{%- if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>{%- endif %}",
+  });
+  try {
+    const [m] = await new Gateway().models({ baseUrl: fake.url, apiKey: "" });
+    expect(m).toMatchObject({ id: "qwen3.gguf", thinkingSwitch: true, efforts: [] });
+  } finally {
+    fake.close();
+  }
 });
 
 test("gateway: streams reasoning, text and timings, with thinking asked through the template", async () => {

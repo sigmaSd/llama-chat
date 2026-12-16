@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { AgentsHost, AgentsStatus } from "../src/agents.ts";
-import { apiMessages, cleanTitle, Core, effortFor, mend } from "../src/core.ts";
+import { apiMessages, cleanTitle, Core, mend } from "../src/core.ts";
 import { History, message } from "../src/history.ts";
 import { readSettings } from "../src/settings.ts";
 import { type Fake, fakeServer } from "./_server.ts";
@@ -612,17 +612,6 @@ test("agents: an agent that becomes ready while the gateway runs is listed (its 
   expect(c.models.map((m) => m.id)).toEqual(["claude", "codex", "opencode/deepseek/chat"]);
 });
 
-test("effort: Thinking off sends the model's off effort; on, the one picked if the model takes it", () => {
-  const qwen4 = ["low", "high", "xhigh", "off"];
-  expect(effortFor(qwen4, false, "high")).toBe("off");
-  expect(effortFor(qwen4, true, "high")).toBe("high");
-  expect(effortFor(qwen4, true, "medium")).toBeUndefined();
-  expect(effortFor(qwen4, true, undefined)).toBeUndefined();
-  // an agent's efforts have no off: the one picked goes either way
-  expect(effortFor(["low", "medium", "high"], false, "low")).toBe("low");
-  expect(effortFor([], true, "high")).toBeUndefined();
-});
-
 test("effort: picked per model, remembered, and sent with the request", async () => {
   fake = await fakeServer({
     models: [{ id: "qwen4", meta: { ready: true, efforts: ["low", "high", "off"] } }],
@@ -631,14 +620,52 @@ test("effort: picked per model, remembered, and sent with the request", async ()
   await c.init();
   await c.saveServer({ baseUrl: fake.url, name: "pc" });
   await until(() => c.models.length === 1);
-  await c.setThinking("qwen4", true);
   await c.setEffort("qwen4", "high");
-  const { id } = c.send(null, "Hi");
+  let { id } = c.send(null, "Hi");
   await until(() => !c.chat(id).running);
-  expect(fake.requests.find((r) => r.body.model === "qwen4")?.body.reasoning_effort).toBe("high");
+  const sent = () => fake!.requests.filter((r) => r.body.model === "qwen4" && !r.oneShot).at(-1)?.body;
+  expect(sent()?.reasoning_effort).toBe("high");
   await expect(readSettings(join(TMP, "effort", "settings.json"))).resolves.toMatchObject({
     efforts: { qwen4: "high" },
   });
+  // Off: its off effort, and the template's switch
+  await c.setEffort("qwen4", "off");
+  ({ id } = c.send(id, "Again"));
+  await until(() => !c.chat(id).running);
+  expect(sent()).toMatchObject({
+    reasoning_effort: "off",
+    chat_template_kwargs: { enable_thinking: false, reasoning_effort: "off" },
+  });
+});
+
+test("thinking: a model the Thinking switch had off is Off where it can be; an agent's thinking isn't touched", async () => {
+  fake = await fakeServer({
+    models: [
+      { id: "qwen3", meta: { ready: true, enable_thinking: true } },
+      { id: "claude/sonnet", owned_by: "acp-chat", meta: { efforts: ["low", "high", "max"] } },
+    ],
+  });
+  const dir = scratch("thinking-old");
+  // as the switch left them: on for no model
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ servers: [], thinking: [] }));
+  const c = new Core(dir);
+  await c.init();
+  await c.saveServer({ baseUrl: fake.url, name: "pc" });
+  await until(() => c.models.length === 2);
+  const ask = async (model: string) => {
+    await c.setSettings({ model, server: fake!.url });
+    const { id } = c.send(null, "Hi");
+    await until(() => !c.chat(id).running);
+    return fake!.requests.filter((r) => r.body.model === model && !r.oneShot).at(-1)?.body;
+  };
+  expect((await ask("qwen3"))?.chat_template_kwargs).toEqual({ enable_thinking: false });
+  // the agents ignore enable_thinking, and have no off: nothing of it is sent
+  const sonnet = await ask("claude/sonnet");
+  expect(sonnet?.chat_template_kwargs).toBeUndefined();
+  expect(sonnet?.reasoning_effort).toBeUndefined();
+  // On, picked: kept, the old switch no longer speaks for it
+  await c.setEffort("qwen3", "");
+  expect((await ask("qwen3"))?.chat_template_kwargs).toEqual({ enable_thinking: true });
 });
 
 test("agents: adapters downloaded while the gateway runs: its new agents are listed once it has them", async () => {

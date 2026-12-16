@@ -1,17 +1,22 @@
-// The effort menu beside the model picker in the top bar: a chip saying the picked model's effort ("Effort
-// High"), opening a short menu with only the levels that model takes, the one in use checked. It is always the
-// picked model's (never a model the mouse passes over in the picker), hidden when the model has none, and
-// remembered per model by the core. Reached with Tab; Enter, Space or Down opens it, Up and Down move, Enter or
-// Space picks, Esc closes. main.ts gives it the efforts and hears the choice.
+// The Thinking menu beside the model picker in the top bar, the window's one thinking control: a chip saying
+// how the picked model thinks ("Thinking High", "Thinking Off"), opening a short menu of only what that model
+// really does (src/thinking.ts: Default, its levels, Off where it can stop thinking; or On and Off), the one in
+// use checked. It is always the picked model's (never a model the mouse passes over in the picker), hidden when
+// there is nothing to choose, and remembered per model by the core. Reached with Tab; Enter, Space or Down opens
+// it, Up and Down move, Enter or Space picks, Esc closes. main.ts gives it the choices and hears the pick.
 
 import { effortName } from "../../src/picker.ts";
 
-/** The picked model's efforts: the levels it takes, the one picked ("" its own), and why they can't be changed now (Thinking off). */
+/** The picked model's choices (src/thinking.ts choices), the one in use, and whether they are only On and Off. */
 export interface Efforts {
-  levels: string[];
+  options: string[];
   current: string;
-  locked: string | null;
+  onOff: boolean;
 }
+
+/** A choice as the menu names it. */
+const nameOf = (o: string, onOff: boolean) =>
+  o === "" ? (onOff ? "On" : "Default") : o === "off" ? "Off" : effortName(o);
 
 const chevron = '<svg viewBox="0 0 24 24" class="chevron"><path d="m6 9 6 6 6-6"/></svg>';
 const check = '<svg viewBox="0 0 24 24" class="check"><path d="M5 12.5 10 17.5 19 7"/></svg>';
@@ -47,25 +52,23 @@ export class EffortMenu {
     window.addEventListener("blur", () => this.close());
   }
 
-  /** The picked model's efforts; null or no levels: the chip is hidden. */
+  /** The picked model's choices; null or none: the chip is hidden. */
   update(efforts: Efforts | null) {
     this.#efforts = efforts;
-    const shown = Boolean(efforts?.levels.length);
+    const shown = Boolean(efforts?.options.length);
     this.#chip.hidden = !shown;
     if (!shown) return this.close();
     const e = efforts!;
-    const value = e.locked ? "Off" : effortName(e.current);
-    this.#chip.innerHTML = `<span class="label">Effort</span><span class="value"></span>${chevron}`;
-    this.#chip.querySelector(".value")!.textContent = value;
-    this.#chip.classList.toggle("set", Boolean(e.current) && !e.locked);
-    this.#chip.title = e.locked
-      ? `${e.locked}: turn it on to choose how hard the model thinks`
-      : "How hard the model thinks before it answers";
+    this.#chip.innerHTML = `<span class="label">Thinking</span><span class="value"></span>${chevron}`;
+    this.#chip.querySelector(".value")!.textContent = nameOf(e.current, e.onOff);
+    this.#chip.classList.toggle("set", e.current !== "" && e.current !== "off");
+    this.#chip.classList.toggle("off", e.current === "off");
+    this.#chip.title = "Whether and how hard the model thinks before it answers";
     if (!this.#menu.hidden) this.#render();
   }
 
   open() {
-    if (!this.#efforts?.levels.length) return;
+    if (!this.#efforts?.options.length) return;
     this.#render();
     this.#menu.hidden = false;
     this.#chip.setAttribute("aria-expanded", "true");
@@ -85,7 +88,7 @@ export class EffortMenu {
   }
 
   #items() {
-    return [...this.#menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    return [...this.#menu.querySelectorAll<HTMLButtonElement>("button")];
   }
 
   #key(e: KeyboardEvent) {
@@ -107,29 +110,25 @@ export class EffortMenu {
     const e = this.#efforts;
     if (!e) return;
     const out: HTMLElement[] = [];
-    if (e.locked) {
-      const note = document.createElement("div");
-      note.className = "effort-note";
-      note.textContent = `${e.locked}: turn it on to choose.`;
-      out.push(note);
-    }
-    for (const level of ["", ...e.levels]) {
+    for (const level of e.options) {
       const b = document.createElement("button");
       b.type = "button";
       b.setAttribute("role", "menuitemradio");
-      const on = level === e.current && !e.locked;
-      b.setAttribute("aria-checked", String(on));
-      b.disabled = Boolean(e.locked);
+      b.setAttribute("aria-checked", String(level === e.current));
       b.innerHTML = check;
       const name = document.createElement("span");
-      name.textContent = level ? effortName(level) : "Default";
+      name.textContent = nameOf(level, e.onOff);
       b.append(name);
-      if (!level) {
+      const said =
+        level === "" && !e.onOff ? "the model's own" : level === "off" && !e.onOff ? "no thinking" : "";
+      if (said) {
         const hint = document.createElement("span");
         hint.className = "hint";
-        hint.textContent = "the model's own";
+        hint.textContent = said;
         b.append(hint);
       }
+      // Off apart from the levels
+      if (level === "off" && !e.onOff) b.classList.add("apart");
       b.onclick = () => {
         this.close();
         this.#chip.focus();
