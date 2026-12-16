@@ -1,0 +1,5 @@
+# dependencies and build output
+node_modules/
+dist/
+app/ui/dist/
+.vitest/

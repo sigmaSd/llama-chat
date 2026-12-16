@@ -1,0 +1,42 @@
+{
+  "name": "llama-chat-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Llama Chat on the desktop: chat with your own AI models, on any OpenAI-compatible server",
+  "homepage": "https://sigmasd.github.io/llama-chat/",
+  "license": "GPL-3.0-or-later",
+  "author": "Bedis Nbiba",
+  "repository": "github:sigmaSd/llama-chat",
+  "type": "module",
+  "main": "dist/app/electron.mjs",
+  "scripts": {
+    "dev": "vp build && vp pack && electron . --dev",
+    "start": "electron .",
+    "browser": "vp build && node tools/dev.ts",
+    "dist": "node tools/dist-check.ts && vp build && vp pack && electron-builder --config shell/electron/builder.yml",
+    "appimage": "vp build && vp pack && electron-builder --config shell/electron/builder.yml --linux AppImage",
+    "install-app": "vp run appimage && node tools/install.ts",
+    "install-dev": "node tools/install-dev.ts"
+  },
+  "dependencies": {
+    "@jitl/quickjs-singlefile-mjs-release-sync": "^0.32.0",
+    "@sigmasd/acp-chat": "link:../../acp-chat",
+    "electron-updater": "6.8.11",
+    "markdown-it": "^15.0.3",
+    "pdfjs-dist": "^6.5.438",
+    "quickjs-emscripten-core": "^0.32.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "typescript": "^7.0.2",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.11"
+  },
+  "packageManager": "pnpm@12.11.2",
+  "desktopName": "llama-chat.desktop",
+  "productName": "Llama Chat"
+}

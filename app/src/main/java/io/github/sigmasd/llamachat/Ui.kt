@@ -48,7 +48,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -669,7 +668,7 @@ private fun AgentSteps(agent: Conversation, running: Boolean) {
 @Composable
 fun ContextRing(c: Conversation) {
     val s by Prefs.state.collectAsState()
-    val size = Models.list.firstOrNull { it.id == s.model }?.context ?: 0
+    val size = Models.picked(s)?.context ?: 0
     val used = c.tokens
     if (size <= 0 || used <= 0) return
     val colors = MaterialTheme.colorScheme
@@ -756,17 +755,16 @@ fun ServerDot() {
     )
 }
 
-/** The model and thinking, as one chip that opens the server's list of models. */
+/**
+ * The model, as a chip that opens the servers' list of models ([Picker]: a section per server and per agent, each
+ * model by its name), and beside it the Thinking chip, when the model has a choice.
+ */
 @Composable
-fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
+fun ModelChip() {
     val s by Prefs.state.collectAsState()
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    // Remembered for the model, so its next chats start the same way.
-    fun think(on: Boolean) {
-        Prefs.update { it.copy(thinking = if (on) it.thinking + it.model else it.thinking - it.model) }
-        onThinking(on)
-    }
+    val picked = Models.picked(s)
     Box {
         Row(
             Modifier
@@ -776,8 +774,15 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ServerDot()
+            val label = if (picked != null && Picker.isAgent(picked)) {
+                Picker.label(picked, Models.list).let { (name, agent) -> "$name · $agent" }
+            } else {
+                // where it runs, once there are several servers to tell apart
+                val where = if (s.servers.size > 1) s.servers.firstOrNull { it.baseUrl == s.server }?.name else null
+                shortModel(s.model) + if (s.model.isNotBlank() && where != null) " · $where" else ""
+            }
             Text(
-                shortModel(s.model) + if (thinking) " · Thinking" else "",
+                label,
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
@@ -786,38 +791,101 @@ fun ModelChip(thinking: Boolean, onThinking: (Boolean) -> Unit) {
             )
             Ic(R.drawable.ic_expand, null, Modifier.size(18.dp), colors.outline)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
             Models.error?.let {
                 DropdownMenuItem(text = { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }, onClick = { Models.load() })
             }
             if (Models.loading && Models.chat.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
-            Models.chat.forEach { m ->
+            // the folder open, by its section and title (the picked model's opens with the list)
+            var folder by remember(open) {
+                mutableStateOf(picked?.let { m -> Picker.sections(Models.chat).firstNotNullOfOrNull { sec -> sec.folders.firstOrNull { f -> f.rows.any { it.model == m } }?.let { sec.key to it.title } } })
+            }
+            @Composable
+            fun ModelRow(row: Picker.Row, indent: Boolean) {
                 DropdownMenuItem(
                     text = {
-                        Column {
-                            Text(m.id, style = MaterialTheme.typography.bodyMedium)
-                            Text(if (m.ready) "running" else "starts when used", style = MaterialTheme.typography.labelSmall, color = colors.outline)
+                        Column(Modifier.padding(start = if (indent) 12.dp else 0.dp)) {
+                            Text(row.name, style = MaterialTheme.typography.bodyMedium)
+                            val under = listOfNotNull(row.description.ifBlank { null }, "loaded".takeIf { row.loaded }).joinToString(" · ")
+                            if (under.isNotEmpty()) Text(under, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     },
-                    trailingIcon = { if (m.id == s.model) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
+                    trailingIcon = { if (row.model == picked) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
                     onClick = {
-                        Prefs.update { it.copy(model = m.id) }
-                        onThinking(Prefs.thinks(m.id))
+                        Prefs.update { it.copy(model = row.model.id, server = row.model.server) }
                         open = false
                     },
                 )
             }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text("Thinking", style = MaterialTheme.typography.bodyMedium)
-                        Text("Slower, for harder questions", style = MaterialTheme.typography.labelSmall, color = colors.outline)
-                    }
+            Picker.sections(Models.chat).forEachIndexed { i, sec ->
+                if (i > 0) HorizontalDivider()
+                Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
+                    Text(sec.title, style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                    if (sec.note.isNotBlank()) Text("  ${sec.note}", style = MaterialTheme.typography.labelSmall, color = colors.outline)
+                }
+                sec.rows.forEach { ModelRow(it, indent = false) }
+                sec.folders.forEach { f ->
+                    val opened = folder == sec.key to f.title
+                    DropdownMenuItem(
+                        text = { Text(f.title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) },
+                        trailingIcon = { Ic(R.drawable.ic_expand, if (opened) "Close" else "Open", Modifier.rotate(if (opened) 180f else 0f), colors.outline) },
+                        onClick = { folder = if (opened) null else sec.key to f.title },
+                    )
+                    if (opened) f.rows.forEach { ModelRow(it, indent = true) }
+                }
+            }
+        }
+    }
+    ThinkingChip(s, picked)
+}
+
+/**
+ * How the picked model thinks, the app's one thinking control: a chip ("Thinking High", "Thinking Off") opening a
+ * short menu of only what that model really does ([Thinking.choices]), remembered per model. None when it has no
+ * choice (most agents can't stop thinking and list no levels; many models don't think).
+ */
+@Composable
+private fun ThinkingChip(s: Settings, m: Model?) {
+    if (m == null) return
+    val offered = Thinking.choices(m)
+    if (offered.isEmpty()) return
+    val current = Thinking.choiceFor(m, s.efforts[m.id], s.thinking)
+    val onOff = Thinking.onOff(m)
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .clickable { open = true }
+                .semantics { contentDescription = "Thinking: ${Thinking.name(current, onOff)}. Whether and how hard the model thinks before it answers" }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Thinking ", style = MaterialTheme.typography.labelLarge, color = colors.outline, maxLines = 1)
+            Text(
+                Thinking.name(current, onOff),
+                style = MaterialTheme.typography.labelLarge,
+                color = when (current) {
+                    "" -> colors.onSurfaceVariant
+                    "off" -> colors.outline
+                    else -> colors.primary
                 },
-                trailingIcon = { Switch(checked = thinking, onCheckedChange = { think(it) }) },
-                onClick = { think(!thinking) },
+                maxLines = 1,
             )
+            Ic(R.drawable.ic_expand, null, Modifier.size(18.dp), colors.outline)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            offered.forEach { c ->
+                DropdownMenuItem(
+                    text = { Text(Thinking.name(c, onOff)) },
+                    trailingIcon = { if (c == current) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
+                    onClick = {
+                        Prefs.setThinking(m.id, c)
+                        open = false
+                    },
+                )
+            }
         }
     }
 }

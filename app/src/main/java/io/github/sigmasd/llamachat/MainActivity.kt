@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -87,6 +88,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
@@ -116,7 +127,7 @@ class ChatModel : ViewModel() {
     }
 
     fun open(id: String) {
-        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id)?.also { it.thinking = Prefs.thinks() })?.let(::take)
+        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
     }
 
     fun delete(id: String) {
@@ -124,12 +135,18 @@ class ChatModel : ViewModel() {
         if (conversation.id == id) startNew()
     }
 
+    /** The user's name for a chat: the open one, one a schedule runs, or one read from its file and saved again. */
+    fun rename(id: String, name: String) {
+        val live = conversation.takeIf { it.id == id } ?: Schedules.live.values.firstOrNull { it.id == id }
+        if (live != null) live.rename(name) else History.load(id)?.let { it.rename(name); it.close() }
+    }
+
     override fun onCleared() {
         if (conversation !in Schedules.live.values) conversation.close()
     }
 }
 
-private fun newChat() = Conversation(Task.Chat).apply { persist = true; thinking = Prefs.thinks() }
+private fun newChat() = Conversation(Task.Chat).apply { persist = true }
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -180,7 +197,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Main(vm: ChatModel) {
     // "chat", "settings", "reminders", "files", "skills" or "artifacts"
-    var screen by rememberSaveable { mutableStateOf(if (Prefs.current.baseUrl.isBlank()) "settings" else "chat") }
+    var screen by rememberSaveable { mutableStateOf(if (Prefs.current.servers.isEmpty()) "settings" else "chat") }
     BackHandler(screen != "chat") { screen = "chat" }
     // A chat that went on in a new one (new_chat) hands it over here.
     Handoff.conversation?.let { c ->
@@ -269,6 +286,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 onNew = { vm.startNew(); closeDrawer() },
                 onOpen = { vm.open(it); closeDrawer() },
                 onDelete = vm::delete,
+                onRename = vm::rename,
                 onSettings = { closeDrawer(); openSettings() },
                 onReminders = { closeDrawer(); openReminders() },
                 onNotes = { closeDrawer(); openNotes() },
@@ -398,7 +416,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 attachments = { AttachmentRow(attach) },
                 tools = {
                     AddButton(attach)
-                    ModelChip(c.thinking) { c.thinking = it }
+                    ModelChip()
                 },
             )
         }
@@ -407,7 +425,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit, onSkills: () -> Unit) {
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit, onSkills: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -423,12 +441,6 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                 onClick = onNew,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
-            Text(
-                "Recents",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.outline,
-                modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 6.dp),
-            )
             var query by rememberSaveable { mutableStateOf("") }
             var found by remember { mutableStateOf<List<ChatInfo>?>(null) }
             LaunchedEffect(query, History.chats.size) {
@@ -439,44 +451,12 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
             }
             if (History.chats.isNotEmpty()) {
                 OutlinedTextField(
-                    query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    query, { query = it }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     placeholder = { Text("Search chats") }, singleLine = true, shape = RoundedCornerShape(16.dp),
                     trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Ic(R.drawable.ic_close, "Clear") } },
                 )
             }
-            val shown = found ?: History.chats
-            if (shown.isEmpty()) {
-                Text(if (query.isBlank()) "No chats yet" else "Nothing found", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
-            }
-            // New chats go on top; a list keeps its place by item, so it would leave them above the view.
-            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-            LaunchedEffect(shown.firstOrNull()?.id) { listState.scrollToItem(0) }
-            LazyColumn(Modifier.weight(1f), state = listState) {
-                items(shown, key = { it.id }) { chat ->
-                    var menu by remember { mutableStateOf(false) }
-                    Box(Modifier.padding(horizontal = 12.dp)) {
-                        Text(
-                            chat.title,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (chat.id == current) colors.surfaceContainerHighest else Color.Transparent)
-                                .combinedClickable(onClick = { onOpen(chat.id) }, onLongClick = { menu = true })
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                leadingIcon = { Ic(R.drawable.ic_delete, null) },
-                                onClick = { menu = false; onDelete(chat.id) },
-                            )
-                        }
-                    }
-                }
-            }
+            ChatList(found, current, onOpen, onDelete, onRename, Modifier.weight(1f))
             HorizontalDivider(color = colors.outlineVariant)
             NavigationDrawerItem(
                 label = { Text("Reminders") },
@@ -519,20 +499,197 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
     }
 }
 
+/**
+ * The chats in the drawer: the pinned ones under "Pinned", then "Recents", in the user's order ([History]). A tap
+ * opens one; a long-press opens its menu (Rename, Pin or Unpin, Delete), or, moved, drags it: dropped on another
+ * place in its group, into Pinned (onto the Recents heading while none is pinned) or out of it. [found]: a search's
+ * results, listed as they are (no dragging).
+ */
+@Composable
+private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val all = History.chats.toList()
+    val shown = found ?: all
+    if (shown.isEmpty()) {
+        Text(if (found == null) "No chats yet" else "Nothing found", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
+    }
+    var renaming by remember { mutableStateOf<ChatInfo?>(null) }
+    renaming?.let { chat -> RenameDialog(chat.title, close = { renaming = null }) { onRename(chat.id, it) } }
+    // The chat being dragged, how far, and where it would land (ChatOrder.dropAt).
+    var dragged by remember { mutableStateOf<String?>(null) }
+    var dragY by remember { mutableStateOf(0f) }
+    var drop by remember { mutableStateOf<Pair<Boolean, String?>?>(null) }
+    // A new chat goes on top of the rest; a list keeps its place by item, so it would leave it above the view.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(all.count { it.pinned }, all.firstOrNull { !it.pinned }?.id) { if (dragged == null) listState.scrollToItem(0) }
+
+    fun aim() {
+        val id = dragged ?: return
+        val items = listState.layoutInfo.visibleItemsInfo
+        val me = items.firstOrNull { it.key == id } ?: return
+        val center = me.offset + me.size / 2 + dragY
+        val over = items.firstOrNull { it.key != id && center >= it.offset && center < it.offset + it.size }?.key as? String
+        drop = over?.let { ChatOrder.dropAt(History.chats, id, it, down = dragY > 0) }
+    }
+
+    fun endDrag() {
+        dragged = null
+        dragY = 0f
+        drop = null
+    }
+
+    // Pinned, once some chats are; Recents above the rest. With none pinned, a chat dragged onto Recents is pinned:
+    // the heading says so meanwhile (in place, so nothing moves under the finger).
+    val pinnedCount = if (found == null) all.count { it.pinned } else -1
+    LazyColumn(modifier, state = listState) {
+        fun recents() = item(key = ChatOrder.RECENTS) {
+            val pinning = dragged != null && pinnedCount == 0
+            Text(
+                if (pinning) "Drop here to pin" else "Recents",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (pinning && drop?.first == true) colors.primary else colors.outline,
+                modifier = Modifier.fillMaxWidth().padding(start = 28.dp, top = 12.dp, bottom = 6.dp),
+            )
+        }
+        if (pinnedCount > 0) {
+            item(key = ChatOrder.PINNED) {
+                Text("Pinned", style = MaterialTheme.typography.labelMedium, color = colors.outline, modifier = Modifier.fillMaxWidth().padding(start = 28.dp, top = 12.dp, bottom = 6.dp))
+            }
+        }
+        shown.forEachIndexed { i, chat ->
+            if (i == pinnedCount) recents()
+            item(key = chat.id) {
+                var menu by remember { mutableStateOf(false) }
+                val moving = chat.id == dragged
+                // the line where the dragged chat would land: above the chat it goes before, or below its group's last
+                val d = drop
+                val above = d != null && d.second == chat.id
+                val below = d != null && d.second == null && all.lastOrNull { it.pinned == d.first && it.id != dragged }?.id == chat.id
+                Box(
+                    Modifier
+                        .zIndex(if (moving) 1f else 0f)
+                        .graphicsLayer { translationY = if (moving) dragY else 0f }
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                when {
+                                    moving -> colors.surfaceContainerHighest.copy(alpha = 0.95f)
+                                    chat.id == current -> colors.surfaceContainerHighest
+                                    else -> Color.Transparent
+                                },
+                            )
+                            .pointerInput(chat.id) { detectTapGestures(onTap = { onOpen(chat.id) }) }
+                            .pointerInput(chat.id, found == null) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        // search results aren't the list's order: held, they only open the menu
+                                        if (found == null) dragged = chat.id
+                                        dragY = 0f
+                                        drop = null
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragY += amount.y
+                                        aim()
+                                    },
+                                    onDragEnd = {
+                                        val to = drop
+                                        // held without moving: the chat's menu
+                                        if (kotlin.math.abs(dragY) < 12f) menu = true
+                                        else if (to != null) History.move(chat.id, to.first, to.second)
+                                        endDrag()
+                                    },
+                                    onDragCancel = ::endDrag,
+                                )
+                            }
+                            .semantics {
+                                onClick("Open") { onOpen(chat.id); true }
+                                onLongClick("Rename, pin or delete") { menu = true; true }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(chat.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                        if (chat.pinned && found != null) Ic(R.drawable.ic_pin, "Pinned", Modifier.padding(start = 8.dp).size(16.dp), colors.outline)
+                    }
+                    if (above) HorizontalDivider(Modifier.align(Alignment.TopCenter), thickness = 2.dp, color = colors.primary)
+                    if (below) HorizontalDivider(Modifier.align(Alignment.BottomCenter), thickness = 2.dp, color = colors.primary)
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            leadingIcon = { Ic(R.drawable.ic_edit, null) },
+                            onClick = { menu = false; renaming = chat },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (chat.pinned) "Unpin" else "Pin") },
+                            leadingIcon = { Ic(R.drawable.ic_pin, null) },
+                            // Pin: the end of Pinned; Unpin: the top of the rest
+                            onClick = { menu = false; History.move(chat.id, !chat.pinned, if (chat.pinned) History.chats.firstOrNull { !it.pinned }?.id else null) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete") },
+                            leadingIcon = { Ic(R.drawable.ic_delete, null) },
+                            onClick = { menu = false; onDelete(chat.id) },
+                        )
+                    }
+                }
+            }
+        }
+        // all pinned: Recents still takes a chat dropped out of Pinned
+        if (shown.isNotEmpty() && pinnedCount == shown.size) recents()
+    }
+}
+
+/** Asks for a chat's new name, the old one selected; an empty name changes nothing. */
+@Composable
+private fun RenameDialog(old: String, close: () -> Unit, rename: (String) -> Unit) {
+    var name by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(old, androidx.compose.ui.text.TextRange(0, old.length))) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    fun done() {
+        if (name.text.isNotBlank()) rename(name.text)
+        close()
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Rename the chat") },
+        text = {
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { done() }),
+            )
+        },
+        confirmButton = { TextButton(onClick = ::done, enabled = name.text.isNotBlank()) { Text("Rename") } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     val s by Prefs.state.collectAsState()
     val context = LocalContext.current
-    var url by rememberSaveable { mutableStateOf(s.baseUrl) }
-    var key by rememberSaveable { mutableStateOf(s.apiKey) }
+    // The form under the servers: adds one, or changes the one at [editing] (its address).
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var url by rememberSaveable { mutableStateOf("") }
+    var key by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
+    var serverError by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<Server?>(null) }
     var lang by rememberSaveable { mutableStateOf(s.translateTo) }
     var langElse by rememberSaveable { mutableStateOf(s.translateElse) }
     val roles = context.getSystemService(RoleManager::class.java)
     var isAssistant by remember { mutableStateOf(roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) }
     LaunchedEffect(Unit) { isAssistant = roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) }
-    fun save() = Prefs.update { it.copy(baseUrl = url.trim(), apiKey = key.trim(), translateTo = lang.trim().ifEmpty { "English" }, translateElse = langElse.trim()) }
+    fun save() = Prefs.update { it.copy(translateTo = lang.trim().ifEmpty { "English" }, translateElse = langElse.trim()) }
 
     // Setting up by scanning QR codes (llamatop shows two, under Settings → Gateway → Show QR codes): one for
     // the address, one for the key. A code starting with http(s):// is the address, anything else the key.
@@ -541,6 +698,31 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
     var scannedKey by rememberSaveable { mutableStateOf(false) }
     var scanNote by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraDenied by remember { mutableStateOf(false) }
+    fun clearForm() {
+        editing = null
+        url = ""
+        key = ""
+        name = ""
+        scannedUrl = false
+        scannedKey = false
+        scanNote = null
+        serverError = null
+    }
+    /** Saves the form's server (the form stays on it), and lists the models again; false if it can't. */
+    fun saveServer(): Boolean {
+        val address = url.trim().trimEnd('/')
+        if (address.isBlank()) return false
+        if (!Regex("(?i)^https?://[^/\\s]").containsMatchIn(address)) {
+            serverError = "The address starts with http:// or https://, like $EXAMPLE_URL"
+            return false
+        }
+        serverError = Prefs.saveServer(Server(name, address, key.trim()), was = editing)
+        if (serverError != null) return false
+        editing = address
+        url = address
+        Models.load()
+        return true
+    }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         cameraDenied = !granted
         scanning = granted
@@ -560,9 +742,9 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             key = value
             scannedKey = true
         }
-        save()
+        // Saved at once (a key scanned first waits for its address); a key scanned next goes to the same server.
+        saveServer()
         scanNote = if (isUrl) "Address filled from the QR code." else "API key filled from the QR code."
-        if (url.isNotBlank() && key.isNotBlank()) Models.load()
     }
     BackHandler(scanning) { scanning = false }
     if (scanning) {
@@ -573,12 +755,29 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
         )
         return
     }
+    removing?.let { server ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${server.name}?") },
+            text = { Text("${server.baseUrl}\nIts models leave the list" + if (server.apiKey.isNotBlank()) ", and its key is forgotten." else ".") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Prefs.removeServer(server.baseUrl)
+                    if (editing == server.baseUrl) clearForm()
+                    removing = null
+                    Models.load()
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
-                navigationIcon = { IconButton(onClick = { save(); close() }) { Ic(R.drawable.ic_back, "Back") } },
+                // an address typed and not saved yet is saved on the way out
+                navigationIcon = { IconButton(onClick = { saveServer(); save(); close() }) { Ic(R.drawable.ic_back, "Back") } },
             )
         },
     ) { pad ->
@@ -586,14 +785,46 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Server", style = MaterialTheme.typography.titleMedium)
-            if (s.baseUrl.isBlank()) {
+            Text("Servers", style = MaterialTheme.typography.titleMedium)
+            if (s.servers.isEmpty()) {
                 Text(
-                    "Llama Chat works with any OpenAI-compatible server: llama-server, Ollama, vLLM or a hosted API. " +
-                        "Enter its address and key, or scan them from QR codes.",
+                    "Llama Chat works with any OpenAI-compatible server: llamatop's gateway, acp-chat's gateway (Claude, Codex, opencode), " +
+                        "llama-server, Ollama, vLLM or a hosted API. Enter its address and key, or scan them from QR codes.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            } else {
+                Text(
+                    "Their models are all in one list, each with where it runs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
+            s.servers.forEach { server ->
+                val count = Models.chat.count { it.server == server.baseUrl }
+                val error = Models.errors[server.baseUrl]
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(server.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(server.baseUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        when {
+                            error != null -> Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            count > 0 -> Text("$count model${if (count == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    TextButton(onClick = {
+                        clearForm()
+                        editing = server.baseUrl
+                        url = server.baseUrl
+                        key = server.apiKey
+                        name = server.name
+                    }) { Text("Change") }
+                    TextButton(onClick = { removing = server }) { Text("Remove") }
+                }
+            }
+            Text(
+                if (editing != null) "Change ${s.servers.firstOrNull { it.baseUrl == editing }?.name ?: "the server"}" else "Add a server",
+                style = MaterialTheme.typography.titleSmall,
+            )
             OutlinedTextField(
                 url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Address") }, singleLine = true,
                 placeholder = { Text(EXAMPLE_URL) },
@@ -605,6 +836,11 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
                 supportingText = { Text("Leave it empty if the server needs none") },
+            )
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
+                placeholder = { Text(if (url.isNotBlank()) serverName(url) else "pc") },
+                supportingText = { Text("Shown after its models: “Qwen4-35B-A3B · pc”. Empty: the host's name") },
             )
             OutlinedButton(onClick = ::scan) { Text("Scan QR code") }
             scanNote?.let { note ->
@@ -618,11 +854,11 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             }
             if (cameraDenied) Text("Scanning needs the camera: allow it in the app's settings, or type the values.", color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { save(); Models.load() }) { Text("Save and connect") }
+                Button(onClick = { if (saveServer()) clearForm() }) { Text(if (editing != null) "Save" else "Add and connect") }
+                if (editing != null || url.isNotBlank()) TextButton(onClick = ::clearForm) { Text(if (editing != null) "Done" else "Clear") }
                 if (Models.loading) Text("Connecting…")
-                else if (Models.error == null && Models.chat.isNotEmpty()) Text("Connected", color = MaterialTheme.colorScheme.primary)
             }
-            if (!Models.loading) Models.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             if (Models.chat.isNotEmpty()) {
                 HorizontalDivider()
@@ -632,14 +868,16 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
+                val picked = Models.picked(s)
                 Models.chat.forEach { m ->
+                    fun pick() = Prefs.update { it.copy(model = m.id, server = m.server) }
                     Row(
-                        Modifier.fillMaxWidth().clickable { Prefs.update { it.copy(model = m.id) } },
+                        Modifier.fillMaxWidth().clickable { pick() },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = s.model == m.id, onClick = { Prefs.update { it.copy(model = m.id) } })
+                        RadioButton(selected = m == picked, onClick = { pick() })
                         Column {
-                            Text(m.id)
+                            Text("${m.id} · ${m.where}")
                             Text(
                                 (if (m.ready) "running" else "not running") + if (m.context > 0) " · ${m.context / 1024}k context" else "",
                                 style = MaterialTheme.typography.labelSmall,

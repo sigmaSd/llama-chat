@@ -390,7 +390,7 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
             scope.launch {
                 try {
                     val b = StringBuilder()
-                    Gateway.stream(system.ifBlank { ASK_SYSTEM }, listOf(Msg(Role.User, prompt)), thinking = false)
+                    Gateway.stream(system.ifBlank { ASK_SYSTEM }, listOf(Msg(Role.User, prompt)), quick = true, oneShot = true)
                         .collect { if (it is Event.Text) it.content?.let(b::append) }
                     answer(id, b.toString().trim(), null)
                 } catch (e: kotlinx.coroutines.CancellationException) {

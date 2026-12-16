@@ -27,20 +27,29 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   copy what it read once into the page.
 - The model added up money from calendar events in its head and the user didn't trust it: tell it in the
   system prompt to use `calculate` for any total, or not to total at all unless asked.
-- Several servers: today Settings takes one address and key. Keep a list instead, each added by its QR code
-  or typed, and show their models in one picker, each with where it runs ("Qwen4-35B-A3B · pc",
-  "Claude · pc"). For acp-chat's gateway (Claude Code, Codex, opencode on the PC's subscriptions, its own server
-  on port 9932 beside llamatop's 9931: ../acp-chat/docs/plans/gateway.md), and for a second PC. Once llamatop
-  and the gateway let the user's own devices in without a key, a server needs only its address (the phone
-  can't list tailnet devices itself: no `tailscale` command on Android).
-  For the gateway, each request also sends the chat's id (`x-conversation: Conversation.id`, one line in
-  Gateway.kt) so the agent's session follows the chat.
+- Several servers, on the phone: both apps keep a list of servers now (Settings; QR codes or typed on Android,
+  typed on the desktop), with all their models in one picker as "Qwen4-35B-A3B · pc", each request sent to its
+  model's server, and old settings read as a list of one. The desktop was tried with two fake servers; Android
+  only compiles and its settings parsing has unit tests. Try it on the phone: an upgrade keeping the old
+  server, llamatop (9931) and acp-chat's gateway (9932) added by QR code, a chat on each, the dot and the error
+  line when one PC is off. Once llamatop and the gateway let the user's own devices in without a key, a server
+  needs only its address (the phone can't list tailnet devices itself: no `tailscale` command on Android).
 - Gmail: tried on the phone with a real account (Connect, search_email, read_email, a PDF attachment and its
   text, a web search after reading mail waiting for a tap). Not tried yet: draft_email, a scheduled run that
   reads mail, an agent or new_chat carrying the rule on.
 - `read_notifications` brings in text anyone can send (SMS, mail previews, chat messages), like email does, but
   web tools don't ask first after it. Decide whether it should count as reading mail.
 - Snippets in search_email's list (the start of each mail's text), if the model reads too many mails to find one.
+- Desktop app (desktop/, built 2026-12-15): installed on the PC with `vp run install-app`. Since 2026-12-16 it
+  has what Android has but the phone's own tools: chat search, files and notes, skills, scheduled tasks and
+  reminders (while the app is open: it quits with its window, so a tray icon that keeps it running would let
+  them come with the window closed), pages and artifacts (a page can't be woken on a schedule yet), voice
+  through the server's speech-to-text model, the context kept in check, and cloud models kept from the files.
+  Released under desktop-v tags (CI on three systems, notes, updates in the window); Windows, macOS, .rpm and
+  .deb packages are untested. The agents use acp-chat from the ~/dev/acp-chat checkout
+  (`link:`): release acp-chat with the gateway, then depend on that exact version before a desktop release.
+  Not tried yet: the phone using the agents shared from the desktop. Missing next to Android: `new_chat`,
+  `agent`, and a browser the model drives (browse, click, screenshot).
 - When the context fills up, the work stops: a 32k model read web pages on prayer time formulas for 9 minutes
   and filled its context before writing anything (2026-12-15). Ideas, smallest first: past about 75% with
   work left, the app tells the model to go on with `new_chat` and a brief (today it's for when the user asks);

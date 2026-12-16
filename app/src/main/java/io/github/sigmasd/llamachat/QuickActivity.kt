@@ -110,7 +110,7 @@ fun translateRequest(text: String): String {
 class QuickModel : ViewModel() {
     var task by mutableStateOf(Task.Share)
         private set
-    var conversation by mutableStateOf(Conversation(Task.Share).apply { thinking = Prefs.thinks() })
+    var conversation by mutableStateOf(Conversation(Task.Share))
         private set
 
     /** The selected text (the text-selection menu). */
@@ -211,7 +211,7 @@ class QuickModel : ViewModel() {
         if (t == task && started && conversation.task == t) return
         conversation.close()
         task = t
-        conversation = Conversation(t).apply { thinking = Prefs.thinks() }
+        conversation = Conversation(t)
     }
 
     /**
@@ -299,7 +299,7 @@ class QuickModel : ViewModel() {
         if (conversation.messages.isEmpty()) return
         conversation.close()
         Files.deleteChat(conversation.id)
-        conversation = Conversation(Task.Assist).apply { thinking = Prefs.thinks() }
+        conversation = Conversation(Task.Assist)
         withScreen = false
         screenSent = false
     }
@@ -476,7 +476,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     },
                     tools = {
                         AddButton(attach)
-                        ModelChip(c.thinking) { c.thinking = it }
+                        ModelChip()
                     },
                 )
             }

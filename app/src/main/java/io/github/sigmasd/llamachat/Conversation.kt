@@ -180,7 +180,6 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     var persist = false
     var busy by mutableStateOf(false)
         private set
-    var thinking by mutableStateOf(false)
     /** Runs on a schedule, with nobody to confirm phone actions: those aren't done. */
     var unattended = false
     /** It goes on from a chat that read email (new_chat), or it's an agent of one, or one of its agents read email. */
@@ -190,6 +189,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         get() = mailed || messages.any { m -> m.toolCalls.any { it.name in Tools.mailReading && it.state == ToolCall.State.Done } }
     /** Its name in the history: given by the model after the first answer (or by a schedule). */
     var name by mutableStateOf<String?>(null)
+    /** The user named it: the model's title never replaces theirs. */
+    var named = false
     private val scope = MainScope()
     private var job: Job? = null
 
@@ -258,6 +259,15 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         if (persist) History.save(this)
     }
 
+    /** The user's name for it, [to] cleaned up (blank: nothing changes); the model's title never replaces it. */
+    fun rename(to: String) {
+        val clean = to.replace(Regex("\\s+"), " ").trim().take(120)
+        if (clean.isEmpty()) return
+        name = clean
+        named = true
+        save()
+    }
+
     /** The history's name for it: its [name], else the start of the first request. */
     val title: String
         get() = name ?: messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content }
@@ -291,8 +301,15 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 
+    /**
+     * The server and model of the answer being written, chosen at its first round: its other rounds and its title
+     * go to the same one, whatever is picked meanwhile.
+     */
+    private var target: Pair<Server, String>? = null
+
     /** Asks the model for a short name, once the first answer is in (chats kept in the history only). */
     private fun nameIt() {
+        val to = target
         if (!persist || name != null || unattended) return
         val request = messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content } ?: return
         val answer = lastAnswer?.content?.take(600) ?: return
@@ -303,12 +320,16 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 // ("The assistant's response appears to be…") instead of naming the topic.
                 Gateway.stream(
                     "You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.",
-                    listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), thinking = false,
+                    listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), quick = true,
+                    oneShot = true,
+                    to = to,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) }
                 // Markdown first, so "**Title:** Fajr times" loses its label too.
                 b.toString().replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
                     .trim('"', '“', '”', '.', ' ').lineSequence().firstOrNull()?.take(60)
                     ?.takeIf { it.firstOrNull()?.isLetterOrDigit() == true && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.let {
+                    // renamed by the user meanwhile: theirs stays
+                    if (named) return@let
                     name = it
                     save()
                 }
@@ -321,7 +342,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
         val watch = launch { watchStart(r, round) }
         try {
-            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null).collect { e ->
+            val to = target ?: Gateway.target().also { target = it }
+            Gateway.stream(task.prompt, history, tools = if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id, to = to).collect { e ->
                 watch.cancel()
                 r.status = null
                 take(r, round, e)
@@ -339,10 +361,11 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun watchStart(r: Msg, round: Int) {
         delay(800)
         val id = Prefs.current.model
+        val server = Gateway.serverOf() ?: return
         var started = false
         while (true) {
             val m = try {
-                Gateway.models().firstOrNull { it.id == id }
+                Gateway.models(server).firstOrNull { it.id == id }
             } catch (_: Exception) {
                 null
             }
@@ -385,14 +408,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     /** Opens a new chat that starts from [brief], in place of this one (Main takes it from [Handoff]). */
     private fun continueIn(brief: String) {
         val from = title
-        val c = Conversation(Task.Chat).also { it.persist = true; it.thinking = thinking; it.name = "$from (continued)"; it.mailed = readMail }
+        val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail }
         c.send(Msg(Role.User, "[Going on from the chat “$from”. The brief written there:]\n$brief", shown = "Going on from “$from”:\n\n$brief"))
         Handoff.conversation = c
     }
 
     /** About how many tokens the chat takes, and the model's context: the last answer's count plus what came since, at ~3 characters a token. */
     private fun usage(): Pair<Int, Int>? {
-        val size = Models.list.firstOrNull { it.id == Prefs.current.model }?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
+        val size = Models.picked()?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
         val last = messages.lastOrNull { it.stats != null } ?: return null
         val used = last.stats!!.total + messages.takeLastWhile { it !== last }.sumOf { it.content.length + it.images.size * 3000 } / 3
         return used to size
@@ -476,6 +499,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private fun answer() {
         mend()
         busy = true
+        target = null
         job = scope.launch {
             val me = coroutineContext[Job]
             var reply: Msg? = null

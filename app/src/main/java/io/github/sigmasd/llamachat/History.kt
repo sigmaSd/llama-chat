@@ -12,25 +12,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-data class ChatInfo(val id: String, val title: String, val updated: Long)
+/** A chat in the drawer's list; [pinned]: in the Pinned group, on top. */
+data class ChatInfo(val id: String, val title: String, val updated: Long, val pinned: Boolean = false)
 
 /**
  * The chats, one JSON file each in the app's private storage (images included, as the data URLs they were
- * sent as), plus an index of titles for the drawer. Written off the main thread, one write at a time.
+ * sent as), plus index.json (id, title, updated, pinned) for the drawer, in the order it shows them: the pinned
+ * ones first, then the rest, each group as the user arranged it (a new chat goes on top of the rest; writing in a
+ * chat doesn't move it). The same files as the desktop app's (desktop/src/history.ts): a chat's file carries
+ * `named` when the user named it. Written off the main thread, one write at a time.
  */
 object History {
     private lateinit var dir: File
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
 
-    /** Newest first. */
+    /** In the drawer's order: the pinned ones first. */
     val chats = mutableStateListOf<ChatInfo>()
 
     fun init(context: Context) {
         dir = File(context.filesDir, "chats").apply { mkdirs() }
         try {
-            val a = JSONArray(File(dir, "index.json").readText())
-            chats.addAll((0 until a.length()).map { a.getJSONObject(it) }.map { ChatInfo(it.getString("id"), it.getString("title"), it.getLong("updated")) })
+            chats.addAll(ChatOrder.indexFrom(File(dir, "index.json").readText()))
         } catch (_: Exception) {
         }
     }
@@ -41,6 +44,7 @@ object History {
             .put("id", c.id)
             .put("task", c.task.name)
             .put("name", c.name)
+            .apply { if (c.named) put("named", true) }
             .put("mailed", c.mailed)
             .put("messages", JSONArray().apply {
                 c.messages.forEach { m ->
@@ -64,10 +68,8 @@ object History {
                 }
             })
             .toString()
-        val info = ChatInfo(c.id, c.title, System.currentTimeMillis())
-        chats.removeAll { it.id == c.id }
-        chats.add(0, info)
-        val index = indexJson()
+        set(ChatOrder.placed(chats, ChatInfo(c.id, c.title, System.currentTimeMillis())))
+        val index = ChatOrder.indexJson(chats)
         io.launch {
             lock.withLock {
                 write(File(dir, "${c.id}.json"), json)
@@ -82,6 +84,7 @@ object History {
         Conversation(task, id).apply {
             persist = true
             name = j.optString("name").takeIf { j.has("name") && !j.isNull("name") && it.isNotBlank() }
+            named = j.optBoolean("named") && name != null
             mailed = j.optBoolean("mailed")
             val a = j.getJSONArray("messages")
             for (i in 0 until a.length()) {
@@ -124,7 +127,7 @@ object History {
         null
     }
 
-    /** The chats whose title or messages contain [query] (case ignored), newest first. */
+    /** The chats whose title or messages contain [query] (case ignored), in the list's order. */
     suspend fun search(query: String): List<ChatInfo> = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val q = query.trim()
         chats.toList().filter { chat ->
@@ -138,10 +141,17 @@ object History {
         }
     }
 
+    /** Pins, unpins or reorders a chat: into the Pinned group or the rest, before [before] (null: at its end; [ChatOrder.moved]). */
+    fun move(id: String, pinned: Boolean, before: String?) {
+        set(ChatOrder.moved(chats, id, pinned, before))
+        val index = ChatOrder.indexJson(chats)
+        io.launch { lock.withLock { write(File(dir, "index.json"), index) } }
+    }
+
     fun delete(id: String) {
         chats.removeAll { it.id == id }
         Files.deleteChat(id)
-        val index = indexJson()
+        val index = ChatOrder.indexJson(chats)
         io.launch {
             lock.withLock {
                 File(dir, "$id.json").delete()
@@ -150,13 +160,77 @@ object History {
         }
     }
 
-    private fun indexJson() = JSONArray().apply {
-        chats.forEach { put(JSONObject().put("id", it.id).put("title", it.title).put("updated", it.updated)) }
-    }.toString()
+    /** The list as [list] (the drawer keeps its items by their ids). */
+    private fun set(list: List<ChatInfo>) {
+        if (list == chats.toList()) return
+        chats.clear()
+        chats.addAll(list)
+    }
 
     private fun write(file: File, text: String) {
         val tmp = File(file.path + ".tmp")
         tmp.writeText(text)
         tmp.renameTo(file)
+    }
+}
+
+/** The drawer's order, kept in index.json: pure, tested in HistoryTest. */
+object ChatOrder {
+    /** The drawer's headings, as keys beside the chats' ids. */
+    const val PINNED = "#pinned"
+    const val RECENTS = "#recents"
+
+    /**
+     * Where a chat dragged over [over] (a chat's id, or a heading) lands, as [moved]'s pinned and before: over a
+     * chat, in its place (before it when moving up, after it when moving [down]); over the Pinned heading, the top of
+     * Pinned; over the Recents heading, the top of the rest from above, the end of Pinned from below. Null: nowhere.
+     */
+    fun dropAt(list: List<ChatInfo>, dragged: String, over: String, down: Boolean): Pair<Boolean, String?>? {
+        if (list.none { it.id == dragged } || over == dragged) return null
+        when (over) {
+            PINNED -> return true to list.firstOrNull { it.pinned && it.id != dragged }?.id
+            RECENTS -> return if (down) false to list.firstOrNull { !it.pinned && it.id != dragged }?.id else true to null
+        }
+        val target = list.firstOrNull { it.id == over } ?: return null
+        if (!down) return target.pinned to target.id
+        val group = list.filter { it.pinned == target.pinned && it.id != dragged }
+        return target.pinned to group.getOrNull(group.indexOfFirst { it.id == over } + 1)?.id
+    }
+
+    /**
+     * The chats in an index.json: an index written before pins (or by hand) is read with the pinned ones first, the
+     * order kept otherwise.
+     */
+    fun indexFrom(text: String): List<ChatInfo> {
+        val a = JSONArray(text)
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.opt("id") is String }
+            .map { ChatInfo(it.getString("id"), it.optString("title"), it.optLong("updated"), it.optBoolean("pinned")) }
+            .sortedBy { !it.pinned }
+    }
+
+    fun indexJson(list: List<ChatInfo>): String = JSONArray().apply {
+        list.forEach { put(JSONObject().put("id", it.id).put("title", it.title).put("updated", it.updated).put("pinned", it.pinned)) }
+    }.toString()
+
+    /** [list] with [info] saved: a new chat on top of the unpinned ones, one listed where it is (and pinned if it was). */
+    fun placed(list: List<ChatInfo>, info: ChatInfo): List<ChatInfo> {
+        val at = list.indexOfFirst { it.id == info.id }
+        val out = list.toMutableList()
+        if (at >= 0) out[at] = info.copy(pinned = list[at].pinned) else out.add(list.count { it.pinned }, info.copy(pinned = false))
+        return out
+    }
+
+    /**
+     * [list] with the chat [id] put in the Pinned group or the rest, before the chat [before] (null, or one in the
+     * other group: at the group's end). Dragging and Pin/Unpin both come down to this.
+     */
+    fun moved(list: List<ChatInfo>, id: String, pinned: Boolean, before: String?): List<ChatInfo> {
+        val chat = list.firstOrNull { it.id == id } ?: return list
+        if (before == id) return list
+        val rest = list.filter { it.id != id }.toMutableList()
+        var at = if (before != null) rest.indexOfFirst { it.id == before } else -1
+        if (at < 0 || rest[at].pinned != pinned) at = if (pinned) rest.count { it.pinned } else rest.size
+        rest.add(at, chat.copy(pinned = pinned))
+        return rest
     }
 }

@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import okhttp3.Call
@@ -23,8 +25,34 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
-/** A model the server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. */
-data class Model(val id: String, val ready: Boolean, val context: Int, val kind: String = "chat") {
+/**
+ * A model a server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. [server] is its
+ * server's address, [where] the server's name, shown after it ("Qwen4-35B-A3B · pc").
+ */
+data class Model(
+    val id: String,
+    val ready: Boolean = true,
+    val context: Int = 0,
+    val kind: String = "chat",
+    val server: String = "",
+    val where: String = "",
+    /**
+     * The efforts it takes (`reasoning_effort`), least first, as the server lists them in `meta.efforts` (acp-chat's
+     * agents; llamatop's runs, from their templates). "off" or "none" among them turns thinking off ([Thinking]).
+     */
+    val efforts: List<String> = emptyList(),
+    /** Its template reads `chat_template_kwargs.enable_thinking` (llamatop's `meta.enable_thinking`; a lone llama-server's /props). */
+    val thinkingSwitch: Boolean = false,
+    /** Who serves it (`owned_by`): "llamatop", "acp-chat"…, or "". */
+    val owner: String = "",
+    /** acp-chat's agents: the agent's name for the model ("Sonnet"), and its line about it; else "". */
+    val title: String = "",
+    val description: String = "",
+    /** acp-chat's agents: whose model it is ("claude"); "" elsewhere. */
+    val agent: String = "",
+    /** An agent's own entry ("claude"): the model a session opens with ("sonnet"), when the gateway knows (`meta.model`). */
+    val opens: String = "",
+) {
     val isChat get() = kind != "transcribe"
 }
 
@@ -41,7 +69,10 @@ sealed interface Event {
 
 class GatewayError(message: String) : IOException(message)
 
-/** The OpenAI-compatible server: llamatop's gateway, llama-server, Ollama, vLLM, a hosted API… */
+/**
+ * The OpenAI-compatible servers: llamatop's gateway, acp-chat's gateway, llama-server, Ollama, vLLM, a hosted
+ * API… Each request goes to its model's server.
+ */
 object Gateway {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -49,13 +80,14 @@ object Gateway {
         .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
-    private fun request(s: Settings, path: String): Request.Builder {
+    private fun request(s: Server, path: String): Request.Builder {
         val b = Request.Builder().url(s.baseUrl.trim().trimEnd('/') + path)
         if (s.apiKey.isNotBlank()) b.header("Authorization", "Bearer ${s.apiKey.trim()}")
         return b
     }
 
-    suspend fun models(s: Settings = Prefs.current): List<Model> = withContext(Dispatchers.IO) {
+    /** A server's models, each marked with the server. */
+    suspend fun models(s: Server): List<Model> = withContext(Dispatchers.IO) {
         stoppable {
             friendly(s) {
                 modelList(s)
@@ -63,16 +95,56 @@ object Gateway {
         }
     }
 
-    private fun Stoppable.modelList(s: Settings): List<Model> =
-        call(request(s, "/models").build()).execute().use { r ->
+    private fun Stoppable.modelList(s: Server): List<Model> {
+        val models = call(request(s, "/models").build()).execute().use { r ->
             if (!r.isSuccessful) throw failure(r)
-            val data = JSONObject(r.body!!.string()).getJSONArray("data")
-            (0 until data.length()).map {
-                val m = data.getJSONObject(it)
-                val meta = m.optJSONObject("meta")
-                Model(m.getString("id"), meta?.optBoolean("ready", true) ?: true, meta?.optInt("n_ctx") ?: 0, meta?.optString("kind")?.ifBlank { null } ?: "chat")
-            }
+            modelsFrom(JSONObject(r.body!!.string()), s)
         }
+        // llama-server on its own (one model, owned by "llamacpp") lists nothing of its template: its /props has it
+        val only = models.singleOrNull()
+        if (only?.owner == "llamacpp" && only.efforts.isEmpty() && !only.thinkingSwitch) {
+            val t = template(s)
+            return listOf(only.copy(thinkingSwitch = Regex("\\benable_thinking\\b").containsMatchIn(t), efforts = Thinking.sorted(Thinking.templateEfforts(t))))
+        }
+        return models
+    }
+
+    /** A llama-server's chat template, from its /props (at the server's root, beside /v1); "" when it won't say. */
+    private fun template(s: Server): String = try {
+        val root = s.baseUrl.trim().trimEnd('/').removeSuffix("/v1")
+        val quick = http.newBuilder().callTimeout(3, TimeUnit.SECONDS).build()
+        val b = Request.Builder().url("$root/props")
+        if (s.apiKey.isNotBlank()) b.header("Authorization", "Bearer ${s.apiKey.trim()}")
+        quick.newCall(b.build()).execute().use { r -> if (r.isSuccessful) JSONObject(r.body!!.string()).optString("chat_template") else "" }
+    } catch (_: Exception) {
+        "" // not llama-server, or too slow: nothing known of its thinking
+    }
+
+    /** The models in a server's /models answer, each marked with the server [s]. */
+    fun modelsFrom(j: JSONObject, s: Server): List<Model> {
+        val data = j.getJSONArray("data")
+        return (0 until data.length()).map {
+            val m = data.getJSONObject(it)
+            val meta = m.optJSONObject("meta") ?: JSONObject()
+            fun text(key: String) = meta.opt(key) as? String ?: ""
+            val efforts = meta.optJSONArray("efforts")?.let { a -> (0 until a.length()).mapNotNull { k -> a.opt(k) as? String } }.orEmpty()
+            Model(
+                m.getString("id"),
+                meta.optBoolean("ready", true),
+                meta.optInt("n_ctx"),
+                text("kind").ifBlank { "chat" },
+                s.baseUrl,
+                s.name,
+                efforts = Thinking.sorted(efforts),
+                thinkingSwitch = meta.opt("enable_thinking") == true,
+                owner = m.opt("owned_by") as? String ?: "",
+                title = text("title"),
+                description = text("description"),
+                agent = text("agent"),
+                opens = text("model"),
+            )
+        }
+    }
 
     /** The calls [stoppable] makes, to cancel. */
     private class Stoppable {
@@ -105,56 +177,100 @@ object Gateway {
     }
 
     /** Says what to check when the gateway can't be reached at all (and the status shows it). */
-    private inline fun <T> friendly(s: Settings, f: () -> T): T =
+    private inline fun <T> friendly(s: Server, f: () -> T): T =
         try {
-            f().also { Models.reached() }
+            f().also { Models.reached(s.baseUrl) }
         } catch (e: java.net.UnknownHostException) {
-            throw GatewayError("Can't find ${host(s)}: check the address (and Tailscale, for an address on your tailnet)").also { Models.unreachable(it.message!!) }
+            throw GatewayError("Can't find ${host(s)}: check the address (and Tailscale, for an address on your tailnet)").also { Models.unreachable(s.baseUrl, it.message!!) }
         } catch (e: java.net.ConnectException) {
-            throw GatewayError("Can't reach ${host(s)}: is the server running, and reachable from this phone?").also { Models.unreachable(it.message!!) }
+            throw GatewayError("Can't reach ${host(s)}: is the server running, and reachable from this phone?").also { Models.unreachable(s.baseUrl, it.message!!) }
         } catch (e: java.net.SocketTimeoutException) {
             throw GatewayError("${host(s)} didn't answer in time")
         }
 
-    private fun host(s: Settings) = s.baseUrl.substringAfter("://").substringBefore('/')
+    private fun host(s: Server) = s.baseUrl.substringAfter("://").substringBefore('/')
 
-    /** The model to use: the one picked in Settings, else the first running one (and remember it). */
-    suspend fun model(): String {
-        Prefs.current.model.takeIf { it.isNotBlank() }?.let { return it }
-        val list = models().filter { it.isChat }
-        val m = (list.firstOrNull { it.ready } ?: list.firstOrNull())?.id
-            ?: throw GatewayError("The server lists no models")
-        Prefs.update { it.copy(model = m) }
-        return m
+    /** The server [model] is on: the one picked with it ([at]), else the first that lists it, else the first. */
+    fun serverOf(model: String = Prefs.current.model, at: String = Prefs.current.server): Server? {
+        val servers = Prefs.current.servers
+        return servers.firstOrNull { it.baseUrl == at }
+            ?: Models.list.firstOrNull { it.id == model }?.let { m -> servers.firstOrNull { it.baseUrl == m.server } }
+            ?: servers.firstOrNull()
     }
 
-    /** Streams a chat completion (server-sent events). Cancelling the collector cancels the request. */
-    fun stream(system: String, messages: List<Msg>, thinking: Boolean, tools: JSONArray? = null): Flow<Event> = flow {
-        val s = Prefs.current
+    /** The model to use and its server: the one picked in Settings, else the first running one (and remember it). */
+    suspend fun target(): Pair<Server, String> {
+        val p = Prefs.current
+        if (p.servers.isEmpty()) throw GatewayError("No server yet: add one in Settings")
+        if (p.model.isNotBlank()) return serverOf(p.model, p.server)!! to p.model
+        val failures = mutableListOf<String>()
+        for (server in p.servers) {
+            val list = try {
+                models(server).filter { it.isChat }
+            } catch (e: GatewayError) {
+                failures += e.message.orEmpty()
+                continue
+            }
+            val m = list.firstOrNull { it.ready } ?: list.firstOrNull() ?: continue
+            Prefs.update { it.copy(model = m.id, server = server.baseUrl) }
+            return server to m.id
+        }
+        throw GatewayError(failures.firstOrNull() ?: "The servers list no models")
+    }
+
+    /**
+     * Streams a chat completion (server-sent events). Cancelling the collector cancels the request. [conversation]
+     * (the chat's id) or [oneShot] (a request outside any chat: a title, a page's `ask`) go as the x-conversation
+     * and x-one-shot headers: acp-chat's gateway keeps an agent's session per chat by them, other servers ignore them.
+     * [to]: the server and model, when the caller already chose them (an answer's rounds all go to the same one).
+     * The model thinks as picked for it ([Prefs.thinking]); [quick]: a request on its own (a title, a page's ask),
+     * without thinking where it can stop.
+     */
+    fun stream(
+        system: String,
+        messages: List<Msg>,
+        quick: Boolean = false,
+        tools: JSONArray? = null,
+        conversation: String? = null,
+        oneShot: Boolean = false,
+        to: Pair<Server, String>? = null,
+    ): Flow<Event> = flow {
+        val (s, model) = to ?: target()
         val body = JSONObject()
-            .put("model", model())
+            .put("model", model)
             .put("stream", true)
             .put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", system))
                 messages.forEach { put(it.toJson()) }
             })
-        // llama-server (and vLLM, SGLang…) turn thinking on and off through the chat template; servers that
-        // refuse unknown fields (OpenAI's own API) get the request again without it.
-        if (s.baseUrl !in noTemplateKwargs) body.put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
+        val listed = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl } ?: Model(model, server = s.baseUrl)
+        thinkingFields(body, if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
         if (tools != null) body.put("tools", tools)
         stoppable {
             fun send() = call(
                 request(s, "/chat/completions")
+                    .apply { if (conversation != null) header("x-conversation", conversation) }
+                    .apply { if (oneShot) header("x-one-shot", "1") }
                     .post(body.toString().toRequestBody("application/json".toMediaType()))
                     .build(),
             )
             var r = friendly(s) { send().execute() }
-            if (r.code in 400..422 && body.has("chat_template_kwargs")) {
+            // a field the server refuses: asked again without it (each once)
+            repeat(2) {
+                if (r.code !in 400..422 || !(body.has("reasoning_effort") || body.has("chat_template_kwargs"))) return@repeat
                 val text = r.body?.string().orEmpty()
                 r.close()
-                if (!text.contains("chat_template_kwargs")) throw failure(r.code, text)
-                noTemplateKwargs += s.baseUrl
-                body.remove("chat_template_kwargs")
+                when {
+                    body.has("reasoning_effort") && text.contains("reasoning_effort") -> {
+                        noEffort += s.baseUrl
+                        body.remove("reasoning_effort")
+                    }
+                    body.has("chat_template_kwargs") && text.contains("chat_template_kwargs") -> {
+                        noTemplateKwargs += s.baseUrl
+                        body.remove("chat_template_kwargs")
+                    }
+                    else -> throw failure(r.code, text)
+                }
                 r = friendly(s) { send().execute() }
             }
             r.use { r ->
@@ -195,8 +311,25 @@ object Gateway {
         }
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Puts how the model thinks in a request: enable_thinking (and the effort) in the chat template's arguments,
+     * where llama-server, vLLM, SGLang… read them (Qwen4's template reads its effort there), and the effort as
+     * `reasoning_effort` too (OpenAI's field, acp-chat's agents). A server that refused either (OpenAI's own API
+     * refuses unknown fields) is asked without it from then on.
+     */
+    fun thinkingFields(body: JSONObject, t: Thinking.Request, server: String) {
+        val kwargs = JSONObject()
+        t.thinking?.let { kwargs.put("enable_thinking", it) }
+        t.effort?.let { kwargs.put("reasoning_effort", it) }
+        if (kwargs.length() > 0 && server !in noTemplateKwargs) body.put("chat_template_kwargs", kwargs)
+        if (t.effort != null && server !in noEffort) body.put("reasoning_effort", t.effort)
+    }
+
     /** Servers that refused `chat_template_kwargs`, by address. */
     private val noTemplateKwargs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** Servers that refused `reasoning_effort`, by address. */
+    private val noEffort = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private fun failure(r: Response): GatewayError = failure(r.code, r.body?.string().orEmpty())
 
@@ -273,7 +406,9 @@ object Gateway {
 
     /** Speech to text on the server (`/audio/transcriptions`; llamatop runs Cohere Transcribe): a WAV recording in, its text out. */
     suspend fun transcribe(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
-        val s = Prefs.current
+        // the server listing a speech model, else the chat model's
+        val s = Models.transcriber?.let { m -> Prefs.current.servers.firstOrNull { it.baseUrl == m.server } } ?: serverOf()
+            ?: throw GatewayError("No server yet: add one in Settings")
         val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
             .addFormDataPart("file", "speech.wav", wav.toRequestBody("audio/wav".toMediaType()))
         if (!language.isNullOrBlank()) form.addFormDataPart("language", language)
@@ -350,64 +485,95 @@ const val USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTM
 private fun JSONObject.optStringOrNull(key: String): String? =
     if (has(key) && !isNull(key)) getString(key).takeIf { it.isNotEmpty() } else null
 
-/** The server's models, as last listed: shared by the chat, the sheet and Settings. */
+/** Every server's models, as last listed: shared by the chat, the sheet and Settings. */
 object Models {
     var list by androidx.compose.runtime.mutableStateOf<List<Model>>(emptyList())
         private set
     /** The models to chat with. */
     val chat get() = list.filter { it.isChat }
-    /** The server's speech-to-text model, when it lists one (llamatop tags it). */
+    /** A server's speech-to-text model, when one lists one (llamatop tags it). */
     val transcriber get() = list.firstOrNull { !it.isChat }
+    /** The model picked in [p], as its server lists it (null while it isn't listed). */
+    fun picked(p: Settings = Prefs.current): Model? = list.firstOrNull { it.id == p.model && (p.server.isBlank() || it.server == p.server) }
     /** Listed at least once (so a missing speech model means there is none). */
     var loaded by androidx.compose.runtime.mutableStateOf(false)
         private set
-    /** Why the server couldn't be reached or listed, kept while it's checked again. */
-    var error by androidx.compose.runtime.mutableStateOf<String?>(null)
+    /** Why a server couldn't be reached or listed, by its address, kept while it's checked again. */
+    var errors by androidx.compose.runtime.mutableStateOf<Map<String, String>>(emptyMap())
         private set
+    /** The errors as one text: each with its server's name when there are several servers. */
+    val error: String?
+        get() {
+            if (errors.isEmpty()) return null
+            val servers = Prefs.current.servers
+            return errors.entries.joinToString("\n") { (url, e) ->
+                if (servers.size > 1) "${servers.firstOrNull { it.baseUrl == url }?.name ?: serverName(url)}: $e" else e
+            }
+        }
     var loading by androidx.compose.runtime.mutableStateOf(false)
         private set
     private val scope = kotlinx.coroutines.MainScope()
 
     enum class Status { Checking, Connected, Unreachable }
 
-    /** Whether the server answers, for the dot on the model chip. */
+    /** Whether the picked model's server answers (or, none picked, any server), for the dot on the model chip. */
     val status
         get() = when {
             loading -> Status.Checking
-            error != null -> Status.Unreachable
+            errors.isNotEmpty() && (list.isEmpty() || Prefs.current.server in errors) -> Status.Unreachable
             loaded -> Status.Connected
             else -> Status.Checking
         }
 
-    /** A request got through to the server (a chat, a transcription): it's back if it was away. */
-    fun reached() = scope.launch {
-        if (error != null) {
-            error = null
-            if (!loaded) load()
+    /** A request got through to [server] (a chat, a transcription): it's back if it was away. */
+    fun reached(server: String) = scope.launch {
+        if (server in errors) {
+            errors = errors - server
+            if (!loaded || list.none { it.server == server }) load()
         }
     }
 
-    /** A request couldn't reach the server. */
-    fun unreachable(message: String) = scope.launch { error = message }
+    /** A request couldn't reach [server]. */
+    fun unreachable(server: String, message: String) = scope.launch { errors = errors + (server to message) }
 
+    /** Lists every server's models, all at once: one that can't be reached leaves the others' models listed. */
     fun load() {
+        val servers = Prefs.current.servers
         // No server yet (Settings asks for one): nothing to check.
-        if (loading || Prefs.current.baseUrl.isBlank()) return
+        if (servers.isEmpty()) {
+            list = emptyList()
+            errors = emptyMap()
+            return
+        }
+        // asked while listing (a server added meanwhile): listed again once this one is done
+        if (loading) {
+            again = true
+            return
+        }
         loading = true
         scope.launch {
             try {
-                list = Gateway.models()
+                val results = servers.map { s -> async { s to runCatching { Gateway.models(s) } } }.awaitAll()
+                // a server removed meanwhile is left out
+                val kept = Prefs.current.servers.map { it.baseUrl }.toSet()
+                list = results.filter { it.first.baseUrl in kept }.flatMap { it.second.getOrNull().orEmpty() }
+                errors = results.filter { it.first.baseUrl in kept }.mapNotNull { (s, r) -> r.exceptionOrNull()?.let { s.baseUrl to (it.message ?: it.toString()) } }.toMap()
                 loaded = true
-                error = null
-                val current = Prefs.current.model
-                if (current.isBlank() || chat.none { it.id == current }) {
-                    (chat.firstOrNull { it.ready } ?: chat.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id) } }
+                // None picked, or its server answered without it: the first running model. A server that can't be
+                // reached keeps its model picked (it's back when the PC is).
+                val p = Prefs.current
+                if (p.model.isBlank() || (p.server !in errors && picked(p) == null)) {
+                    (chat.firstOrNull { it.ready } ?: chat.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id, server = m.server) } }
                 }
-            } catch (e: Exception) {
-                error = e.message ?: e.toString()
             } finally {
                 loading = false
+                if (again) {
+                    again = false
+                    load()
+                }
             }
         }
     }
+
+    private var again = false
 }

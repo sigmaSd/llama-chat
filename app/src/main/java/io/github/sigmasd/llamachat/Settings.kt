@@ -19,11 +19,32 @@ const val EXAMPLE_URL = "http://my-pc.tailnet-name.ts.net:9931/v1"
 
 const val SOURCE_URL = "https://github.com/sigmaSd/llama-chat"
 
-data class Settings(
-    val baseUrl: String = "",
+/** A server the models come from: llamatop's gateway, acp-chat's gateway, llama-server… */
+data class Server(
+    /** Where it runs, shown after each of its models ("Qwen4-35B-A3B · pc"): the host's name unless given one. */
+    val name: String,
+    /** Its address, with its /v1. Tells servers apart. */
+    val baseUrl: String,
     val apiKey: String = "",
+)
+
+/** A server's name from its address: the host's first label ("my-pc.tailnet.ts.net" → "my-pc"), an IP whole. */
+fun serverName(baseUrl: String): String {
+    val host = baseUrl.trim().substringAfter("://").substringBefore('/').substringBefore('?').replace(Regex(":\\d+$"), "")
+    return when {
+        host.isBlank() -> "server"
+        host.startsWith("[") || host.all { it.isDigit() || it == '.' } -> host
+        else -> host.substringBefore('.')
+    }
+}
+
+data class Settings(
+    /** The servers, each added by its QR codes or typed; their models are all in one list. */
+    val servers: List<Server> = emptyList(),
     /** The model requests go to; empty until one is picked (or the first one listed is taken). */
     val model: String = "",
+    /** The address of the server [model] is on (two servers may list the same model). */
+    val server: String = "",
     /** Where Translate translates to. */
     val translateTo: String = "English",
     /** Where text already in [translateTo] goes instead (none: it comes back as it is). */
@@ -36,8 +57,13 @@ data class Settings(
     val dictationLanguage: String = defaultDictationLanguage(),
     /** Web search: empty for DuckDuckGo, else a SearXNG instance's address (with its JSON format on). */
     val searxng: String = "",
-    /** The models whose answers start with thinking on: the Thinking switch is remembered for each model. */
-    val thinking: Set<String> = emptySet(),
+    /**
+     * The Thinking switch that came before the Thinking chip: the models it was on for (off for the others), or null
+     * (an install that never had it). Read only for the models nothing was picked for since ([Thinking.choiceFor]).
+     */
+    val thinking: Set<String>? = null,
+    /** The thinking picked for each model (model → "high", "off"…; "" its Default, or On); absent: none yet. */
+    val efforts: Map<String, String> = emptyMap(),
     /** The user's own instructions, put on top of the system prompt of the tasks with tools. */
     val instructions: String = "",
     /** The Gmail the model may read, and its app password (empty: none). */
@@ -68,6 +94,54 @@ class App : Application() {
     }
 }
 
+/**
+ * The settings from their JSON, anything missing taking its default. A blob from before the list (one baseUrl
+ * and its key) gives a list of one.
+ */
+fun settingsFrom(j: JSONObject): Settings {
+    val d = Settings()
+    val listed = j.optJSONArray("servers")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+        ?: listOf(j).filter { it.optString("baseUrl").isNotBlank() }
+    val servers = listed.mapNotNull { o ->
+        val url = o.optString("baseUrl").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        Server(o.optString("name").trim().ifBlank { serverName(url) }, url, o.optString("apiKey"))
+    }.distinctBy { it.baseUrl }
+    val model = j.optString("model", d.model)
+    return Settings(
+        servers = servers,
+        model = model,
+        // an old blob's model is on its one server
+        server = j.optString("server").ifBlank { if (model.isNotBlank() && servers.size == 1) servers[0].baseUrl else "" },
+        translateTo = j.optString("translateTo", d.translateTo),
+        translateElse = j.optString("translateElse", d.translateElse),
+        listenOnAssist = j.optBoolean("listenOnAssist", d.listenOnAssist),
+        voice = j.optString("voice", d.voice),
+        dictationLanguage = j.optString("dictationLanguage", d.dictationLanguage),
+        searxng = j.optString("searxng", d.searxng),
+        thinking = j.optJSONArray("thinking")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.thinking,
+        efforts = j.optJSONObject("efforts")?.let { o -> o.keys().asSequence().mapNotNull { k -> (o.opt(k) as? String)?.let { k to it } }.toMap() } ?: d.efforts,
+        instructions = j.optString("instructions", d.instructions),
+        mailAddress = j.optString("mailAddress", d.mailAddress),
+        mailPassword = j.optString("mailPassword", d.mailPassword),
+    )
+}
+
+fun Settings.toJson(): JSONObject = JSONObject()
+    .put("servers", org.json.JSONArray(servers.map { JSONObject().put("name", it.name).put("baseUrl", it.baseUrl).put("apiKey", it.apiKey) }))
+    .put("model", model)
+    .put("server", server)
+    .put("translateTo", translateTo)
+    .put("translateElse", translateElse)
+    .put("listenOnAssist", listenOnAssist)
+    .put("voice", voice)
+    .put("dictationLanguage", dictationLanguage)
+    .put("searxng", searxng)
+    .apply { thinking?.let { put("thinking", org.json.JSONArray(it.toList())) } }
+    .put("efforts", JSONObject(efforts))
+    .put("instructions", instructions)
+    .put("mailAddress", mailAddress)
+    .put("mailPassword", mailPassword)
+
 /** The settings, kept as one JSON blob encrypted with a key that never leaves the Android Keystore. */
 object Prefs {
     private lateinit var app: Context
@@ -79,23 +153,7 @@ object Prefs {
         app = context.applicationContext
         val blob = prefs().getString("blob", null) ?: return
         try {
-            val j = JSONObject(Crypt.decrypt(blob))
-            val d = Settings()
-            _state.value = Settings(
-                baseUrl = j.optString("baseUrl", d.baseUrl),
-                apiKey = j.optString("apiKey", d.apiKey),
-                model = j.optString("model", d.model),
-                translateTo = j.optString("translateTo", d.translateTo),
-                translateElse = j.optString("translateElse", d.translateElse),
-                listenOnAssist = j.optBoolean("listenOnAssist", d.listenOnAssist),
-                voice = j.optString("voice", d.voice),
-                dictationLanguage = j.optString("dictationLanguage", d.dictationLanguage),
-                searxng = j.optString("searxng", d.searxng),
-                thinking = j.optJSONArray("thinking")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.thinking,
-                instructions = j.optString("instructions", d.instructions),
-                mailAddress = j.optString("mailAddress", d.mailAddress),
-                mailPassword = j.optString("mailPassword", d.mailPassword),
-            )
+            _state.value = settingsFrom(JSONObject(Crypt.decrypt(blob)))
         } catch (_: Exception) {
             // The key is gone (app data restored elsewhere, keystore reset): start over.
         }
@@ -104,25 +162,40 @@ object Prefs {
     fun update(change: (Settings) -> Settings) {
         val s = change(_state.value)
         _state.value = s
-        val j = JSONObject()
-            .put("baseUrl", s.baseUrl)
-            .put("apiKey", s.apiKey)
-            .put("model", s.model)
-            .put("translateTo", s.translateTo)
-            .put("translateElse", s.translateElse)
-            .put("listenOnAssist", s.listenOnAssist)
-            .put("voice", s.voice)
-            .put("dictationLanguage", s.dictationLanguage)
-            .put("searxng", s.searxng)
-            .put("thinking", org.json.JSONArray(s.thinking.toList()))
-            .put("instructions", s.instructions)
-            .put("mailAddress", s.mailAddress)
-            .put("mailPassword", s.mailPassword)
-        prefs().edit().putString("blob", Crypt.encrypt(j.toString())).apply()
+        prefs().edit().putString("blob", Crypt.encrypt(s.toJson().toString())).apply()
     }
 
-    /** Whether a new chat with [model] starts with thinking on (the last choice made for that model). */
-    fun thinks(model: String = current.model) = model in current.thinking
+    /**
+     * Adds [server], or puts it in place of the one at [was] (its old address) or at the same address. A blank
+     * name keeps the old one, or is the host's. Returns why not, or null.
+     */
+    fun saveServer(server: Server, was: String? = null): String? {
+        val at = was ?: server.baseUrl
+        val s = current
+        val i = s.servers.indexOfFirst { it.baseUrl == at }
+        if (s.servers.withIndex().any { (k, it) -> k != i && it.baseUrl == server.baseUrl }) return "That server is already in the list"
+        val old = s.servers.getOrNull(i)
+        val named = server.copy(name = server.name.trim().ifBlank { old?.takeIf { it.baseUrl == server.baseUrl }?.name ?: serverName(server.baseUrl) })
+        val list = s.servers.toMutableList()
+        if (i >= 0) list[i] = named else list += named
+        // the picked model stays on its server when the address changes
+        update { it.copy(servers = list, server = if (it.server == at) named.baseUrl else it.server) }
+        return null
+    }
+
+    /** Takes a server out of the list, and the model picked if it was on it. */
+    fun removeServer(baseUrl: String) = update { s ->
+        val gone = s.server == baseUrl
+        s.copy(servers = s.servers.filter { it.baseUrl != baseUrl }, model = if (gone) "" else s.model, server = if (gone) "" else s.server)
+    }
+
+    /** How [m] thinks: the choice picked for it, else the old switch's, else Default ([Thinking.choiceFor]). */
+    fun thinking(m: Model) = Thinking.choiceFor(m, current.efforts[m.id], current.thinking)
+
+    /** How [model] thinks in its next answers: "" (Default, or On), a level, or "off"; remembered per model. */
+    fun setThinking(model: String, choice: String) =
+        // kept even when "": the switch that came before no longer speaks for it
+        update { it.copy(efforts = it.efforts + (model to choice)) }
 
     private fun prefs() = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 }

@@ -1,0 +1,71 @@
+// Make the Llama Chat in the menu, and the `llama-chat` command, run this checkout (`vp run install-dev`): always
+// the code as it is now, on whatever branch is checked out. The launcher rebuilds only when something it is built
+// from changed since the last build (this folder's src, shell, app and config, and acp-chat's source, linked from
+// ../../acp-chat and bundled in), so an unchanged checkout starts at once. A build that fails (code mid-edit) is
+// logged and the last good build starts.
+//   ~/.local/bin/llama-chat                          the launcher (a shell script)
+//   ~/.local/share/applications/llama-chat.desktop   the menu entry, pointing at it
+// `vp run install-app` puts the AppImage back (tools/install.ts rewrites both). The app's files (~/.config/Llama
+// Chat: settings, chats, the agents' adapters) are the same for both and not touched.
+
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+const home = process.env.HOME!;
+const root = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const bin = `${home}/.local/bin/llama-chat`;
+const desktop = `${home}/.local/share/applications/llama-chat.desktop`;
+const iconDir = `${home}/.local/share/icons/hicolor/scalable/apps`;
+
+await mkdir(`${home}/.local/bin`, { recursive: true });
+await rm(bin).catch(() => {}); // the AppImage's symlink
+await writeFile(
+  bin,
+  `#!/bin/sh
+# Llama Chat from the checkout at ${root} (written by its tools/install-dev.ts;
+# \`vp run install-app\` there puts the AppImage back). Arguments go to the app (--dev, --no-window).
+cd "${root}" || exit 1
+export TMPDIR="$HOME/dev/tmp" # never /tmp: it is memory on this machine
+mkdir -p "$TMPDIR"
+log="\${XDG_STATE_HOME:-$HOME/.local/state}/llama-chat-dev-build.log"
+mkdir -p "$(dirname "$log")"
+built=dist/app/electron.mjs
+# acp-chat's source, bundled in (node_modules links to the checkout next to this one)
+acp="$(readlink -f node_modules/@sigmasd/acp-chat)/src"
+[ -d "$acp" ] || acp=""
+# rebuilt when something it is built from is newer than the last build; else it starts at once
+if [ ! -f "$built" ] || [ ! -f app/ui/dist/index.html ] ||
+  [ -n "$(find src shell app $acp package.json vite.config.ts pnpm-lock.yaml -path app/ui/dist -prune -o -type f -newer "$built" -print -quit)" ]; then
+  { echo "--- $(date -Is)"; node_modules/.bin/vp build && node_modules/.bin/vp pack; } >"$log" 2>&1 ||
+    echo "build failed: starting the last build" >>"$log"
+fi
+exec node_modules/.bin/electron . "$@"
+`,
+);
+await chmod(bin, 0o755);
+
+await mkdir(iconDir, { recursive: true });
+await copyFile(`${root}/app/icon.svg`, `${iconDir}/llama-chat.svg`);
+// GNOME reads the icon theme's cache, not the folder: only an existing cache is refreshed (making one could
+// hide icons other apps install later, as in tools/install.ts)
+const hicolor = `${home}/.local/share/icons/hicolor`;
+if (existsSync(`${hicolor}/icon-theme.cache`))
+  spawnSync("gtk-update-icon-cache", ["-f", "-t", hicolor], { stdio: "ignore" });
+
+await mkdir(`${home}/.local/share/applications`, { recursive: true });
+await writeFile(
+  desktop,
+  `[Desktop Entry]
+Type=Application
+Name=Llama Chat
+Comment=Chat with your own AI models
+Exec=${bin} %U
+Icon=llama-chat
+Terminal=false
+StartupWMClass=llama-chat
+Categories=Utility;
+`,
+);
+console.log(`Llama Chat in the menu now runs ${root}:\n  ${bin}\n  ${desktop}`);
