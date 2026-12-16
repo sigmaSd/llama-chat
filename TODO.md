@@ -46,8 +46,7 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   them come with the window closed), pages and artifacts (a page can't be woken on a schedule yet), voice
   through the server's speech-to-text model, the context kept in check, and cloud models kept from the files.
   Released under desktop-v tags (CI on three systems, notes, updates in the window); Windows, macOS, .rpm and
-  .deb packages are untested. The agents use acp-chat from the ~/dev/acp-chat checkout
-  (`link:`): release acp-chat with the gateway, then depend on that exact version before a desktop release.
+  .deb packages are untested. The agents come from acp-chat 0.7.0's gateway.
   Not tried yet: the phone using the agents shared from the desktop. Missing next to Android: `new_chat`,
   `agent`, and a browser the model drives (browse, click, screenshot).
 - When the context fills up, the work stops: a 32k model read web pages on prayer time formulas for 9 minutes

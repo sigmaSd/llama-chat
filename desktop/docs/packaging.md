@@ -51,17 +51,10 @@ that release's files.
 - A copy started from the checkout never asks. `LLAMACHAT_UPDATE_URL=<folder>` points a package at a folder
   on a web server instead, for testing.
 
-## Before the first release: acp-chat
+## acp-chat
 
-The agents come from `@sigmasd/acp-chat`'s gateway, which isn't released yet: `package.json` links the
-checkout beside this repository (`link:../../acp-chat`), so a clone without it, CI included, can't install or
-build. Before tagging:
-
-1. Release acp-chat with the gateway (its own repository: version, npm publish).
-2. Depend on that exact version here (`vp add @sigmasd/acp-chat@<version>`, then `"<version>"` without `^` in
-   `package.json`), check `vp install` has no `link:` left in `pnpm-lock.yaml`, run `vp test`, build the
-   AppImage and try the agents once.
-3. Drop the `link:` notes from desktop/AGENTS.md and TODO.md, and from the CI workflow's header.
+The agents come from `@sigmasd/acp-chat`'s gateway, at an exact version (no `^`): a new acp-chat is taken on
+purpose, with `vp add @sigmasd/acp-chat@<version>`, the tests, and the agents tried once.
 
 ## What has been tried
 

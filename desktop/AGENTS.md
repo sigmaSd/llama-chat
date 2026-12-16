@@ -27,7 +27,7 @@ share formats, not code: a chat file written by one is read by the other (src/hi
   local network (src/web.ts checkUrl).
 - The agents (Settings → Agents: Claude Code, Codex, opencode) are acp-chat's gateway, run in an Electron
   utility process (shell/electron/agents.ts, agents-host.ts) only while the user has them on; sharing on the
-  tailnet is a second switch, both off by default. `@sigmasd/acp-chat` is linked from ~/dev/acp-chat
-  (`link:`) until a release has the gateway: a checkout without it there doesn't build. To try them, point
+  tailnet is a second switch, both off by default. `@sigmasd/acp-chat` is pinned to an exact version
+  (desktop/docs/packaging.md "acp-chat"). To try them, point
   XDG_DATA_HOME at a scratch folder too (the adapters go in it), and quit the app normally: the gateway ends
   the agents' processes on quit.

@@ -1,8 +1,8 @@
 // Make the Llama Chat in the menu, and the `llama-chat` command, run this checkout (`vp run install-dev`): always
 // the code as it is now, on whatever branch is checked out. The launcher rebuilds only when something it is built
-// from changed since the last build (this folder's src, shell, app and config, and acp-chat's source, linked from
-// ../../acp-chat and bundled in), so an unchanged checkout starts at once. A build that fails (code mid-edit) is
-// logged and the last good build starts.
+// from changed since the last build (this folder's src, shell, app and config, and acp-chat's source, bundled
+// in: from npm, or a checkout linked while working on both), so an unchanged checkout starts at once. A build
+// that fails (code mid-edit) is logged and the last good build starts.
 //   ~/.local/bin/llama-chat                          the launcher (a shell script)
 //   ~/.local/share/applications/llama-chat.desktop   the menu entry, pointing at it
 // `vp run install-app` puts the AppImage back (tools/install.ts rewrites both). The app's files (~/.config/Llama
@@ -32,7 +32,7 @@ mkdir -p "$TMPDIR"
 log="\${XDG_STATE_HOME:-$HOME/.local/state}/llama-chat-dev-build.log"
 mkdir -p "$(dirname "$log")"
 built=dist/app/electron.mjs
-# acp-chat's source, bundled in (node_modules links to the checkout next to this one)
+# acp-chat's source, bundled in (from npm, or a linked checkout)
 acp="$(readlink -f node_modules/@sigmasd/acp-chat)/src"
 [ -d "$acp" ] || acp=""
 # rebuilt when something it is built from is newer than the last build; else it starts at once
