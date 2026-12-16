@@ -493,7 +493,7 @@ function openSettings() {
   const s = state.settings;
   const sheet = $("settings");
   sheet.innerHTML = `
-    <header><h1>Settings</h1><span class="spacer"></span><button class="ghost" id="settings-close" title="Close (Esc)">${icon("close")}</button></header>
+    <header><h1>Settings</h1><span class="spacer"></span><button type="button" class="icon-button" id="settings-close" title="Close (Esc)" aria-label="Close settings">${icon("close")}</button></header>
     <h2>Servers</h2>
     <p class="hint">Their models are all in the picker, each with where it runs.</p>
     <div id="set-servers"></div>

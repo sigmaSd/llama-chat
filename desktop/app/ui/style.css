@@ -129,6 +129,28 @@ button.ghost {
 button.ghost:hover {
   background: var(--hover);
 }
+/* An icon alone (New chat, Settings, a sheet's Close): a 32 px rounded square, shown on hover and press. */
+button.icon-button {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+button.icon-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+button.icon-button:active {
+  background: var(--line);
+}
+button.icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -857,20 +879,47 @@ details.tool .result {
 
 /* Settings: a sheet over the window (its top part is the title bar while open, as the top bar is). */
 .sheet {
+  /* the column's margin; its header spans the window, so it keeps clear of the window's buttons */
+  --pad: max(20px, calc((100vw - 620px) / 2));
   position: fixed;
   inset: 0;
   background: var(--bg);
   overflow-y: auto;
-  padding: 0 max(20px, calc((100% - 620px) / 2)) 40px;
+  padding: 0 var(--pad) 40px;
+  scrollbar-width: none;
+}
+.sheet::-webkit-scrollbar {
+  display: none;
 }
 .sheet header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  height: 44px;
+  height: 52px;
   gap: 8px;
-  padding-inline-end: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px);
+  margin-inline: calc(-1 * var(--pad));
+  /* Close ends with the column, unless the window's buttons are there */
+  padding-inline: var(--pad)
+    max(var(--pad), calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px));
+  background: var(--bg);
   -webkit-app-region: drag;
   user-select: none;
+}
+/* a sheet's Close: a round button with a faint fill, so it reads as one before the mouse is on it */
+.sheet header .icon-button {
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text);
+}
+.sheet header .icon-button:hover {
+  background: var(--line);
+}
+.sheet header .icon-button svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.2;
 }
 .sheet header button {
   -webkit-app-region: no-drag;
