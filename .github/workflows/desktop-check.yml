@@ -1,0 +1,45 @@
+# The desktop app (desktop/), on every push and pull request that touches it: format, lint, types (vp check,
+# once), then tests and the build on Linux, Windows and macOS: what the release workflow packages
+# (desktop-release.yml) must pass here first. The Android app's own builds don't run here.
+# Until desktop/ depends on a released @sigmasd/acp-chat rather than a `link:` to a checkout beside this one,
+# its install fails here: desktop/docs/packaging.md says what to do.
+name: Desktop check
+on:
+  push:
+    paths: ["desktop/**", ".github/workflows/desktop-check.yml"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop-check.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: desktop/package.json # its packageManager: the pnpm version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - if: runner.os == 'Linux'
+        run: pnpm exec vp check
+      - run: pnpm exec vp test
+      - run: pnpm exec vp build && pnpm exec vp pack

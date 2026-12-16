@@ -51,6 +51,18 @@ export interface Shell {
   };
   /** A system notification (a scheduled task's answer, a reminder); clicking it opens [chat] if given. */
   notify?: (n: { title: string; body: string; chat?: string; urgent?: boolean }) => void;
+  /** Restart into the update downloaded (shell/electron/updates.ts), when the user asks to. */
+  installUpdate?: () => void;
+}
+
+/**
+ * A newer version: downloaded and ready (the AppImage, Windows, macOS: "Restart to update"), or only out (a .rpm
+ * or .deb: the user downloads it from its release page).
+ */
+export interface Update {
+  version: string;
+  ready: boolean;
+  page: string;
 }
 
 /** Model turns per answer: each can call tools (searches, pages); the last one has none, so it answers. */
@@ -184,6 +196,8 @@ export function cleanTitle(reply: string): string | null {
 export class Core {
   appVersion = "dev";
   shell: Shell = {};
+  /** A newer version found by the shell, or null. */
+  update: Update | null = null;
   settings: Settings = { ...defaults };
   /** Every server's models, in the servers' order. */
   models: Listed[] = [];
@@ -464,6 +478,20 @@ export class Core {
     );
   }
 
+  /** The shell found a newer version (downloaded, or out): the window offers it. */
+  setUpdate(update: Update) {
+    this.update = update;
+    this.#notify({ what: "state" });
+  }
+
+  /** "Restart to update", or for a .rpm or .deb its release page in the browser. */
+  takeUpdate() {
+    const u = this.update;
+    if (!u) return;
+    if (u.ready) this.shell.installUpdate?.();
+    else this.shell.openExternal?.(u.page);
+  }
+
   onChange(listener: (c: Change) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -474,6 +502,7 @@ export class Core {
     const servers = this.settings.servers.map(({ apiKey, ...s }) => ({ ...s, hasKey: Boolean(apiKey) }));
     return {
       version: this.appVersion,
+      update: this.update,
       settings: { ...this.settings, servers },
       // each with whose cloud it runs in ("" on the user's own computers)
       models: this.models.filter((m) => m.kind !== "transcribe").map((m) => ({ ...m, cloud: cloudOf(m) })),

@@ -28,6 +28,7 @@ import type { Theme } from "../../src/settings.ts";
 import { agentsHost } from "./agents.ts";
 import { appMenu } from "./menu.ts";
 import { pages, registerPageScheme } from "./pages.ts";
+import { installNow, watchUpdates } from "./updates.ts";
 import { openWindow } from "./windows.ts";
 
 /** The application's files: the checkout, or the package (this file is dist/app/electron.mjs in both). */
@@ -123,6 +124,7 @@ async function main() {
       });
       n.show();
     },
+    installUpdate: installNow,
   };
   core.shell.pages = pages(core, ICON);
   await core.init();
@@ -156,7 +158,8 @@ async function main() {
     win.on("closed", () => (mainWindow = null));
     return win;
   };
-  app.on("second-instance", () => {
+  app.on("second-instance", (_e, _argv, _cwd, data) => {
+    if ((data as { restarted?: boolean } | null)?.restarted) return; // the new version, waiting for this one to close
     if (!mainWindow) mainWindow = createWindow();
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
@@ -164,20 +167,40 @@ async function main() {
   });
   if (DEV) console.log(`Llama Chat: ${served.origin}/?k=${served.secret}`);
   if (!NO_WINDOW) mainWindow = createWindow();
+  // only a released package looks: offered in the window ("Restart to update", or for a .rpm or .deb "is out")
+  watchUpdates(
+    (version) => core.setUpdate({ version, ready: true, page: "" }),
+    (version, page) => core.setUpdate({ version, ready: false, page }),
+  );
 }
 
-// one Llama Chat: a second launch brings the first forward (two would write the same chats)
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
-  app.on("window-all-closed", () => {
-    if (!NO_WINDOW) app.quit();
-  });
-  app
-    .whenReady()
-    .then(main)
-    .catch((e: Error) => {
-      console.error(e);
-      dialog.showErrorBox("Llama Chat", `Llama Chat could not start: ${e.message}`);
-      app.exit(1);
-    });
+/**
+ * One Llama Chat: a second launch brings the first forward (two would write the same chats). The new version
+ * that "Restart to update" starts is let in once the old one has closed: an AppImage's is started at once by
+ * electron-updater (shell/electron/updates.ts), with APPIMAGE_SILENT_INSTALL set, so it waits up to 20 s.
+ */
+async function onlyOne(): Promise<boolean> {
+  const restarted = process.env.APPIMAGE_SILENT_INSTALL === "true";
+  delete process.env.APPIMAGE_SILENT_INSTALL;
+  for (let i = 0; i < 100; i++) {
+    if (app.requestSingleInstanceLock({ restarted })) return true;
+    if (!restarted) return false;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
 }
+
+// no top-level await here: Electron's ESM entry would never get ready
+onlyOne()
+  .then((one) => {
+    if (!one) return app.quit();
+    app.on("window-all-closed", () => {
+      if (!NO_WINDOW) app.quit();
+    });
+    return app.whenReady().then(main);
+  })
+  .catch((e: Error) => {
+    console.error(e);
+    dialog.showErrorBox("Llama Chat", `Llama Chat could not start: ${e.message}`);
+    app.exit(1);
+  });
