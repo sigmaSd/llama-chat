@@ -88,6 +88,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
@@ -117,7 +127,7 @@ class ChatModel : ViewModel() {
     }
 
     fun open(id: String) {
-        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id)?.also { it.thinking = Prefs.thinks() })?.let(::take)
+        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
     }
 
     fun delete(id: String) {
@@ -125,12 +135,18 @@ class ChatModel : ViewModel() {
         if (conversation.id == id) startNew()
     }
 
+    /** The user's name for a chat: the open one, one a schedule runs, or one read from its file and saved again. */
+    fun rename(id: String, name: String) {
+        val live = conversation.takeIf { it.id == id } ?: Schedules.live.values.firstOrNull { it.id == id }
+        if (live != null) live.rename(name) else History.load(id)?.let { it.rename(name); it.close() }
+    }
+
     override fun onCleared() {
         if (conversation !in Schedules.live.values) conversation.close()
     }
 }
 
-private fun newChat() = Conversation(Task.Chat).apply { persist = true; thinking = Prefs.thinks() }
+private fun newChat() = Conversation(Task.Chat).apply { persist = true }
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -270,6 +286,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 onNew = { vm.startNew(); closeDrawer() },
                 onOpen = { vm.open(it); closeDrawer() },
                 onDelete = vm::delete,
+                onRename = vm::rename,
                 onSettings = { closeDrawer(); openSettings() },
                 onReminders = { closeDrawer(); openReminders() },
                 onNotes = { closeDrawer(); openNotes() },
@@ -399,7 +416,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 attachments = { AttachmentRow(attach) },
                 tools = {
                     AddButton(attach)
-                    ModelChip(c.thinking) { c.thinking = it }
+                    ModelChip()
                 },
             )
         }
@@ -408,7 +425,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit, onSkills: () -> Unit) {
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit, onSkills: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -424,12 +441,6 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                 onClick = onNew,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
-            Text(
-                "Recents",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.outline,
-                modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 6.dp),
-            )
             var query by rememberSaveable { mutableStateOf("") }
             var found by remember { mutableStateOf<List<ChatInfo>?>(null) }
             LaunchedEffect(query, History.chats.size) {
@@ -440,44 +451,12 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
             }
             if (History.chats.isNotEmpty()) {
                 OutlinedTextField(
-                    query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    query, { query = it }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     placeholder = { Text("Search chats") }, singleLine = true, shape = RoundedCornerShape(16.dp),
                     trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Ic(R.drawable.ic_close, "Clear") } },
                 )
             }
-            val shown = found ?: History.chats
-            if (shown.isEmpty()) {
-                Text(if (query.isBlank()) "No chats yet" else "Nothing found", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
-            }
-            // New chats go on top; a list keeps its place by item, so it would leave them above the view.
-            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-            LaunchedEffect(shown.firstOrNull()?.id) { listState.scrollToItem(0) }
-            LazyColumn(Modifier.weight(1f), state = listState) {
-                items(shown, key = { it.id }) { chat ->
-                    var menu by remember { mutableStateOf(false) }
-                    Box(Modifier.padding(horizontal = 12.dp)) {
-                        Text(
-                            chat.title,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (chat.id == current) colors.surfaceContainerHighest else Color.Transparent)
-                                .combinedClickable(onClick = { onOpen(chat.id) }, onLongClick = { menu = true })
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                leadingIcon = { Ic(R.drawable.ic_delete, null) },
-                                onClick = { menu = false; onDelete(chat.id) },
-                            )
-                        }
-                    }
-                }
-            }
+            ChatList(found, current, onOpen, onDelete, onRename, Modifier.weight(1f))
             HorizontalDivider(color = colors.outlineVariant)
             NavigationDrawerItem(
                 label = { Text("Reminders") },
@@ -518,6 +497,178 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
             )
         }
     }
+}
+
+/**
+ * The chats in the drawer: the pinned ones under "Pinned", then "Recents", in the user's order ([History]). A tap
+ * opens one; a long-press opens its menu (Rename, Pin or Unpin, Delete), or, moved, drags it: dropped on another
+ * place in its group, into Pinned (onto the Recents heading while none is pinned) or out of it. [found]: a search's
+ * results, listed as they are (no dragging).
+ */
+@Composable
+private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val all = History.chats.toList()
+    val shown = found ?: all
+    if (shown.isEmpty()) {
+        Text(if (found == null) "No chats yet" else "Nothing found", color = colors.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
+    }
+    var renaming by remember { mutableStateOf<ChatInfo?>(null) }
+    renaming?.let { chat -> RenameDialog(chat.title, close = { renaming = null }) { onRename(chat.id, it) } }
+    // The chat being dragged, how far, and where it would land (ChatOrder.dropAt).
+    var dragged by remember { mutableStateOf<String?>(null) }
+    var dragY by remember { mutableStateOf(0f) }
+    var drop by remember { mutableStateOf<Pair<Boolean, String?>?>(null) }
+    // A new chat goes on top of the rest; a list keeps its place by item, so it would leave it above the view.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(all.count { it.pinned }, all.firstOrNull { !it.pinned }?.id) { if (dragged == null) listState.scrollToItem(0) }
+
+    fun aim() {
+        val id = dragged ?: return
+        val items = listState.layoutInfo.visibleItemsInfo
+        val me = items.firstOrNull { it.key == id } ?: return
+        val center = me.offset + me.size / 2 + dragY
+        val over = items.firstOrNull { it.key != id && center >= it.offset && center < it.offset + it.size }?.key as? String
+        drop = over?.let { ChatOrder.dropAt(History.chats, id, it, down = dragY > 0) }
+    }
+
+    fun endDrag() {
+        dragged = null
+        dragY = 0f
+        drop = null
+    }
+
+    // Pinned, once some chats are; Recents above the rest. With none pinned, a chat dragged onto Recents is pinned:
+    // the heading says so meanwhile (in place, so nothing moves under the finger).
+    val pinnedCount = if (found == null) all.count { it.pinned } else -1
+    LazyColumn(modifier, state = listState) {
+        fun recents() = item(key = ChatOrder.RECENTS) {
+            val pinning = dragged != null && pinnedCount == 0
+            Text(
+                if (pinning) "Drop here to pin" else "Recents",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (pinning && drop?.first == true) colors.primary else colors.outline,
+                modifier = Modifier.fillMaxWidth().padding(start = 28.dp, top = 12.dp, bottom = 6.dp),
+            )
+        }
+        if (pinnedCount > 0) {
+            item(key = ChatOrder.PINNED) {
+                Text("Pinned", style = MaterialTheme.typography.labelMedium, color = colors.outline, modifier = Modifier.fillMaxWidth().padding(start = 28.dp, top = 12.dp, bottom = 6.dp))
+            }
+        }
+        shown.forEachIndexed { i, chat ->
+            if (i == pinnedCount) recents()
+            item(key = chat.id) {
+                var menu by remember { mutableStateOf(false) }
+                val moving = chat.id == dragged
+                // the line where the dragged chat would land: above the chat it goes before, or below its group's last
+                val d = drop
+                val above = d != null && d.second == chat.id
+                val below = d != null && d.second == null && all.lastOrNull { it.pinned == d.first && it.id != dragged }?.id == chat.id
+                Box(
+                    Modifier
+                        .zIndex(if (moving) 1f else 0f)
+                        .graphicsLayer { translationY = if (moving) dragY else 0f }
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                when {
+                                    moving -> colors.surfaceContainerHighest.copy(alpha = 0.95f)
+                                    chat.id == current -> colors.surfaceContainerHighest
+                                    else -> Color.Transparent
+                                },
+                            )
+                            .pointerInput(chat.id) { detectTapGestures(onTap = { onOpen(chat.id) }) }
+                            .pointerInput(chat.id, found == null) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        // search results aren't the list's order: held, they only open the menu
+                                        if (found == null) dragged = chat.id
+                                        dragY = 0f
+                                        drop = null
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragY += amount.y
+                                        aim()
+                                    },
+                                    onDragEnd = {
+                                        val to = drop
+                                        // held without moving: the chat's menu
+                                        if (kotlin.math.abs(dragY) < 12f) menu = true
+                                        else if (to != null) History.move(chat.id, to.first, to.second)
+                                        endDrag()
+                                    },
+                                    onDragCancel = ::endDrag,
+                                )
+                            }
+                            .semantics {
+                                onClick("Open") { onOpen(chat.id); true }
+                                onLongClick("Rename, pin or delete") { menu = true; true }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(chat.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                        if (chat.pinned && found != null) Ic(R.drawable.ic_pin, "Pinned", Modifier.padding(start = 8.dp).size(16.dp), colors.outline)
+                    }
+                    if (above) HorizontalDivider(Modifier.align(Alignment.TopCenter), thickness = 2.dp, color = colors.primary)
+                    if (below) HorizontalDivider(Modifier.align(Alignment.BottomCenter), thickness = 2.dp, color = colors.primary)
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            leadingIcon = { Ic(R.drawable.ic_edit, null) },
+                            onClick = { menu = false; renaming = chat },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (chat.pinned) "Unpin" else "Pin") },
+                            leadingIcon = { Ic(R.drawable.ic_pin, null) },
+                            // Pin: the end of Pinned; Unpin: the top of the rest
+                            onClick = { menu = false; History.move(chat.id, !chat.pinned, if (chat.pinned) History.chats.firstOrNull { !it.pinned }?.id else null) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete") },
+                            leadingIcon = { Ic(R.drawable.ic_delete, null) },
+                            onClick = { menu = false; onDelete(chat.id) },
+                        )
+                    }
+                }
+            }
+        }
+        // all pinned: Recents still takes a chat dropped out of Pinned
+        if (shown.isNotEmpty() && pinnedCount == shown.size) recents()
+    }
+}
+
+/** Asks for a chat's new name, the old one selected; an empty name changes nothing. */
+@Composable
+private fun RenameDialog(old: String, close: () -> Unit, rename: (String) -> Unit) {
+    var name by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(old, androidx.compose.ui.text.TextRange(0, old.length))) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    fun done() {
+        if (name.text.isNotBlank()) rename(name.text)
+        close()
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Rename the chat") },
+        text = {
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { done() }),
+            )
+        },
+        confirmButton = { TextButton(onClick = ::done, enabled = name.text.isNotBlank()) { Text("Rename") } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

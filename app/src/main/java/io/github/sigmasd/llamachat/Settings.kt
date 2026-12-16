@@ -57,8 +57,13 @@ data class Settings(
     val dictationLanguage: String = defaultDictationLanguage(),
     /** Web search: empty for DuckDuckGo, else a SearXNG instance's address (with its JSON format on). */
     val searxng: String = "",
-    /** The models whose answers start with thinking on: the Thinking switch is remembered for each model. */
-    val thinking: Set<String> = emptySet(),
+    /**
+     * The Thinking switch that came before the Thinking chip: the models it was on for (off for the others), or null
+     * (an install that never had it). Read only for the models nothing was picked for since ([Thinking.choiceFor]).
+     */
+    val thinking: Set<String>? = null,
+    /** The thinking picked for each model (model → "high", "off"…; "" its Default, or On); absent: none yet. */
+    val efforts: Map<String, String> = emptyMap(),
     /** The user's own instructions, put on top of the system prompt of the tasks with tools. */
     val instructions: String = "",
     /** The Gmail the model may read, and its app password (empty: none). */
@@ -114,6 +119,7 @@ fun settingsFrom(j: JSONObject): Settings {
         dictationLanguage = j.optString("dictationLanguage", d.dictationLanguage),
         searxng = j.optString("searxng", d.searxng),
         thinking = j.optJSONArray("thinking")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.thinking,
+        efforts = j.optJSONObject("efforts")?.let { o -> o.keys().asSequence().mapNotNull { k -> (o.opt(k) as? String)?.let { k to it } }.toMap() } ?: d.efforts,
         instructions = j.optString("instructions", d.instructions),
         mailAddress = j.optString("mailAddress", d.mailAddress),
         mailPassword = j.optString("mailPassword", d.mailPassword),
@@ -130,7 +136,8 @@ fun Settings.toJson(): JSONObject = JSONObject()
     .put("voice", voice)
     .put("dictationLanguage", dictationLanguage)
     .put("searxng", searxng)
-    .put("thinking", org.json.JSONArray(thinking.toList()))
+    .apply { thinking?.let { put("thinking", org.json.JSONArray(it.toList())) } }
+    .put("efforts", JSONObject(efforts))
     .put("instructions", instructions)
     .put("mailAddress", mailAddress)
     .put("mailPassword", mailPassword)
@@ -182,8 +189,13 @@ object Prefs {
         s.copy(servers = s.servers.filter { it.baseUrl != baseUrl }, model = if (gone) "" else s.model, server = if (gone) "" else s.server)
     }
 
-    /** Whether a new chat with [model] starts with thinking on (the last choice made for that model). */
-    fun thinks(model: String = current.model) = model in current.thinking
+    /** How [m] thinks: the choice picked for it, else the old switch's, else Default ([Thinking.choiceFor]). */
+    fun thinking(m: Model) = Thinking.choiceFor(m, current.efforts[m.id], current.thinking)
+
+    /** How [model] thinks in its next answers: "" (Default, or On), a level, or "off"; remembered per model. */
+    fun setThinking(model: String, choice: String) =
+        // kept even when "": the switch that came before no longer speaks for it
+        update { it.copy(efforts = it.efforts + (model to choice)) }
 
     private fun prefs() = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 }

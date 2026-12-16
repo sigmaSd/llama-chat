@@ -29,7 +29,30 @@ import java.util.concurrent.TimeUnit
  * A model a server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. [server] is its
  * server's address, [where] the server's name, shown after it ("Qwen4-35B-A3B · pc").
  */
-data class Model(val id: String, val ready: Boolean, val context: Int, val kind: String = "chat", val server: String = "", val where: String = "") {
+data class Model(
+    val id: String,
+    val ready: Boolean = true,
+    val context: Int = 0,
+    val kind: String = "chat",
+    val server: String = "",
+    val where: String = "",
+    /**
+     * The efforts it takes (`reasoning_effort`), least first, as the server lists them in `meta.efforts` (acp-chat's
+     * agents; llamatop's runs, from their templates). "off" or "none" among them turns thinking off ([Thinking]).
+     */
+    val efforts: List<String> = emptyList(),
+    /** Its template reads `chat_template_kwargs.enable_thinking` (llamatop's `meta.enable_thinking`; a lone llama-server's /props). */
+    val thinkingSwitch: Boolean = false,
+    /** Who serves it (`owned_by`): "llamatop", "acp-chat"…, or "". */
+    val owner: String = "",
+    /** acp-chat's agents: the agent's name for the model ("Sonnet"), and its line about it; else "". */
+    val title: String = "",
+    val description: String = "",
+    /** acp-chat's agents: whose model it is ("claude"); "" elsewhere. */
+    val agent: String = "",
+    /** An agent's own entry ("claude"): the model a session opens with ("sonnet"), when the gateway knows (`meta.model`). */
+    val opens: String = "",
+) {
     val isChat get() = kind != "transcribe"
 }
 
@@ -72,16 +95,56 @@ object Gateway {
         }
     }
 
-    private fun Stoppable.modelList(s: Server): List<Model> =
-        call(request(s, "/models").build()).execute().use { r ->
+    private fun Stoppable.modelList(s: Server): List<Model> {
+        val models = call(request(s, "/models").build()).execute().use { r ->
             if (!r.isSuccessful) throw failure(r)
-            val data = JSONObject(r.body!!.string()).getJSONArray("data")
-            (0 until data.length()).map {
-                val m = data.getJSONObject(it)
-                val meta = m.optJSONObject("meta")
-                Model(m.getString("id"), meta?.optBoolean("ready", true) ?: true, meta?.optInt("n_ctx") ?: 0, meta?.optString("kind")?.ifBlank { null } ?: "chat", s.baseUrl, s.name)
-            }
+            modelsFrom(JSONObject(r.body!!.string()), s)
         }
+        // llama-server on its own (one model, owned by "llamacpp") lists nothing of its template: its /props has it
+        val only = models.singleOrNull()
+        if (only?.owner == "llamacpp" && only.efforts.isEmpty() && !only.thinkingSwitch) {
+            val t = template(s)
+            return listOf(only.copy(thinkingSwitch = Regex("\\benable_thinking\\b").containsMatchIn(t), efforts = Thinking.sorted(Thinking.templateEfforts(t))))
+        }
+        return models
+    }
+
+    /** A llama-server's chat template, from its /props (at the server's root, beside /v1); "" when it won't say. */
+    private fun template(s: Server): String = try {
+        val root = s.baseUrl.trim().trimEnd('/').removeSuffix("/v1")
+        val quick = http.newBuilder().callTimeout(3, TimeUnit.SECONDS).build()
+        val b = Request.Builder().url("$root/props")
+        if (s.apiKey.isNotBlank()) b.header("Authorization", "Bearer ${s.apiKey.trim()}")
+        quick.newCall(b.build()).execute().use { r -> if (r.isSuccessful) JSONObject(r.body!!.string()).optString("chat_template") else "" }
+    } catch (_: Exception) {
+        "" // not llama-server, or too slow: nothing known of its thinking
+    }
+
+    /** The models in a server's /models answer, each marked with the server [s]. */
+    fun modelsFrom(j: JSONObject, s: Server): List<Model> {
+        val data = j.getJSONArray("data")
+        return (0 until data.length()).map {
+            val m = data.getJSONObject(it)
+            val meta = m.optJSONObject("meta") ?: JSONObject()
+            fun text(key: String) = meta.opt(key) as? String ?: ""
+            val efforts = meta.optJSONArray("efforts")?.let { a -> (0 until a.length()).mapNotNull { k -> a.opt(k) as? String } }.orEmpty()
+            Model(
+                m.getString("id"),
+                meta.optBoolean("ready", true),
+                meta.optInt("n_ctx"),
+                text("kind").ifBlank { "chat" },
+                s.baseUrl,
+                s.name,
+                efforts = Thinking.sorted(efforts),
+                thinkingSwitch = meta.opt("enable_thinking") == true,
+                owner = m.opt("owned_by") as? String ?: "",
+                title = text("title"),
+                description = text("description"),
+                agent = text("agent"),
+                opens = text("model"),
+            )
+        }
+    }
 
     /** The calls [stoppable] makes, to cancel. */
     private class Stoppable {
@@ -160,11 +223,13 @@ object Gateway {
      * (the chat's id) or [oneShot] (a request outside any chat: a title, a page's `ask`) go as the x-conversation
      * and x-one-shot headers: acp-chat's gateway keeps an agent's session per chat by them, other servers ignore them.
      * [to]: the server and model, when the caller already chose them (an answer's rounds all go to the same one).
+     * The model thinks as picked for it ([Prefs.thinking]); [quick]: a request on its own (a title, a page's ask),
+     * without thinking where it can stop.
      */
     fun stream(
         system: String,
         messages: List<Msg>,
-        thinking: Boolean,
+        quick: Boolean = false,
         tools: JSONArray? = null,
         conversation: String? = null,
         oneShot: Boolean = false,
@@ -178,9 +243,8 @@ object Gateway {
                 put(JSONObject().put("role", "system").put("content", system))
                 messages.forEach { put(it.toJson()) }
             })
-        // llama-server (and vLLM, SGLang…) turn thinking on and off through the chat template; servers that
-        // refuse unknown fields (OpenAI's own API) get the request again without it.
-        if (s.baseUrl !in noTemplateKwargs) body.put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
+        val listed = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl } ?: Model(model, server = s.baseUrl)
+        thinkingFields(body, if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
         if (tools != null) body.put("tools", tools)
         stoppable {
             fun send() = call(
@@ -191,12 +255,22 @@ object Gateway {
                     .build(),
             )
             var r = friendly(s) { send().execute() }
-            if (r.code in 400..422 && body.has("chat_template_kwargs")) {
+            // a field the server refuses: asked again without it (each once)
+            repeat(2) {
+                if (r.code !in 400..422 || !(body.has("reasoning_effort") || body.has("chat_template_kwargs"))) return@repeat
                 val text = r.body?.string().orEmpty()
                 r.close()
-                if (!text.contains("chat_template_kwargs")) throw failure(r.code, text)
-                noTemplateKwargs += s.baseUrl
-                body.remove("chat_template_kwargs")
+                when {
+                    body.has("reasoning_effort") && text.contains("reasoning_effort") -> {
+                        noEffort += s.baseUrl
+                        body.remove("reasoning_effort")
+                    }
+                    body.has("chat_template_kwargs") && text.contains("chat_template_kwargs") -> {
+                        noTemplateKwargs += s.baseUrl
+                        body.remove("chat_template_kwargs")
+                    }
+                    else -> throw failure(r.code, text)
+                }
                 r = friendly(s) { send().execute() }
             }
             r.use { r ->
@@ -237,8 +311,25 @@ object Gateway {
         }
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Puts how the model thinks in a request: enable_thinking (and the effort) in the chat template's arguments,
+     * where llama-server, vLLM, SGLang… read them (Qwen4's template reads its effort there), and the effort as
+     * `reasoning_effort` too (OpenAI's field, acp-chat's agents). A server that refused either (OpenAI's own API
+     * refuses unknown fields) is asked without it from then on.
+     */
+    fun thinkingFields(body: JSONObject, t: Thinking.Request, server: String) {
+        val kwargs = JSONObject()
+        t.thinking?.let { kwargs.put("enable_thinking", it) }
+        t.effort?.let { kwargs.put("reasoning_effort", it) }
+        if (kwargs.length() > 0 && server !in noTemplateKwargs) body.put("chat_template_kwargs", kwargs)
+        if (t.effort != null && server !in noEffort) body.put("reasoning_effort", t.effort)
+    }
+
     /** Servers that refused `chat_template_kwargs`, by address. */
     private val noTemplateKwargs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** Servers that refused `reasoning_effort`, by address. */
+    private val noEffort = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private fun failure(r: Response): GatewayError = failure(r.code, r.body?.string().orEmpty())
 
