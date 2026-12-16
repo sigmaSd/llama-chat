@@ -180,7 +180,6 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     var persist = false
     var busy by mutableStateOf(false)
         private set
-    var thinking by mutableStateOf(false)
     /** Runs on a schedule, with nobody to confirm phone actions: those aren't done. */
     var unattended = false
     /** It goes on from a chat that read email (new_chat), or it's an agent of one, or one of its agents read email. */
@@ -310,7 +309,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 // ("The assistant's response appears to be…") instead of naming the topic.
                 Gateway.stream(
                     "You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.",
-                    listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), thinking = false,
+                    listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), quick = true,
                     oneShot = true,
                     to = to,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) }
@@ -331,7 +330,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         val watch = launch { watchStart(r, round) }
         try {
             val to = target ?: Gateway.target().also { target = it }
-            Gateway.stream(task.prompt, history, thinking, if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id, to = to).collect { e ->
+            Gateway.stream(task.prompt, history, tools = if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id, to = to).collect { e ->
                 watch.cancel()
                 r.status = null
                 take(r, round, e)
@@ -396,7 +395,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     /** Opens a new chat that starts from [brief], in place of this one (Main takes it from [Handoff]). */
     private fun continueIn(brief: String) {
         val from = title
-        val c = Conversation(Task.Chat).also { it.persist = true; it.thinking = thinking; it.name = "$from (continued)"; it.mailed = readMail }
+        val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail }
         c.send(Msg(Role.User, "[Going on from the chat “$from”. The brief written there:]\n$brief", shown = "Going on from “$from”:\n\n$brief"))
         Handoff.conversation = c
     }

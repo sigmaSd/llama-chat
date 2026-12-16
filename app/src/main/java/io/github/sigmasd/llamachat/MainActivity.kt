@@ -117,7 +117,7 @@ class ChatModel : ViewModel() {
     }
 
     fun open(id: String) {
-        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id)?.also { it.thinking = Prefs.thinks() })?.let(::take)
+        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
     }
 
     fun delete(id: String) {
@@ -130,7 +130,7 @@ class ChatModel : ViewModel() {
     }
 }
 
-private fun newChat() = Conversation(Task.Chat).apply { persist = true; thinking = Prefs.thinks() }
+private fun newChat() = Conversation(Task.Chat).apply { persist = true }
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -399,7 +399,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 attachments = { AttachmentRow(attach) },
                 tools = {
                     AddButton(attach)
-                    ModelChip(c.thinking) { c.thinking = it }
+                    ModelChip()
                 },
             )
         }
