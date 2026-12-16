@@ -175,17 +175,9 @@ button.picker-button {
   font-size: 12px;
   white-space: nowrap;
 }
-.picker-button .picker-effort {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  white-space: nowrap;
-}
 button.picker-button:focus-visible,
-#picker-effort button:focus-visible {
+button.effort-chip:focus-visible,
+#effort-menu button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -294,6 +286,21 @@ svg.chevron {
 .picker-row .loaded + .note {
   margin-inline-start: 8px;
 }
+.picker-row .text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.picker-row .desc {
+  font-size: 12px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-row.picked .desc {
+  font-weight: 400;
+}
 .picker-row.in-folder {
   padding-inline-start: 30px;
 }
@@ -319,61 +326,6 @@ svg.chevron {
 .picker-folder.found {
   cursor: default;
 }
-/* The effort of the model highlighted, under the list: only the levels it takes. */
-#picker-effort {
-  flex: none;
-  border-top: 1px solid var(--line);
-  padding: 8px 10px 10px;
-  background: var(--panel);
-}
-.picker-effort-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.picker-effort-head .note {
-  font-weight: 400;
-  color: var(--faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#picker-effort .segments {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--bar);
-}
-#picker-effort .segments button {
-  flex: 1 1 auto;
-  justify-content: center;
-  min-width: 0;
-  padding: 4px 4px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-#picker-effort .segments button:hover:not(:disabled) {
-  background: var(--hover);
-}
-#picker-effort .segments button.on {
-  background: var(--panel);
-  color: var(--accent);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
-}
-#picker-effort .segments button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
 .picker-empty,
 .picker-error {
   padding: 10px 8px;
@@ -383,6 +335,80 @@ svg.chevron {
   color: var(--danger);
   white-space: pre-line;
   font-size: 12px;
+}
+
+/* The effort beside the model picker: the picked model's, a menu of only its levels (app/ui/effort.ts). */
+button.effort-chip {
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  white-space: nowrap;
+}
+.effort-chip .label {
+  font-size: 12px;
+  color: var(--faint);
+}
+.effort-chip.set .value {
+  color: var(--accent);
+  font-weight: 600;
+}
+#effort-menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+  user-select: none;
+}
+#effort-menu button {
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  padding: 5px 10px 5px 6px;
+  gap: 8px;
+  text-align: start;
+}
+#effort-menu button:hover:not(:disabled),
+#effort-menu button:focus-visible {
+  background: var(--hover);
+}
+#effort-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#effort-menu svg.check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  visibility: hidden;
+}
+#effort-menu button[aria-checked="true"] svg.check {
+  visibility: visible;
+}
+#effort-menu button[aria-checked="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+#effort-menu .hint {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--faint);
+}
+.effort-note {
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  color: var(--faint);
 }
 
 /* The top bar is the window's title bar: drag it to move the window; the window's buttons are drawn over its

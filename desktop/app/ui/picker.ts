@@ -1,27 +1,18 @@
-// The model picker in the top bar: a button showing the model picked and its effort ("Sonnet · Claude · High"),
-// opening a panel with a search box over the models in sections (src/picker.ts decides what goes where and what
-// each is called), and under them the effort of the model highlighted, as a row of buttons with only the levels
-// that model takes. Typing filters; Up and Down move, Left and Right change the highlighted model's effort, Enter
-// picks it (or opens a folder), Esc closes. The models used last come first. main.ts gives it the models and the
-// efforts, and hears the picks.
+// The model picker in the top bar: a button showing the model picked ("Sonnet · Claude"), opening a panel with a
+// search box over the models in sections (src/picker.ts decides what goes where and what each is called), each
+// with the agent's line about it under its name. Typing filters; Up and Down move, Enter picks (or opens a
+// folder), Esc closes. The models used last come first. It only picks models: the effort has its own menu beside
+// it (effort.ts), always the picked model's. main.ts gives it the models and hears the picks.
 
 import {
   type Folder,
   type PickerModel,
   type Row,
-  effortName,
   label,
   modelKey,
   sections,
   used,
 } from "../../src/picker.ts";
-
-/** A model's efforts, as the window has them: the levels it takes, the one picked ("" its own), and why they can't be changed now (Thinking off). */
-export interface Efforts {
-  levels: string[];
-  current: string;
-  locked: string | null;
-}
 
 export interface PickerState {
   models: PickerModel[];
@@ -32,7 +23,6 @@ export interface PickerState {
   /** Under the list: a server that couldn't be reached. */
   error: string | null;
   agentsServer: string;
-  efforts: (m: PickerModel) => Efforts;
 }
 
 const RECENT_KEY = "recent-models";
@@ -61,24 +51,15 @@ export class Picker {
   #panel: HTMLDivElement;
   #search: HTMLInputElement;
   #list: HTMLDivElement;
-  #effort: HTMLDivElement;
   #state: PickerState | null = null;
   /** The row or folder the arrows are on (its key). */
   #active = "";
-  /** The models of the rows on screen, by their keys (Recent's start with "recent "). */
-  #rows = new Map<string, PickerModel>();
   #open = new Set(read(OPEN_KEY));
   #onPick: (m: PickerModel) => void;
-  #onEffort: (m: PickerModel, effort: string) => void;
 
-  constructor(
-    button: HTMLButtonElement,
-    onPick: (m: PickerModel) => void,
-    onEffort: (m: PickerModel, effort: string) => void,
-  ) {
+  constructor(button: HTMLButtonElement, onPick: (m: PickerModel) => void) {
     this.#button = button;
     this.#onPick = onPick;
-    this.#onEffort = onEffort;
     this.#panel = document.createElement("div");
     this.#panel.id = "picker";
     this.#panel.hidden = true;
@@ -90,9 +71,7 @@ export class Picker {
     this.#list = document.createElement("div");
     this.#list.id = "picker-list";
     this.#list.setAttribute("role", "listbox");
-    this.#effort = document.createElement("div");
-    this.#effort.id = "picker-effort";
-    this.#panel.append(this.#search, this.#list, this.#effort);
+    this.#panel.append(this.#search, this.#list);
     document.body.append(this.#panel);
 
     button.setAttribute("aria-haspopup", "listbox");
@@ -127,10 +106,8 @@ export class Picker {
     const shown = m ? label(m, state.models, state.agentsServer) : state.picked;
     this.#button.replaceChildren(span("picker-name", shown?.name ?? state.empty));
     if (shown?.where) this.#button.append(span("picker-where", shown.where));
-    const e = m ? state.efforts(m) : null;
-    if (e?.current && !e.locked) this.#button.append(span("picker-effort", effortName(e.current)));
     this.#button.insertAdjacentHTML("beforeend", chevron);
-    this.#button.title = state.error ?? "The model that answers, and how hard it thinks (Ctrl+K)";
+    this.#button.title = state.error ?? "The model that answers (Ctrl+K)";
     if (this.isOpen) this.#render();
   }
 
@@ -176,27 +153,6 @@ export class Picker {
     this.#render();
   }
 
-  /** The model highlighted, else the one picked. */
-  #current(): PickerModel | undefined {
-    const state = this.#state;
-    if (!state) return undefined;
-    return (
-      this.#rows.get(this.#active) ?? state.models.find((x) => modelKey(x.server, x.id) === state.picked?.key)
-    );
-  }
-
-  /** Left or Right: the highlighted model's effort one step down or up. */
-  #step(by: number) {
-    const m = this.#current();
-    if (!m || !this.#state) return false;
-    const e = this.#state.efforts(m);
-    if (!e.levels.length || e.locked) return false;
-    const all = ["", ...e.levels];
-    const next = all[Math.max(0, Math.min(all.length - 1, all.indexOf(e.current) + by))];
-    if (next !== e.current) this.#onEffort(m, next);
-    return true;
-  }
-
   #key(e: KeyboardEvent) {
     const items = [...this.#list.querySelectorAll<HTMLElement>("[data-key]")];
     const at = items.findIndex((x) => x.dataset.key === this.#active);
@@ -206,64 +162,18 @@ export class Picker {
       this.#active = next.dataset.key ?? "";
       for (const x of items) x.classList.toggle("active", x === next);
       next.scrollIntoView({ block: "nearest" });
-      this.#renderEffort();
     };
-    // Left and Right move in the search box until it's empty or the caret is at its end
-    const caretFree = !this.#search.value || this.#search.selectionStart === this.#search.value.length;
     if (e.key === "ArrowDown") move(at + 1);
     else if (e.key === "ArrowUp") move(at - 1);
     else if (e.key === "PageDown") move(at + 8);
     else if (e.key === "PageUp") move(at - 8);
-    else if (e.key === "ArrowRight" && caretFree && this.#step(1)) {
-      /* stepped */
-    } else if (e.key === "ArrowLeft" && !this.#search.value && this.#step(-1)) {
-      /* stepped */
-    } else if (e.key === "Enter") (items[at] ?? items[0])?.click();
+    else if (e.key === "Enter") (items[at] ?? items[0])?.click();
     else if (e.key === "Escape") {
       this.close();
       this.#button.focus();
     } else return;
     e.preventDefault();
     e.stopPropagation();
-  }
-
-  /** The effort bar under the list: the highlighted model's levels, or nothing when it has none. */
-  #renderEffort() {
-    const box = this.#effort;
-    const m = this.#current();
-    const e = m && this.#state ? this.#state.efforts(m) : null;
-    box.hidden = !m || !e || !e.levels.length;
-    if (!m || !e || !e.levels.length) return box.replaceChildren();
-    const name = this.#state ? label(m, this.#state.models, this.#state.agentsServer).name : m.id;
-    const head = document.createElement("div");
-    head.className = "picker-effort-head";
-    head.append(span("", "Effort"), span("note", e.locked ?? name));
-    const row = document.createElement("div");
-    row.className = "segments";
-    row.setAttribute("role", "radiogroup");
-    row.setAttribute("aria-label", `Effort for ${name}`);
-    for (const level of ["", ...e.levels]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = effortName(level);
-      b.className = level === e.current ? "on" : "";
-      b.disabled = Boolean(e.locked);
-      b.setAttribute("role", "radio");
-      b.setAttribute("aria-checked", String(level === e.current));
-      b.title = level ? `${effortName(level)} effort` : "The model's own effort";
-      b.onmousedown = (ev) => ev.preventDefault(); // the search keeps the focus
-      // an effort clicked for another model picks that model too (the panel stays: Enter or Esc closes it)
-      b.onclick = () => {
-        this.#onEffort(m, level);
-        const key = modelKey(m.server, m.id);
-        if (key !== this.#state?.picked?.key) {
-          localStorage.setItem(RECENT_KEY, JSON.stringify(used(read(RECENT_KEY), key)));
-          this.#onPick(m);
-        }
-      };
-      row.append(b);
-    }
-    box.replaceChildren(head, row);
   }
 
   #render() {
@@ -276,7 +186,6 @@ export class Picker {
       query,
     });
     const out: HTMLElement[] = [];
-    this.#rows.clear();
     const picked = state.picked?.key;
     const row = (r: Row, key: string, inFolder: boolean) => {
       const b = document.createElement("div");
@@ -285,9 +194,14 @@ export class Picker {
       b.setAttribute("aria-selected", String(r.key === picked));
       // the same model in Recent and in its section: keys apart, for the arrows
       b.dataset.key = key;
-      this.#rows.set(key, r.model);
-      b.append(span("name", r.name));
-      if (r.model.description && r.model.description !== r.name) b.title = r.model.description;
+      // the agent's line about it, under its name (not a tooltip over the rows below)
+      const desc = r.model.description ?? "";
+      if (desc && desc !== r.name && !r.name.endsWith(desc)) {
+        const text = document.createElement("span");
+        text.className = "text";
+        text.append(span("name", r.name), span("desc", desc));
+        b.append(text);
+      } else b.append(span("name", r.name));
       if (r.loaded) b.append(span("loaded", "loaded"));
       if (r.note) b.append(span("note", r.note));
       b.onmousedown = (e) => e.preventDefault(); // the search keeps the focus
@@ -297,7 +211,6 @@ export class Picker {
         this.#active = key;
         for (const x of this.#list.querySelectorAll(".active")) x.classList.remove("active");
         b.classList.add("active");
-        this.#renderEffort();
       };
       return b;
     };
@@ -340,7 +253,6 @@ export class Picker {
           this.#active = f.key;
           for (const x of this.#list.querySelectorAll(".active")) x.classList.remove("active");
           b.classList.add("active");
-          this.#renderEffort();
         };
         out.push(b);
         if (open) for (const r of f.rows) out.push(row(r, r.key, true));
@@ -369,7 +281,6 @@ export class Picker {
       active.classList.add("active");
       this.#active = active.dataset.key ?? "";
     }
-    this.#renderEffort();
   }
 }
 

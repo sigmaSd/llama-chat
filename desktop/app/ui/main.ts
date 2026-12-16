@@ -10,7 +10,8 @@ import { add, entries } from "./attach.ts";
 import { label as toolLabel } from "../../src/tool-labels.ts";
 import { AGENTS_SERVER } from "../../src/agents.ts";
 import { label, modelKey, OFF } from "../../src/picker.ts";
-import { type Efforts, Picker } from "./picker.ts";
+import { Picker } from "./picker.ts";
+import { type Efforts, EffortMenu } from "./effort.ts";
 
 interface Model {
   id: string;
@@ -208,11 +209,14 @@ const picked = () => {
   return state.models.find((m) => m.id === model);
 };
 
-const picker = new Picker(
-  $<HTMLButtonElement>("model"),
-  (m) => post("settings", { model: m.id, server: m.server }).catch(fail),
-  (m, effort) => post("effort", { model: m.id, effort }).catch(fail),
+const picker = new Picker($<HTMLButtonElement>("model"), (m) =>
+  post("settings", { model: m.id, server: m.server }).catch(fail),
 );
+// the effort of the model picked, beside it (remembered per model by the core)
+const effortMenu = new EffortMenu($<HTMLButtonElement>("effort"), (effort) => {
+  const m = picked();
+  if (m) post("effort", { model: m.id, effort }).catch(fail);
+});
 
 /**
  * A model's efforts for the picker: the levels it takes (not those that turn thinking off: the Thinking switch
@@ -260,8 +264,9 @@ function renderModels() {
     empty: state.modelsError ? "Server not reached" : "No models",
     error: state.modelsError,
     agentsServer: AGENTS_SERVER,
-    efforts,
   });
+  const m = picked();
+  effortMenu.update(m ? efforts(m) : null);
 }
 
 function renderSide() {
