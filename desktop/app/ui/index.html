@@ -16,6 +16,12 @@
       <div class="spacer"></div>
       <button id="model" class="picker-button" title="The model that answers"></button>
       <button id="effort" class="effort-chip" hidden></button>
+      <button
+        class="icon-button"
+        id="library-button"
+        title="Library: files and skills (Ctrl+L)"
+        aria-label="Library"
+      ></button>
       <button class="icon-button" id="settings-button" title="Settings" aria-label="Settings"></button>
     </header>
     <div class="columns">
@@ -42,6 +48,7 @@
       </main>
     </div>
     <div id="settings" class="sheet" hidden></div>
+    <div id="library" class="sheet" hidden></div>
     <div id="toast" role="status" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>

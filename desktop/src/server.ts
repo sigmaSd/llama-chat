@@ -63,6 +63,11 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "chat-delete": (b) => core.deleteChat(str(b.chat)),
     "chat-rename": (b) => core.renameChat(str(b.chat), str(b.name)),
     "chat-search": (b) => core.history.search(str(b.query)),
+    files: () => core.filesState(),
+    "file-read": (b) => core.readFile(str(b.path)),
+    "file-delete": (b) => core.deleteFile(str(b.path)),
+    "skill-install": (b) => core.installSkill(str(b.data)),
+    "skill-manual": (b) => core.setSkillManual(str(b.name), b.manual === true),
     "chat-move": (b) => core.moveChat(str(b.chat), b.pinned === true, b.before ? str(b.before) : null),
     agents: (b) => core.setAgents(b),
     // not awaited: the download takes a while, its progress comes with the state

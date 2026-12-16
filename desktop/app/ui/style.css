@@ -932,6 +932,8 @@ details.tool .result {
 
 /* Settings: a sheet over the window (its top part is the title bar while open, as the top bar is). */
 .sheet {
+  /* over the side list's sticky search box */
+  z-index: 20;
   /* the column's margin; its header spans the window, so it keeps clear of the window's buttons */
   --pad: max(20px, calc((100vw - 620px) / 2));
   position: fixed;
@@ -1068,4 +1070,97 @@ details.tool .result {
   padding: 8px 14px;
   border-radius: 8px;
   max-width: 80vw;
+}
+
+/* The Library sheet: tabs in its header, then rows of files or skills */
+.sheet .tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: 12px;
+  -webkit-app-region: no-drag;
+}
+.sheet .tabs .tab {
+  border: none;
+  background: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: var(--faint);
+}
+.sheet .tabs .tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.sheet .tabs .tab.on {
+  background: var(--hover);
+  color: var(--text);
+  font-weight: 600;
+}
+.lib-list {
+  margin-top: 12px;
+}
+.lib-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.lib-row:hover,
+.lib-row.open {
+  background: var(--hover);
+}
+.lib-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lib-text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.lib-text .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-text .hint.wrap {
+  white-space: normal;
+}
+.sheet .lib-text label.switch.small {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--faint);
+}
+.lib-view {
+  padding: 8px 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.lib-view pre {
+  margin: 0 0 8px;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  user-select: text;
+}
+.lib-view button svg {
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+.sheet .empty {
+  color: var(--faint);
+  margin-top: 20px;
 }

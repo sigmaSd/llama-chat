@@ -240,6 +240,7 @@ test("settings: a file from before the list (one address and key) reads as a lis
     searxng: "",
     agents: false,
     agentsTailnet: false,
+    cloudFiles: false,
   });
   // the key as it is (no keyring then)
   writeFileSync(file, JSON.stringify({ ...old, apiKey: "plain" }));
@@ -705,4 +706,31 @@ test("agents: adapters downloaded while the gateway runs: its new agents are lis
   expect(agents.started).toHaveLength(1);
   await until(() => c.models.length === 2);
   expect(c.models.map((m) => m.id)).toEqual(["claude/sonnet", "opencode/deepseek/chat"]);
+});
+
+test("files: a local model gets the file tools and the skills; a cloud one only once the user allows it", async () => {
+  const c = await coreWith("cloud-files", {
+    words: ["Ok."],
+    models: [{ id: "claude/sonnet", owned_by: "acp-chat", meta: { agent: "claude" } }, { id: "gemma" }],
+  });
+  c.files.write("skills/tea/SKILL.md", "---\nname: tea\ndescription: Times tea\n---\nSteep.");
+  const asked = () =>
+    fake!.requests.filter((r) => r.path === "/v1/chat/completions" && !r.oneShot).at(-1)!.body;
+  const names = (b: Record<string, unknown>) =>
+    (b.tools as { function: { name: string } }[]).map((t) => t.function.name);
+  const system = (b: Record<string, unknown>) => (b.messages as { content: string }[])[0].content;
+  for (const [model, files] of [
+    ["gemma", true],
+    ["claude/sonnet", false],
+  ] as const) {
+    await c.setSettings({ model, server: fake!.url });
+    const { id } = c.send(null, "Hi");
+    await until(() => !c.chat(id).running);
+    expect(names(asked()).includes("read_file")).toBe(files);
+    expect(system(asked()).includes("tea: Times tea")).toBe(files);
+  }
+  await c.setSettings({ cloudFiles: true });
+  const { id } = c.send(null, "Hi");
+  await until(() => !c.chat(id).running);
+  expect(names(asked())).toContain("write_file");
 });

@@ -21,7 +21,17 @@ import {
   type Theme,
   writeSettings,
 } from "./settings.ts";
-import { DEFINITIONS, run as runTool, TOOL_NOTE } from "./tools.ts";
+import { Files, MAX as MAX_FILE } from "./files.ts";
+import {
+  DIR as SKILLS_DIR,
+  HOW as SKILLS_HOW,
+  install as installSkill,
+  list as listSkills,
+  setManual,
+  message as skillMessage,
+  prompt as skillsPrompt,
+} from "./skills.ts";
+import { definitions, run as runTool, TOOL_NOTE } from "./tools.ts";
 
 /** What the shell does for the core (absent in tests and the browser mode). */
 export interface Shell {
@@ -47,19 +57,24 @@ export interface Listed extends Model {
 export class UserError extends Error {}
 
 /** What changed: the state (settings, models, the list of chats), or one chat. */
-export type Change = { what: "state" } | { what: "chat"; id: string };
+export type Change = { what: "state" } | { what: "files" } | { what: "chat"; id: string };
 
 const SYSTEM = `You are a helpful assistant the user talks to from their computer. Answer directly and
 concisely; give detail when asked for it. Use Markdown only where it helps (lists, code).`;
 
 const NAMING = `You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.`;
 
-/** The system prompt as sent: the user's own instructions on top, what the tools are for below. */
-export function systemPrompt(instructions: string): string {
+/**
+ * The system prompt as sent: the user's own instructions on top, what the tools are for below, and the user's
+ * skills at the end (null: the model doesn't get the user's files, so it isn't told of skills either).
+ */
+export function systemPrompt(instructions: string, skills: string | null = null): string {
   const own = instructions.trim();
+  const flat = (s: string) => s.replace(/\n/g, " ");
   return (
     (own ? `The user's own instructions:\n${own}\n\n` : "") +
-    `${SYSTEM.replace(/\n/g, " ")}\n\n${TOOL_NOTE.replace(/\n/g, " ")}`
+    `${flat(SYSTEM)}\n\n${flat(TOOL_NOTE)}` +
+    (skills === null ? "" : `\n\n${flat(SKILLS_HOW)}${skills ? `\n\n${skills}` : ""}`)
   );
 }
 
@@ -160,6 +175,8 @@ export class Core {
   /** Why some server's models couldn't be listed (shown in the window), or null. */
   modelsError: string | null = null;
   history: History;
+  /** The model's storage (notes, data, pages, skills). */
+  files: Files;
 
   #dir: string;
   #gateway = new Gateway();
@@ -185,6 +202,8 @@ export class Core {
   constructor(dir: string) {
     this.#dir = dir;
     this.history = new History(join(dir, "chats"));
+    this.files = new Files(join(dir, "files"));
+    this.files.onChange(() => this.#notify({ what: "files" }));
   }
 
   async init() {
@@ -265,7 +284,7 @@ export class Core {
 
   /** Tells the window. A chat's notices are spaced 50 ms apart: one per word would flood it. */
   #notify(c: Change) {
-    const key = c.what === "chat" ? c.id : "state";
+    const key = c.what === "chat" ? c.id : c.what;
     if (this.#pending.has(key)) return;
     this.#pending.set(
       key,
@@ -324,6 +343,7 @@ export class Core {
     for (const k of ["model", "server", "instructions", "searxng"] as const)
       if (typeof patch[k] === "string") s[k] = (patch[k] as string).trim();
     if (patch.theme === "auto" || patch.theme === "light" || patch.theme === "dark") s.theme = patch.theme;
+    if (typeof patch.cloudFiles === "boolean") s.cloudFiles = patch.cloudFiles;
     this.settings = s;
     this.shell.setTheme?.(s.theme);
     this.#notify({ what: "state" });
@@ -443,13 +463,52 @@ export class Core {
     this.#chats.set(chat.id, chat);
     // the chat shows what was typed; the model also reads when (stamp) and the files' text
     const m = withAttached(text, attached);
+    // "/name": the user runs a skill, and the model reads it whole
+    const skill = skillMessage(this.files, m.content);
     chat.messages.push(
-      message("User", `${stamp()}\n${m.content}`, { images: m.images, shown: m.shown ?? m.content }),
+      message("User", `${stamp()}\n${skill ?? m.content}`, { images: m.images, shown: m.shown ?? m.content }),
     );
     this.#keep(chat);
     this.#notify({ what: "state" });
     void this.#answer(chat);
     return { id: chat.id };
+  }
+
+  /** The Files sheet: the model's files (skills' apart), its skills, and a file's text when asked. */
+  filesState() {
+    return {
+      files: this.files.all().filter((f) => !f.path.startsWith(`${SKILLS_DIR}/`)),
+      skills: listSkills(this.files),
+    };
+  }
+
+  readFile(path: string): { path: string; text: string | null; size: number } {
+    const clean = this.files.clean(path);
+    const f = this.files.all().find((x) => x.path === clean);
+    if (!f) throw new UserError(`There is no file ${clean}`);
+    const text = f.size > MAX_FILE ? null : this.files.text(clean);
+    // not text (a NUL byte): shown as such
+    return { path: clean, text: text?.includes("\0") ? null : text, size: f.size };
+  }
+
+  deleteFile(path: string) {
+    this.files.delete(path);
+  }
+
+  /** A skill the user added from a file (.zip or SKILL.md), as base64. */
+  installSkill(base64: string) {
+    try {
+      return installSkill(this.files, { bytes: Buffer.from(base64, "base64") });
+    } catch (e) {
+      throw new UserError(`Couldn't add the skill: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** The model may start the skill by itself, or only the user (/name). */
+  setSkillManual(name: string, manual: boolean) {
+    const s = listSkills(this.files).find((x) => x.name === name);
+    if (!s) throw new UserError(`There is no skill ${name}`);
+    setManual(this.files, s, manual);
   }
 
   /** Writes the answer again: the last answer (and anything after the last request) goes. */
@@ -518,6 +577,8 @@ export class Core {
       const { model, server } = picked;
       const listed = this.models.find((m) => m.id === model && m.server === server.baseUrl);
       const cloud = Boolean(cloudOf(listed ?? { id: model, server: server.baseUrl }));
+      // the user's files and skills: for their own computers' models, and the cloud's when they allow it
+      const own = !cloud || this.settings.cloudFiles;
       answer.model = model;
       answer.cloud = cloud;
       if (server.name === AGENTS_SERVER && !this.settings.servers.includes(server))
@@ -550,10 +611,21 @@ export class Core {
           this.#keep(chat);
         }
         again = false;
-        const messages = apiMessages(systemPrompt(this.settings.instructions), chat.messages.slice(0, -1));
+        const system = systemPrompt(
+          this.settings.instructions,
+          own ? (skillsPrompt(this.files) ?? "") : null,
+        );
+        const messages = apiMessages(system, chat.messages.slice(0, -1));
         const stream = this.#gateway.stream(
           server,
-          { model, messages, thinking, effort, conversation: chat.id, tools: last ? undefined : DEFINITIONS },
+          {
+            model,
+            messages,
+            thinking,
+            effort,
+            conversation: chat.id,
+            tools: last ? undefined : definitions(own),
+          },
           stop.signal,
         );
         try {
@@ -598,6 +670,8 @@ export class Core {
             openExternal: this.shell.openExternal,
             signal: stop.signal,
             confirm: (c) => this.#ask(chat, c, stop.signal),
+            // a cloud model calling a file tool it wasn't given (the chat had a local model before) gets none
+            files: own ? this.files : undefined,
           });
           chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
           this.#notify({ what: "chat", id: chat.id });

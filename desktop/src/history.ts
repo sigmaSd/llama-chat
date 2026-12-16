@@ -1,8 +1,8 @@
 // The chats, one JSON file each in <data>/chats/, plus index.json (id, title, updated, pinned) for the side
 // list, in the order it shows them: the pinned ones first, then the rest, each group as the user arranged it
 // (a new chat goes on top of the rest; writing in a chat doesn't move it). The same files as the Android app's
-// History.kt, which reads them field for field and ignores what it doesn't know yet (`pinned` in the index,
-// `named` in a chat): a chat can move between the two (and later sync) as it is. Written whole to a .tmp file
+// History.kt, which reads and writes them field for field (`pinned` and the order in the index, `named` in a
+// chat too): a chat can move between the two (and later sync) as it is. Written whole to a .tmp file
 // then renamed, so a crash never leaves half a chat.
 
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";

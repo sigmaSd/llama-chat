@@ -14,6 +14,7 @@ import { choiceFor, choices, onOff } from "../../src/thinking.ts";
 import { Picker } from "./picker.ts";
 import { ChatList } from "./chat-list.ts";
 import { type Efforts, EffortMenu } from "./effort.ts";
+import { Library } from "./library.ts";
 
 interface Model {
   id: string;
@@ -53,6 +54,7 @@ interface State {
     searxng: string;
     agents: boolean;
     agentsTailnet: boolean;
+    cloudFiles: boolean;
   };
   models: Model[];
   modelsError: string | null;
@@ -108,6 +110,7 @@ const ICONS = {
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
   cloud: '<path d="M17.5 19H7a5 5 0 1 1 .9-9.9A6 6 0 0 1 19.4 11 4 4 0 0 1 17.5 19z"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   clip: '<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/>',
 };
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
@@ -567,6 +570,9 @@ function openSettings() {
       <label class="switch"><input type="checkbox" id="set-agents-tailnet" /> Share them with my devices on my tailnet</label>
       <p class="hint" id="set-agents-share">Your phone can then use them while Llama Chat is open here. Only devices signed in to your own Tailscale account get in.</p>
     </section>
+    <h2>Privacy</h2>
+    <label class="switch"><input type="checkbox" id="set-cloud-files" /> Cloud models can use my files and skills</label>
+    <p class="hint">Models on your own computers read and write the Library's files (notes, pages, skills). Cloud models (Claude, a hosted API) get those tools only with this on; they still search the web and calculate.</p>
     <label for="set-instructions">Your instructions</label>
     <textarea id="set-instructions" dir="auto" placeholder="Anything the model should always know or do: your name, your language, how you like answers"></textarea>
     <label for="set-searxng">Web search</label>
@@ -579,6 +585,7 @@ function openSettings() {
   $<HTMLTextAreaElement>("set-instructions").value = s.instructions;
   $<HTMLSelectElement>("set-theme").value = s.theme;
   $<HTMLInputElement>("set-searxng").value = s.searxng;
+  $<HTMLInputElement>("set-cloud-files").checked = s.cloudFiles;
   editServer(null);
   renderServers();
   renderAgents();
@@ -603,6 +610,7 @@ function openSettings() {
         instructions: $<HTMLTextAreaElement>("set-instructions").value,
         theme: $<HTMLSelectElement>("set-theme").value,
         searxng: $<HTMLInputElement>("set-searxng").value,
+        cloudFiles: $<HTMLInputElement>("set-cloud-files").checked,
       });
       close();
     } catch (e) {
@@ -711,6 +719,19 @@ $("new-chat").innerHTML = icon("plus");
 $("new-chat").onclick = () => setOpen(null);
 $("settings-button").innerHTML = icon("gear");
 $("settings-button").onclick = openSettings;
+const library = new Library($("library"), {
+  post,
+  fail,
+  icon,
+  runSkill: (name) => {
+    const input = $<HTMLTextAreaElement>("input");
+    input.value = `/${name} `;
+    input.focus();
+    input.dispatchEvent(new Event("input"));
+  },
+});
+$("library-button").innerHTML = icon("folder");
+$("library-button").onclick = () => void library.open();
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   void submit();
@@ -743,6 +764,13 @@ input.onkeydown = (e) => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("settings").hidden) $("settings").hidden = true;
+  if (e.key === "Escape" && library.isOpen) library.close();
+  // Ctrl+L: the library (files and skills)
+  if (e.ctrlKey && e.key.toLowerCase() === "l") {
+    e.preventDefault();
+    if (library.isOpen) library.close();
+    else void library.open();
+  }
   // Ctrl+K: the model picker
   if (e.ctrlKey && e.key.toLowerCase() === "k" && $("settings").hidden) {
     e.preventDefault();
@@ -762,8 +790,12 @@ document.addEventListener("keydown", (e) => {
 
 const events = new EventSource("/api/events");
 events.onmessage = (e) => {
-  const c = JSON.parse(String(e.data)) as { what: "state" } | { what: "chat"; id: string };
+  const c = JSON.parse(String(e.data)) as
+    | { what: "state" }
+    | { what: "files" }
+    | { what: "chat"; id: string };
   if (c.what === "state") loadState().catch(fail);
+  else if (c.what === "files") void library.refresh();
   else if (c.id === openId) void loadChat();
 };
 renderMessages();

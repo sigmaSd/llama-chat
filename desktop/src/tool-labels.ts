@@ -37,6 +37,18 @@ export function label(call: ToolCallRecord): string {
       return `Copy “${s("text").slice(0, 60)}”`;
     case "open_url":
       return `Open ${short(s("url"))}`;
+    case "read_file":
+      return s("path")
+        ? `Read ${s("path")}${s("find") ? ` (lines with “${s("find")}”)` : ""}`
+        : "List the files";
+    case "write_file":
+      return `Write ${s("path")}`;
+    case "edit_file":
+      return `Edit ${s("path")}`;
+    case "delete_file":
+      return `Delete ${s("path")}`;
+    case "install_skill":
+      return `Install the skill ${s("path")}`;
     default:
       return call.name;
   }

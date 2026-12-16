@@ -37,6 +37,8 @@ export interface Settings {
   agents: boolean;
   /** …and shared with the user's own devices on their tailnet (Tailscale); off by default. */
   agentsTailnet: boolean;
+  /** Cloud models get the tools that read and change the user's files and skills (src/tools.ts PRIVATE). */
+  cloudFiles: boolean;
 }
 
 export const defaults: Settings = {
@@ -50,6 +52,7 @@ export const defaults: Settings = {
   searxng: "",
   agents: false,
   agentsTailnet: false,
+  cloudFiles: false,
 };
 
 /** A server's name from its address: the host's first label ("my-pc.tailnet.ts.net" → "my-pc"), an IP whole. */
@@ -124,6 +127,7 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
     searxng: str("searxng"),
     agents: raw.agents === true,
     agentsTailnet: raw.agentsTailnet === true,
+    cloudFiles: raw.cloudFiles === true,
   };
 }
 
