@@ -40,14 +40,16 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
 - `read_notifications` brings in text anyone can send (SMS, mail previews, chat messages), like email does, but
   web tools don't ask first after it. Decide whether it should count as reading mail.
 - Snippets in search_email's list (the start of each mail's text), if the model reads too many mails to find one.
-- Desktop app (desktop/, built 2026-12-15): installed on the PC with `vp run install-app`, with chats,
-  several servers, attachments and the web, calculator, clipboard and open-link tools. Before people can get
-  it: a release scheme of its own (desktop tags beside the Android ones on the same GitHub releases, CI on
-  Linux, Windows and macOS, release notes, electron-updater pointed at them); Windows and macOS packages are
-  untested. Not on the desktop yet: files and notes, pages and artifacts, skills, voice, scheduled tasks.
-  The agents (acp-chat's gateway, built in 2026-12-15) use acp-chat from the ~/dev/acp-chat checkout
+- Desktop app (desktop/, built 2026-12-15): installed on the PC with `vp run install-app`. Since 2026-12-16 it
+  has what Android has but the phone's own tools: chat search, files and notes, skills, scheduled tasks and
+  reminders (while the app is open: it quits with its window, so a tray icon that keeps it running would let
+  them come with the window closed), pages and artifacts (a page can't be woken on a schedule yet), voice
+  through the server's speech-to-text model, the context kept in check, and cloud models kept from the files.
+  The release scheme (desktop-v tags, CI on three systems, notes, updates) is on the `desktop-release` branch;
+  Windows and macOS packages are untested. The agents use acp-chat from the ~/dev/acp-chat checkout
   (`link:`): release acp-chat with the gateway, then depend on that exact version before a desktop release.
-  Not tried yet: the phone using the agents shared from the desktop.
+  Not tried yet: the phone using the agents shared from the desktop. Missing next to Android: `new_chat`,
+  `agent`, and a browser the model drives (browse, click, screenshot).
 - When the context fills up, the work stops: a 32k model read web pages on prayer time formulas for 9 minutes
   and filled its context before writing anything (2026-12-15). Ideas, smallest first: past about 75% with
   work left, the app tells the model to go on with `new_chat` and a brief (today it's for when the user asks);
