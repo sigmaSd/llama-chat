@@ -191,8 +191,10 @@ export class History {
         // the words around it, on one line
         // a few words before it: the side list shows only the line's start
         const start = Math.max(0, text.lastIndexOf(" ", Math.max(0, at - 14)) + 1);
+        // without Markdown's marks
         const line = text
           .slice(start, at + q.length + 60)
+          .replace(/\*\*|__|`+|^#+ /gm, "")
           .replace(/\s+/g, " ")
           .trim();
         out.push({

@@ -75,13 +75,16 @@ test("history: search finds titles and words in the chats, with the line they're
     ...chat("b", "Fix my tap"),
     messages: [
       message("User", "Fix my tap"),
-      message("Assistant", "Turn off the water, then unscrew the handle and replace the washer inside it."),
+      message(
+        "Assistant",
+        "Turn off the water, then unscrew the handle and replace the **washer** inside it.",
+      ),
     ],
   });
   expect(h.search("prayer").map((c) => [c.id, c.found])).toEqual([["a", ""]]);
   expect(h.search("WASHER").map((c) => [c.id, c.found])).toEqual([
     // from a few words before it
-    ["b", "…and replace the washer inside it."],
+    ["b", "…replace the washer inside it."],
   ]);
   expect(h.search("   ")).toEqual([]);
 });
