@@ -362,6 +362,22 @@ export class Core {
     this.shell.pages.open(target);
   }
 
+  /** Writes down what the user said (a WAV from the window's microphone) with a server's speech-to-text model. */
+  async transcribe(wav: Uint8Array): Promise<string> {
+    const m = this.models.find((x) => x.kind === "transcribe");
+    if (!m)
+      throw new UserError(
+        "No server lists a speech-to-text model (llamatop's gateway does, with one set up)",
+      );
+    const server = this.#servers().find((s) => s.baseUrl === m.server);
+    if (!server) throw new UserError("The speech-to-text model's server is gone");
+    try {
+      return await this.#gateway.transcribe(server, wav, m.id, "", AbortSignal.timeout(120_000));
+    } catch (e) {
+      throw new UserError(`Couldn't write it down: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   /** Shows a chat in the window (its notification was clicked). */
   show(id: string) {
     this.#notify({ what: "open", id });
@@ -466,6 +482,8 @@ export class Core {
       running: [...this.#running.keys()],
       /** null where the agents can't run (the browser mode) */
       agents: this.shell.agents?.status() ?? null,
+      /** a server lists a speech-to-text model: the composer's microphone works */
+      voice: this.models.some((m) => m.kind === "transcribe"),
     };
   }
 

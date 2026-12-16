@@ -68,6 +68,7 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "file-delete": (b) => core.deleteFile(str(b.path)),
     "skill-install": (b) => core.installSkill(str(b.data)),
     "skill-manual": (b) => core.setSkillManual(str(b.name), b.manual === true),
+    transcribe: async (b) => ({ text: await core.transcribe(Buffer.from(str(b.audio), "base64")) }),
     schedules: () => core.schedulesState(),
     artifacts: () => core.artifactsState(),
     "page-open": (b) => core.openPage(b.artifact ? { artifact: str(b.artifact) } : { path: str(b.path) }),

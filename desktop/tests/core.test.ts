@@ -1,4 +1,5 @@
 import { TMP, scratch } from "./_env.ts";
+import { wav } from "../app/ui/voice.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -779,4 +780,31 @@ test("pages: a page reads and writes the files at once, asks the model, and uses
   ).rejects.toThrow(/needs the user's OK/);
   expect(await c.pageCall("remove", { path: "tasbih/count.json" })).toBe(true);
   c.stopAll();
+});
+
+test("voice: with a speech-to-text model listed, what was said is written down by it", async () => {
+  const c = await coreWith("voice", {
+    models: [{ id: "gemma" }, { id: "whisper-large", owned_by: "llamatop", meta: { kind: "transcribe" } }],
+  });
+  expect(c.state().voice).toBe(true);
+  expect(c.state().models.map((m) => m.id)).toEqual(["gemma"]);
+  const text = await c.transcribe(wav(new Float32Array(16_000), 16_000));
+  expect(text).toBe("Remind me to call Sami at five.");
+  const form = String(fake!.requests.find((r) => r.path === "/v1/audio/transcriptions")?.body.form);
+  expect(form).toContain('name="model"\r\n\r\nwhisper-large');
+  expect(form).toContain('filename="speech.wav"');
+  c.stopAll();
+});
+
+test("voice: the recording is a 16-bit mono WAV", () => {
+  const w = wav(new Float32Array([0, 1, -1]), 16_000);
+  const v = new DataView(w.buffer);
+  expect(new TextDecoder().decode(w.subarray(0, 4))).toBe("RIFF");
+  expect([
+    v.getUint16(22, true),
+    v.getUint32(24, true),
+    v.getUint16(34, true),
+    v.getUint32(40, true),
+  ]).toEqual([1, 16_000, 16, 6]);
+  expect([v.getInt16(44, true), v.getInt16(46, true), v.getInt16(48, true)]).toEqual([0, 32767, -32768]);
 });

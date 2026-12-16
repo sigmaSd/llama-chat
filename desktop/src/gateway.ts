@@ -145,6 +145,30 @@ export class Gateway {
   /** Servers that refused `reasoning_effort`, by address. */
   #noEffort = new Set<string>();
 
+  /** Speech written down by the server's speech-to-text model (OpenAI's /audio/transcriptions), as Android's. */
+  async transcribe(
+    e: Endpoint,
+    wav: Uint8Array,
+    model: string,
+    language = "",
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "speech.wav");
+    if (model) form.append("model", model);
+    if (language) form.append("language", language);
+    const { "content-type": _json, ...auth } = headers(e);
+    let r: Response;
+    try {
+      r = await fetch(url(e, "/audio/transcriptions"), { method: "POST", headers: auth, body: form, signal });
+    } catch (err) {
+      throw friendly(e, err);
+    }
+    const text = await r.text();
+    if (!r.ok) throw failure(r.status, text);
+    return String((JSON.parse(text) as { text?: unknown }).text ?? "").trim();
+  }
+
   async models(e: Endpoint, signal?: AbortSignal): Promise<Model[]> {
     let r: Response;
     try {

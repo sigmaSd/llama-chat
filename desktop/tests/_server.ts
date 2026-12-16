@@ -62,7 +62,9 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
   const server = createServer((req, res) => {
     void (async () => {
       const text = await read(req);
-      const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      // a form (speech to write down) is kept as its text, under "form"
+      const form = (req.headers["content-type"] ?? "").startsWith("multipart/");
+      const body = form ? { form: text } : text ? (JSON.parse(text) as Record<string, unknown>) : {};
       const auth = req.headers.authorization ?? "";
       const header = (name: string) => {
         const value = req.headers[name];
@@ -82,6 +84,10 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
       if (req.url === "/v1/models") {
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify({ data: o.models ?? LLAMATOP_MODELS }));
+      }
+      if (req.url === "/v1/audio/transcriptions") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ text: " Remind me to call Sami at five. " }));
       }
       if (req.url === "/props" && o.template !== undefined) {
         res.writeHead(200, { "content-type": "application/json" });

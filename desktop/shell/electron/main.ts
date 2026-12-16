@@ -74,8 +74,17 @@ async function main() {
   Menu.setApplicationMenu(appMenu());
   const ses = session.defaultSession;
   const allowed = new Set(["clipboard-sanitized-write"]);
-  ses.setPermissionRequestHandler((_wc, permission, done) => done(allowed.has(permission)));
-  ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+  // the microphone, for voice input (the composer's button); never the camera
+  const microphone = (permission: string, details: { mediaTypes?: string[] }) =>
+    permission === "media" && (details.mediaTypes ?? []).every((t) => t === "audio");
+  ses.setPermissionRequestHandler((_wc, permission, done, details) =>
+    done(allowed.has(permission) || microphone(permission, details as { mediaTypes?: string[] })),
+  );
+  ses.setPermissionCheckHandler(
+    (_wc, permission, _origin, details) =>
+      allowed.has(permission) ||
+      (permission === "media" && (details as { mediaType?: string }).mediaType === "audio"),
+  );
 
   const data = app.getPath("userData");
   const core = new Core(join(data, "state"));

@@ -15,6 +15,7 @@ import { Picker } from "./picker.ts";
 import { ChatList } from "./chat-list.ts";
 import { type Efforts, EffortMenu } from "./effort.ts";
 import { Library } from "./library.ts";
+import { Recorder } from "./voice.ts";
 
 interface Model {
   id: string;
@@ -62,6 +63,8 @@ interface State {
   running: string[];
   /** The agents' gateway (src/agents.ts AgentsStatus); null in the browser mode. */
   agents: Agents | null;
+  /** A server lists a speech-to-text model. */
+  voice: boolean;
 }
 interface Agents {
   state: "off" | "starting" | "on" | "failed";
@@ -111,6 +114,7 @@ const ICONS = {
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
   cloud: '<path d="M17.5 19H7a5 5 0 1 1 .9-9.9A6 6 0 0 1 19.4 11 4 4 0 0 1 17.5 19z"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   clip: '<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/>',
 };
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
@@ -456,6 +460,7 @@ function renderCloudNote() {
 
 function renderComposer() {
   renderCloudNote();
+  $("voice").hidden = !state?.voice && !recorder.recording;
   const running = Boolean(chat?.running);
   const send = $("send");
   send.innerHTML = running ? icon("stop") : icon("send");
@@ -737,6 +742,67 @@ $("composer").onsubmit = (e) => {
   e.preventDefault();
   void submit();
 };
+// voice: click to speak, click again to have it written down in the composer (Esc while speaking drops it)
+const recorder = new Recorder();
+const voice = $<HTMLButtonElement>("voice");
+voice.innerHTML = icon("mic");
+recorder.onLevel = (level) => voice.style.setProperty("--level", String(level));
+const voiceState = (s: "idle" | "listening" | "writing") => {
+  voice.dataset.state = s;
+  voice.title =
+    s === "listening"
+      ? "Listening: click when done (Esc drops it)"
+      : s === "writing"
+        ? "Writing it down…"
+        : "Speak";
+  voice.setAttribute("aria-pressed", String(s === "listening"));
+  voice.disabled = s === "writing";
+};
+voiceState("idle");
+voice.onclick = async () => {
+  if (!recorder.recording) {
+    try {
+      await recorder.start();
+      voiceState("listening");
+    } catch (e) {
+      fail(
+        e instanceof Error && e.name === "NotAllowedError" ? new Error("The microphone can't be used") : e,
+      );
+    }
+    return;
+  }
+  const audio = await recorder.stop();
+  if (!audio) return voiceState("idle");
+  voiceState("writing");
+  try {
+    let bin = "";
+    for (let i = 0; i < audio.length; i += 0x8000)
+      bin += String.fromCharCode(...audio.subarray(i, i + 0x8000));
+    const { text } = await post<{ text: string }>("transcribe", { audio: btoa(bin) });
+    if (text) {
+      const input = $<HTMLTextAreaElement>("input");
+      const at = input.selectionStart ?? input.value.length;
+      const before = input.value.slice(0, at);
+      const glue = before && !/\s$/.test(before) ? " " : "";
+      input.value = before + glue + text + input.value.slice(input.selectionEnd ?? at);
+      input.focus();
+      input.selectionStart = input.selectionEnd = at + glue.length + text.length;
+      input.dispatchEvent(new Event("input"));
+    }
+  } catch (e) {
+    fail(e);
+  } finally {
+    voiceState("idle");
+    renderComposer();
+  }
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && recorder.recording) {
+    e.stopPropagation();
+    void recorder.stop().then(() => voiceState("idle"));
+  }
+});
+
 $("attach").innerHTML = icon("clip");
 $("attach").onclick = () => $("files").click();
 $<HTMLInputElement>("files").onchange = (e) => {

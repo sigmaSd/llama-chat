@@ -1214,3 +1214,24 @@ details.tool .result {
   padding: 2px 6px;
   font-size: 12px;
 }
+
+/* the composer's microphone: a ring that grows with the voice while listening */
+#voice {
+  --level: 0;
+  border-radius: 999px;
+  position: relative;
+}
+#voice[data-state="listening"] {
+  color: #fff;
+  background: var(--danger);
+  box-shadow: 0 0 0 calc(2px + var(--level) * 8px) color-mix(in srgb, var(--danger) 30%, transparent);
+  transition: box-shadow 80ms linear;
+}
+#voice[data-state="writing"] {
+  animation: voice-wait 1s ease-in-out infinite alternate;
+}
+@keyframes voice-wait {
+  to {
+    opacity: 0.4;
+  }
+}
