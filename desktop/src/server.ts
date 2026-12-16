@@ -69,6 +69,10 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "skill-install": (b) => core.installSkill(str(b.data)),
     "skill-manual": (b) => core.setSkillManual(str(b.name), b.manual === true),
     schedules: () => core.schedulesState(),
+    artifacts: () => core.artifactsState(),
+    "page-open": (b) => core.openPage(b.artifact ? { artifact: str(b.artifact) } : { path: str(b.path) }),
+    "artifact-delete": (b) => core.artifacts.delete(str(b.id)),
+    "artifact-use": (b) => core.artifacts.use(str(b.id), Number(b.version)),
     "schedule-enable": (b) => core.schedules.setEnabled(str(b.id), b.enabled === true),
     // not awaited: the answer comes as a notification, and the chat shows it as it's written
     "schedule-run": (b) => void core.schedules.run(str(b.id)),

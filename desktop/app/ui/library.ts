@@ -44,7 +44,20 @@ interface Reminder {
   group: string;
 }
 
-export type Tab = "files" | "skills" | "scheduled";
+interface Artifact {
+  id: string;
+  name: string;
+  icon: string;
+  color: number;
+  source: string;
+  entry: string;
+  version: number;
+  latest: number;
+  updated: number;
+  versions: number[];
+}
+
+export type Tab = "pages" | "files" | "skills" | "scheduled";
 
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, {
@@ -64,10 +77,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""):
 export class Library {
   #sheet: HTMLElement;
   #env: LibraryEnv;
-  #tab: Tab = "files";
+  #tab: Tab = "pages";
   #files: StoredFile[] = [];
   #skills: Skill[] = [];
   #tasks: Task[] = [];
+  #artifacts: Artifact[] = [];
   #reminders: Reminder[] = [];
   /** The file shown under the list, or null. */
   #shown: string | null = null;
@@ -103,6 +117,7 @@ export class Library {
       const t = await this.#env.post<{ tasks: Task[]; reminders: Reminder[] }>("schedules");
       this.#tasks = t.tasks;
       this.#reminders = t.reminders;
+      this.#artifacts = await this.#env.post<Artifact[]>("artifacts");
     } catch (e) {
       this.#env.fail(e);
     }
@@ -115,6 +130,7 @@ export class Library {
     const tabs = el("div", "tabs");
     tabs.setAttribute("role", "tablist");
     for (const [key, name] of [
+      ["pages", "Pages"],
       ["files", "Files"],
       ["skills", "Skills"],
       ["scheduled", "Scheduled"],
@@ -135,12 +151,13 @@ export class Library {
     close.setAttribute("aria-label", "Close the library");
     close.onclick = () => this.close();
     head.append(h1, tabs, el("span", "spacer"), close);
-    const body =
-      this.#tab === "files"
-        ? this.#filesTab()
-        : this.#tab === "skills"
-          ? this.#skillsTab()
-          : this.#scheduledTab();
+    const tabs_: Record<Tab, () => HTMLElement[]> = {
+      pages: () => this.#pagesTab(),
+      files: () => this.#filesTab(),
+      skills: () => this.#skillsTab(),
+      scheduled: () => this.#scheduledTab(),
+    };
+    const body = tabs_[this.#tab]();
     this.#sheet.replaceChildren(head, ...body);
   }
 
@@ -353,5 +370,55 @@ export class Library {
     }
     out.push(el("h2", "", "Reminders"), groups.size ? list : el("p", "empty", "No reminders."));
     return out;
+  }
+
+  /** The artifacts: the model's pages the user keeps, each opened in a window of its own. */
+  #pagesTab(): HTMLElement[] {
+    const hint = el(
+      "p",
+      "hint",
+      "Small apps the model made for you: ask it for one (“a tasbih counter”, “flashcards for my Arabic words”), and to keep it. Each opens in a window of its own; its data stays in your files.",
+    );
+    if (!this.#artifacts.length) return [hint, el("p", "empty", "No pages kept yet.")];
+    const grid = el("div", "lib-grid");
+    for (const a of this.#artifacts) {
+      const card = el("div", "lib-card");
+      const tile = el("button", "lib-tile", a.icon || a.name.slice(0, 1).toUpperCase());
+      tile.style.background = `#${(a.color >>> 0).toString(16).padStart(8, "0").slice(2)}`;
+      tile.title = `Open ${a.name}`;
+      tile.onclick = () => this.#env.post("page-open", { artifact: a.id }).catch(this.#env.fail);
+      const name = el("strong", "", a.name);
+      const meta = el(
+        "span",
+        "hint",
+        a.versions.length > 1 ? `Version ${a.version} of ${a.latest}` : when(a.updated),
+      );
+      const row = el("div", "lib-card-row");
+      if (a.versions.length > 1) {
+        const pick = el("select");
+        pick.title = "The version it opens";
+        for (const v of a.versions) {
+          const o = el("option", "", `v${v}${v === a.latest ? " (newest)" : ""}`);
+          o.value = String(v);
+          o.selected = v === a.version;
+          pick.append(o);
+        }
+        pick.onchange = () =>
+          this.#env.post("artifact-use", { id: a.id, version: Number(pick.value) }).catch(this.#env.fail);
+        row.append(pick);
+      }
+      const del = el("button", "icon-button");
+      del.innerHTML = this.#env.icon("trash");
+      del.title = "Delete";
+      del.setAttribute("aria-label", `Delete ${a.name}`);
+      del.onclick = () => {
+        if (confirm(`Delete “${a.name}”? Its page stays in your files (${a.source}).`))
+          this.#env.post("artifact-delete", { id: a.id }).catch(this.#env.fail);
+      };
+      row.append(el("span", "spacer"), del);
+      card.append(tile, name, meta, row);
+      grid.append(card);
+    }
+    return [hint, grid];
   }
 }

@@ -729,6 +729,7 @@ const library = new Library($("library"), {
     input.focus();
     input.dispatchEvent(new Event("input"));
   },
+  openPage: (path) => void post("page-open", { path }).catch(fail),
 });
 $("library-button").innerHTML = icon("folder");
 $("library-button").onclick = () => void library.open();

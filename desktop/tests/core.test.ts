@@ -763,3 +763,20 @@ test("schedules: a task runs in a chat of its own, declines what needs the user,
   expect(notes).toEqual([{ title: "The weather", body: "Sunny, 18°.", chat: chat.id }]);
   c.stopAll();
 });
+
+test("pages: a page reads and writes the files at once, asks the model, and uses only tools that need no OK", async () => {
+  const c = await coreWith("page-call", { words: ["Fine."] });
+  expect(await c.pageCall("write", { path: "tasbih/count.json", text: "33" })).toBe(true);
+  expect(await c.pageCall("read", { path: "tasbih/count.json" })).toBe("33");
+  expect(await c.pageCall("read", { path: "nope.json" })).toBeNull();
+  expect(JSON.parse((await c.pageCall("list", {})) as string)).toMatchObject([
+    { path: "tasbih/count.json", size: 2 },
+  ]);
+  expect(await c.pageCall("ask", { prompt: "How are you?" })).toBe("Fine.");
+  expect(await c.pageCall("tool", { name: "calculate", arguments: '{"code":"6*7"}' })).toBe("42");
+  await expect(
+    c.pageCall("tool", { name: "delete_file", arguments: '{"path":"tasbih/count.json"}' }),
+  ).rejects.toThrow(/needs the user's OK/);
+  expect(await c.pageCall("remove", { path: "tasbih/count.json" })).toBe(true);
+  c.stopAll();
+});

@@ -47,6 +47,10 @@ export function label(call: ToolCallRecord): string {
       return `Edit ${s("path")}`;
     case "delete_file":
       return `Delete ${s("path")}`;
+    case "open_page":
+      return `Open ${s("page")}`;
+    case "save_artifact":
+      return `Save artifact “${s("name") || s("page")}”`;
     case "schedule_task":
       return `Schedule ${s("time")}: “${s("prompt").slice(0, 60)}”`;
     case "list_scheduled_tasks":

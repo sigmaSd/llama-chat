@@ -21,6 +21,7 @@ import {
   type Theme,
   writeSettings,
 } from "./settings.ts";
+import { Artifacts } from "./artifacts.ts";
 import { Files, MAX as MAX_FILE } from "./files.ts";
 import { next as nextRun, type Schedule, Schedules, title as scheduleTitle, whenText } from "./schedules.ts";
 import {
@@ -43,6 +44,11 @@ export interface Shell {
   openExternal?: (url: string) => void;
   /** The agents' gateway (src/agents.ts), where the shell can run it. */
   agents?: AgentsHost;
+  /** Windows for the model's pages and the user's artifacts (shell/electron/pages.ts). */
+  pages?: {
+    open: (target: { path: string } | { artifact: string }) => void;
+    check: (path: string) => Promise<string>;
+  };
   /** A system notification (a scheduled task's answer, a reminder); clicking it opens [chat] if given. */
   notify?: (n: { title: string; body: string; chat?: string; urgent?: boolean }) => void;
 }
@@ -186,6 +192,8 @@ export class Core {
   history: History;
   /** The model's storage (notes, data, pages, skills). */
   files: Files;
+  /** Pages the user keeps (save_artifact). */
+  artifacts: Artifacts;
   /** Scheduled tasks and reminders; their clock starts with init(). */
   schedules: Schedules;
   /** Chats a scheduled task answers, with no one there: what asks the user is declined. */
@@ -217,6 +225,9 @@ export class Core {
     this.history = new History(join(dir, "chats"));
     this.files = new Files(join(dir, "files"));
     this.files.onChange(() => this.#notify({ what: "library" }));
+    this.artifacts = new Artifacts(join(dir, "artifacts"), this.files, () =>
+      this.#notify({ what: "library" }),
+    );
     this.schedules = new Schedules(join(dir, "schedules.json"), {
       run: (s) => this.#runTask(s),
       remind: (r) => this.shell.notify?.({ title: r.group || "Reminder", body: r.text, urgent: r.alarm }),
@@ -274,6 +285,81 @@ export class Core {
     const answer = chat.messages.findLast((m) => m.role === "Assistant");
     const text = answer?.error ? `Couldn't run: ${answer.error}` : answer?.content.trim() || "No answer.";
     this.shell.notify?.({ title: scheduleTitle(s), body: text.slice(0, 400), chat: chat.id });
+  }
+
+  /**
+   * A call from a page's `window.llamachat` (src/pages.ts): its files, ask (the picked model answers for it,
+   * without thinking), tool (a tool that needs no one's OK) and notify. [from]: the artifact's name, if one.
+   */
+  async pageCall(op: string, b: Record<string, unknown>, from?: string): Promise<unknown> {
+    const str = (k: string) => (typeof b[k] === "string" ? (b[k] as string) : "");
+    switch (op) {
+      case "read":
+        return this.files.text(str("path"));
+      case "write":
+        this.files.write(str("path"), str("text"));
+        return true;
+      case "list":
+        return JSON.stringify(this.files.all());
+      case "remove":
+        return this.files.delete(str("path"));
+      case "notify":
+        this.shell.notify?.({ title: str("title") || from || "Llama Chat", body: str("text") });
+        return true;
+      case "ask": {
+        const { model, server } = await this.#model();
+        const messages: ApiMessage[] = [
+          ...(str("system") ? [{ role: "system" as const, content: str("system") }] : []),
+          { role: "user", content: str("prompt") },
+        ];
+        let reply = "";
+        for await (const e of this.#gateway.stream(
+          server,
+          { model, messages, thinking: false, oneShot: true },
+          AbortSignal.timeout(180_000),
+        ))
+          if (e.type === "text") reply += e.content ?? "";
+        return reply.trim();
+      }
+      case "tool": {
+        const call: ToolCallRecord = {
+          id: "page",
+          name: str("name"),
+          arguments: str("arguments") || "{}",
+          state: "Running",
+          result: "",
+          browser: false,
+          page: null,
+        };
+        const result = await runTool(call, {
+          searxng: this.settings.searxng,
+          copy: this.shell.copy,
+          confirm: async () => false,
+          files: this.files,
+          schedules: this.schedules,
+          artifacts: this.artifacts,
+          unattended: true,
+        });
+        if (call.state !== "Done")
+          throw new Error(
+            call.state === "Declined" ? `${call.name} needs the user's OK: not from a page` : result,
+          );
+        return result;
+      }
+      default:
+        throw new Error(`no such call: ${op}`);
+    }
+  }
+
+  /** The Library's Pages tab: the artifacts. */
+  artifactsState() {
+    return this.artifacts.list.map((a) => ({ ...a, versions: this.artifacts.versions(a) }));
+  }
+
+  /** Opens an artifact, or a page of the files, in a window of its own. */
+  openPage(target: { path: string } | { artifact: string }) {
+    if (!this.shell.pages) throw new UserError("Pages open only in the desktop app");
+    this.shell.pages.open(target);
   }
 
   /** Shows a chat in the window (its notification was clicked). */
@@ -740,6 +826,9 @@ export class Core {
             // a cloud model calling a file tool it wasn't given (the chat had a local model before) gets none
             files: own ? this.files : undefined,
             schedules: this.schedules,
+            artifacts: this.artifacts,
+            pages: this.shell.pages,
+            unattended: this.#unattended.has(chat.id),
           });
           chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
           this.#notify({ what: "chat", id: chat.id });

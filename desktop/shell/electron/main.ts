@@ -27,6 +27,7 @@ import { keptPort, serve } from "../../src/server.ts";
 import type { Theme } from "../../src/settings.ts";
 import { agentsHost } from "./agents.ts";
 import { appMenu } from "./menu.ts";
+import { pages, registerPageScheme } from "./pages.ts";
 import { openWindow } from "./windows.ts";
 
 /** The application's files: the checkout, or the package (this file is dist/app/electron.mjs in both). */
@@ -36,6 +37,7 @@ const NO_WINDOW = process.argv.includes("--no-window");
 const ICON = join(APP_DIR, "app", "icon.png");
 
 if (process.env.LLAMACHAT_USERDATA) app.setPath("userData", process.env.LLAMACHAT_USERDATA);
+registerPageScheme();
 // Chromium's own log lines: only fatal ones in the package (on GNOME's Wayland it writes one every few frames)
 if (app.isPackaged) app.commandLine.appendSwitch("log-level", "3");
 
@@ -113,6 +115,7 @@ async function main() {
       n.show();
     },
   };
+  core.shell.pages = pages(core, ICON);
   await core.init();
 
   // the same port every launch: the page's own storage belongs to its origin (src/server.ts)

@@ -6,6 +6,7 @@
 // (PRIVATE) go to a cloud model only when the user lets them (Settings).
 
 import { calculate } from "./calc.ts";
+import type { Artifacts } from "./artifacts.ts";
 import type { Files } from "./files.ts";
 import type { ToolCallRecord } from "./history.ts";
 import { DAY_NAMES, fromArguments, localTime, type Schedules, shortTime, whenText } from "./schedules.ts";
@@ -25,6 +26,11 @@ export interface ToolEnv {
   files?: Files;
   /** Scheduled tasks and reminders. */
   schedules?: Schedules;
+  artifacts?: Artifacts;
+  /** The shell's windows for the model's pages: open one for the user, or read one back out of sight. */
+  pages?: { open: (target: { path: string }) => void; check: (path: string) => Promise<string> };
+  /** No one is there (a scheduled task): a page isn't brought up on screen. */
+  unattended?: boolean;
 }
 
 const p = (type: string, description: string) => ({ type, description });
@@ -80,7 +86,9 @@ export const DEFINITIONS = [
   ),
   fn(
     "write_file",
-    "Write a file in the app's storage, which lasts between chats: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS). It replaces the file of that path. Keep each page in a folder of its own (tasbih/index.html).",
+    "Write a file in the app's storage, which lasts between chats: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS) to show with open_page. It replaces the file of that path. Keep each page in a folder of its own (tasbih/index.html): its relative links load its other files. " +
+      "Its scripts can use llamachat.read(path), llamachat.write(path, text), llamachat.list() and llamachat.remove(path) to keep data in the files, await llamachat.ask(prompt, {system}) to have you answer something for it (your reply's text), " +
+      "and await llamachat.tool(name, {arguments}) for your tools that need no confirmation (web_search, remind…; it fails when not done); it can also fetch the web.",
     {
       path: p("string", "Like notes/shopping.md or fajr/index.html"),
       content: p("string", "The whole file"),
@@ -179,6 +187,29 @@ export const DEFINITIONS = [
     },
     ["name"],
   ),
+  fn(
+    "open_page",
+    "Open a page you wrote (an HTML file of your files) in a window of its own and read its text back (scripts run), with any script errors and files that didn't load. It opens out of the user's sight, for you to check, unless you set show: set it when they asked for something to look at (a drawing, a game, a chart). For a web site, use read_page (to show it to the user, open_url).",
+    {
+      page: p("string", "Your file's path (fajr/index.html)"),
+      show: p(
+        "boolean",
+        "Bring it up on the user's screen, when they asked for something to see; default false",
+      ),
+    },
+    ["page"],
+  ),
+  fn(
+    "save_artifact",
+    "Keep a page you made as an artifact: a small app the user opens again from the Library (Pages), in a window of its own. It saves the page's folder as it is now (all its files: keep each app in a folder of its own, like tasbih/index.html); saving from the same folder again makes a new version. Its scripts keep data with llamachat.write/read (in the files, so you can read it too) or localStorage (its own for each artifact), and can use your tools (llamachat.tool). Check the page with open_page first.",
+    {
+      page: p("string", "The page that opens first, like tasbih/index.html"),
+      name: p("string", "Its short name (Tasbih)"),
+      icon: p("string", "One emoji for its icon"),
+      color: p("string", "Optional: the icon's background color, as #rrggbb"),
+    },
+    ["page", "name", "icon"],
+  ),
 ];
 
 /** The tools that read or change the user's own data: kept from cloud models unless the user allows them. */
@@ -188,6 +219,8 @@ export const PRIVATE = new Set([
   "edit_file",
   "delete_file",
   "install_skill",
+  "open_page",
+  "save_artifact",
   "list_scheduled_tasks",
   "delete_scheduled_task",
   "delete_reminders",
@@ -315,6 +348,25 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
         }
         const skill = install(files, { path: s("path") });
         result = `Installed the skill “${skill.name}” (${skill.path}).`;
+        break;
+      }
+      case "open_page": {
+        const files = need(env);
+        const path = files.clean(s("page"));
+        if (files.text(path) === null) throw new Error(`there is no file “${path}”: write it first`);
+        if (!env.pages) throw new Error("pages can't be opened here");
+        call.state = "Running";
+        result = await env.pages.check(path);
+        if (a.show === true && !env.unattended) {
+          env.pages.open({ path });
+          result = `Opened on the user's screen.\n${result}`;
+        }
+        break;
+      }
+      case "save_artifact": {
+        if (!env.artifacts) throw new Error("artifacts can't be kept here");
+        const { artifact, isNew } = env.artifacts.save(s("page"), s("name"), s("icon"), s("color"));
+        result = `${isNew ? `Saved “${artifact.name}” as an artifact.` : `Saved version ${artifact.version} of the artifact “${artifact.name}”.`} The user opens it from the Library (Pages).`;
         break;
       }
       case "schedule_task": {
