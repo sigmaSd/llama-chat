@@ -485,6 +485,21 @@ button.effort-chip {
   color: var(--faint);
 }
 
+/* A newer version (main.ts renderUpdate), between the top bar and the chats. */
+.update {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+.update span {
+  flex: 1;
+}
+
 .columns {
   flex: 1;
   display: flex;

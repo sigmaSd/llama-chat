@@ -2,7 +2,8 @@
 # The package holds Electron, the bundled main process and server (dist/app/), the built window (app/ui/dist/)
 # and the icon: no node_modules, everything is bundled. Linux: AppImage (runs anywhere), .rpm and .deb (the
 # .rpm needs rpm-build and libxcrypt-compat on the machine that builds it: tools/dist-check.ts says so first;
-# `vp run install-app` builds the AppImage alone). Only Linux has been tried; Windows and macOS are untested.
+# `vp run install-app` builds the AppImage alone). Only Linux has been tried; Windows and macOS are untested
+# (docs/packaging.md).
 
 appId: io.github.sigmasd.llamachat
 productName: Llama Chat
@@ -65,5 +66,14 @@ mac:
   identity: "-"
   hardenedRuntime: false
 
-# Automatic updates: none yet, the app never looks. Desktop releases would share the Android app's GitHub
-# releases (sigmaSd/llama-chat), so they wait for a tag scheme of their own.
+# Where updates come from (shell/electron/updates.ts): the GitHub releases of sigmaSd/llama-chat (public:
+# read without a token), the desktop ones tagged desktop-v<version> beside the Android app's v<version>
+# (docs/packaging.md). With this, electron-builder writes latest-linux.yml (latest.yml, latest-mac.yml) beside
+# the packages, and app-update.yml into them. GitHub's "latest" release stays the Android app's, so the app
+# finds the newest desktop release itself (src/releases.ts) rather than through electron-updater's github
+# provider. Nothing is published from here: CI uploads the files (.github/workflows/desktop-release.yml).
+publish:
+  provider: github
+  owner: sigmaSd
+  repo: llama-chat
+  releaseType: draft # CI publishes it once every system's build is in

@@ -65,6 +65,8 @@ interface State {
   agents: Agents | null;
   /** A server lists a speech-to-text model. */
   voice: boolean;
+  /** A newer version (src/core.ts Update): downloaded and ready, or only out (a .rpm or .deb). */
+  update: { version: string; ready: boolean } | null;
 }
 interface Agents {
   state: "off" | "starting" | "on" | "failed";
@@ -201,6 +203,7 @@ async function loadState() {
   if (theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
   $("version").textContent = state.version;
+  renderUpdate();
   renderModels();
   renderSide();
   renderComposer();
@@ -456,6 +459,30 @@ function renderCloudNote() {
     renderCloudNote();
   };
   note.append(text, fresh, ok);
+}
+
+/** The version put off with Later: its notice stays away until the next launch. */
+let laterFor = "";
+
+/**
+ * A newer version, under the top bar: once downloaded, "Restart to update" (or it installs itself when Llama
+ * Chat is closed); for a .rpm or .deb, a button to its release page. Never a restart the user didn't ask for.
+ */
+function renderUpdate() {
+  const u = state?.update;
+  const box = $("update");
+  box.hidden = !u || laterFor === u.version;
+  if (!u || box.hidden) return;
+  box.innerHTML = u.ready
+    ? `<span>Llama Chat ${escape(u.version)} is ready. It's installed when you close Llama Chat, or now:</span>
+       <button class="primary" id="update-take">Restart to update</button>`
+    : `<span>Llama Chat ${escape(u.version)} is out.</span><button class="primary" id="update-take">Download</button>`;
+  box.insertAdjacentHTML("beforeend", `<button class="ghost" id="update-later">Later</button>`);
+  $("update-take").onclick = () => post("update").catch(fail);
+  $("update-later").onclick = () => {
+    laterFor = u.version;
+    box.hidden = true;
+  };
 }
 
 function renderComposer() {
