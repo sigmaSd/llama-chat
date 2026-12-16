@@ -39,6 +39,9 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
             resValue("string", "app_name", "Llama Chat Dev")
+            // told apart from the release one at a glance: in the share sheet, the launcher and the widgets
+            resValue("string", "ask", "Ask Llama Chat Dev")
+            resValue("color", "icon_background", "#FFC2410C")
         }
         release {
             isMinifyEnabled = true
