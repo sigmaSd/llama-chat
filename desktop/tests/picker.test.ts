@@ -63,6 +63,29 @@ test("picker: an agent's default is one row, saying what it resolves to; its own
   expect(names(o)).toEqual(["Your default"]);
 });
 
+test("picker: the gateway's names as the agents give them (titles, the model a session opens with)", () => {
+  const today = [
+    agent("claude", { opens: "opus", title: "Opus 5.5", description: "Best for everyday, complex tasks" }),
+    agent("claude/default", { title: "Default (recommended)", description: "Opus 5.5" }),
+    agent("claude/opus", { title: "Opus" }),
+    agent("claude/claude-opus-4-8", { title: "Opus 4.8" }),
+    agent("codex", { opens: "gpt-6.2-sol", title: "6.2 Sol" }),
+    agent("codex/gpt-6.2-sol", { title: "6.2 Sol" }),
+    agent("opencode", { opens: "deepseek/deepseek-v4-pro", title: "deepseek/DeepSeek V4 Pro" }),
+    agent("opencode/deepseek/deepseek-v4-pro", { title: "deepseek/DeepSeek V4 Pro" }),
+  ];
+  const [c, x, o] = sections(today, { agentsServer: PC });
+  expect(names(c)).toEqual(["Your default · Opus 5.5", "Opus"]);
+  expect(c.folders.map((f) => [f.title, f.rows.map((r) => r.name)])).toEqual([[VERSIONS, ["Opus 4.8"]]]);
+  expect(names(x)).toEqual(["Your default · 6.2 Sol", "6.2 Sol"]);
+  expect(names(o)).toEqual(["Your default · DeepSeek V4 Pro"]);
+  expect(o.folders[0].rows.map((r) => r.name)).toEqual(["DeepSeek V4 Pro"]);
+  expect(label(today[0], today, PC)).toEqual({ name: "Opus 5.5", where: "Claude" });
+  // without the gateway's word, Claude's "default" says which model it is
+  const older = [agent("claude"), agent("claude/default", { description: "Opus 5.5" })];
+  expect(names(sections(older, { agentsServer: PC })[0])).toEqual(["Your default · Opus 5.5"]);
+});
+
 test("picker: Claude's full ids go in Other versions, after the providers", () => {
   const [, c, , o] = sections(models, { agentsServer: PC });
   expect(c.folders.map((f) => [f.title, f.rows.map((r) => r.name)])).toEqual([

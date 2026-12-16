@@ -86,18 +86,31 @@ function nameOf(m: PickerModel, id: string): string {
 }
 
 /**
- * The model an agent's default resolves to, as a name: the gateway's word for it (`opens`), else what the
- * agent's "default" model says of itself ("Use the default model (currently Sonnet 5)"); "" when unknown.
+ * The model an agent's default resolves to, as a name: the title of the model a session opens with (the
+ * gateway's `opens` and its title on the agent's own entry: "Opus 5.5"), else that model's name in the list,
+ * else what the agent's "default" model says of itself (Claude's description is the model: "Opus 5.5"; older
+ * ones said "Use the default model (currently Sonnet 5)"); "" when unknown.
  */
 function resolved(agent: PickerModel, models: PickerModel[]): string {
   const of = (id: string) => models.find((m) => m.where === agent.where && m.id === id);
   const prefix = agentOf(agent);
+  const titled = (t?: string) => (t && !/^default\b/i.test(t) ? t : "");
   if (agent.opens && agent.opens !== "default") {
+    if (titled(agent.title)) return withoutProvider(agent.title!, agent.opens);
     const m = of(`${prefix}/${agent.opens}`);
     return m ? nameOf(m, agent.opens) : nameOf({ ...agent, title: "" }, agent.opens);
   }
-  const said = `${agent.description ?? ""} ${of(`${prefix}/default`)?.description ?? ""}`;
-  return /currently\s+([^)·,;]+?)\s*(?:[)·,;]|\.\s|\.$|$)/i.exec(said)?.[1]?.trim() ?? "";
+  const said = of(`${prefix}/default`)?.description || agent.description || "";
+  const currently = /currently\s+([^)·,;]+?)\s*(?:[)·,;]|\.\s|\.$|$)/i.exec(said)?.[1]?.trim();
+  if (currently) return currently;
+  // a short description is the model's name ("Opus 5.5"); a sentence isn't
+  return said && said.length <= 32 && !/[.!?]$/.test(said) ? said : "";
+}
+
+/** An opencode model's title without its provider ("deepseek/DeepSeek V4 Pro" → "DeepSeek V4 Pro"). */
+function withoutProvider(title: string, id: string): string {
+  const provider = id.includes("/") ? id.split("/")[0] : "";
+  return provider && title.startsWith(`${provider}/`) ? title.slice(provider.length + 1) : title;
 }
 
 interface Place {
@@ -135,7 +148,7 @@ function place(m: PickerModel, models: PickerModel[], agentsServer: string): Pla
     if (parts.length > 1) {
       // a provider's model (opencode's): the agent's name for it, else its id, with the provider on the button
       const id = parts.slice(1).join("/");
-      const titled = m.title && !/^default\b/i.test(m.title) ? m.title : "";
+      const titled = m.title && !/^default\b/i.test(m.title) ? withoutProvider(m.title, own) : "";
       return { section, folder: parts[0], name: titled || id, label: titled || own, hidden, agent: true };
     }
     const name = own === "default" ? "Your default" : nameOf(m, own);
