@@ -37,7 +37,6 @@ export interface FakeOptions {
     id: string;
     owned_by?: string;
     meta?: Record<string, unknown>;
-    chat_template_caps?: Record<string, unknown>;
   }[];
 }
 

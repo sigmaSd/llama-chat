@@ -56,7 +56,7 @@ test("gateway: a model's efforts and owner are read; an effort goes as reasoning
       {
         id: "qwen4",
         owned_by: "llamatop",
-        chat_template_caps: { reasoning_effort_levels: ["xhigh", "high", "low", "off", 3] },
+        meta: { efforts: ["xhigh", "high", "low", "off", 3] },
       },
       { id: "claude/opus", meta: { efforts: ["default", "max", "low", "ultra"] } },
     ],

@@ -12,9 +12,8 @@ export interface Model {
   context: number;
   kind: string;
   /**
-   * The efforts it takes (`reasoning_effort`), least first, as the server lists them in
-   * `chat_template_caps.reasoning_effort_levels` (llama-server's name for them in /props; acp-chat's agents,
-   * llamatop's runs from their templates) or `meta.efforts`; empty when it lists none. "off" or "none" among
+   * The efforts it takes (`reasoning_effort`), least first, as the server lists them in `meta.efforts`
+   * (acp-chat's agents; llamatop's runs, from their templates); empty when it lists none. "off" or "none" among
    * them is the one that turns thinking off.
    */
   efforts: string[];
@@ -123,11 +122,9 @@ export class Gateway {
         id: string;
         owned_by?: unknown;
         meta?: { ready?: boolean; n_ctx?: number; kind?: string; efforts?: unknown };
-        chat_template_caps?: { reasoning_effort_levels?: unknown };
       };
-      const listed = m.chat_template_caps?.reasoning_effort_levels ?? m.meta?.efforts;
       // "default" is no effort sent: the window's own Default
-      const efforts = (Array.isArray(listed) ? listed : []).filter((e) => e !== "default");
+      const efforts = (Array.isArray(m.meta?.efforts) ? m.meta.efforts : []).filter((e) => e !== "default");
       return {
         id: String(m.id),
         ready: m.meta?.ready ?? true,
