@@ -38,6 +38,8 @@ export interface FakeOptions {
     owned_by?: string;
     meta?: Record<string, unknown>;
   }[];
+  /** Refuse this chat request (counting from 1) as longer than the context, as llama-server does. */
+  fullAt?: number;
   /** llama-server's /props chat_template (served only when given). */
   template?: string;
 }
@@ -88,6 +90,19 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
       if (req.url !== "/v1/chat/completions") {
         res.writeHead(404);
         return res.end();
+      }
+      if (o.fullAt && requests.filter((r) => r.path === "/v1/chat/completions").length === o.fullAt) {
+        res.writeHead(400, { "content-type": "application/json" });
+        return res.end(
+          JSON.stringify({
+            error: {
+              code: 400,
+              type: "exceed_context_size_error",
+              message:
+                "the request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it",
+            },
+          }),
+        );
       }
       if (o.strict && "chat_template_kwargs" in body) {
         res.writeHead(400, { "content-type": "application/json" });

@@ -6,8 +6,9 @@
 import { join } from "node:path";
 import { AGENTS_SERVER, type AgentsHost, agentsUrl } from "./agents.ts";
 import { type Attached, isEmpty, nothing, request as withAttached } from "./attach.ts";
-import { type ApiMessage, Gateway, GatewayError, type Model } from "./gateway.ts";
+import { type ApiMessage, type Event as GatewayEvent, Gateway, GatewayError, type Model } from "./gateway.ts";
 import { cloudOf } from "./cloud.ts";
+import { budget, clearOld, contextFull, CUT_NOTE, cutResults } from "./context.ts";
 import { choiceFor, requestFor } from "./thinking.ts";
 import { type Chat, type ChatInfo, History, message, type Message, type ToolCallRecord } from "./history.ts";
 import {
@@ -528,10 +529,17 @@ export class Core {
         listed ?? { id: model },
         choiceFor(listed ?? { id: model }, this.settings.efforts[model], this.settings.thinking),
       );
+      // the model's context: as listed, else as the server said when it refused a request
+      let size = listed?.context || 0;
+      // the server said the context is full: results cut, one last answer without tools
+      let cut = false;
+      // asked again after the cut, into a fresh answer: the round doesn't count
+      let again = false;
       for (let round = 0; round < MAX_ROUNDS; round++) {
-        const last = round === MAX_ROUNDS - 1;
-        if (round > 0) {
-          if (last)
+        const last = cut || round === MAX_ROUNDS - 1;
+        if (round > 0 && !cut) clearOld(chat.messages, size);
+        if (round > 0 && !again) {
+          if (last && !cut)
             chat.messages.push(
               message("User", "[That's enough tools for this request: answer now with what you found.]", {
                 auto: true,
@@ -541,35 +549,30 @@ export class Core {
           chat.messages.push(answer);
           this.#keep(chat);
         }
+        again = false;
         const messages = apiMessages(systemPrompt(this.settings.instructions), chat.messages.slice(0, -1));
-        for await (const e of this.#gateway.stream(
+        const stream = this.#gateway.stream(
           server,
           { model, messages, thinking, effort, conversation: chat.id, tools: last ? undefined : DEFINITIONS },
           stop.signal,
-        )) {
-          if (e.type === "text") {
-            this.#status.delete(chat.id);
-            answer.reasoning += e.reasoning ?? "";
-            answer.content += e.content ?? "";
-          } else if (e.type === "tool") {
-            this.#status.delete(chat.id);
-            const calls = answer.toolCalls;
-            while (calls.length <= e.index)
-              calls.push({
-                id: `call_${round}_${calls.length}`,
-                name: "",
-                arguments: "",
-                state: "Streaming",
-                result: "",
-                browser: false,
-                page: null,
-              });
-            const c = calls[e.index];
-            if (e.id) c.id = e.id;
-            if (e.name) c.name += e.name;
-            if (e.arguments) c.arguments += e.arguments;
-          } else if (e.type === "stats") answer.stats = [e.perSecond, e.cached, e.prompt, e.predicted];
+        );
+        try {
+          await this.#read(stream, chat, answer, round);
+        } catch (e) {
+          const full = contextFull(e instanceof Error ? e.message : String(e));
+          if (cut || !full.full || answer.content || answer.toolCalls.length) throw e;
+          // the server says it's full: keep the start of each result and ask for the answer
+          size = full.size ?? size;
+          chat.messages.pop();
+          cutResults(chat.messages);
+          chat.messages.push(message("User", CUT_NOTE, { auto: true }));
+          answer = message("Assistant", "", { model, cloud });
+          chat.messages.push(answer);
           this.#notify({ what: "chat", id: chat.id });
+          cut = true;
+          again = true;
+          round--;
+          continue;
         }
         // Qwen answers start with a blank line after thinking
         answer.content = answer.content.trim();
@@ -599,6 +602,10 @@ export class Core {
           chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
           this.#notify({ what: "chat", id: chat.id });
         }
+        // how full the context is now, after the round's last result (the model stops browsing in time)
+        const note = budget(chat.messages, size);
+        const lastResult = chat.messages.at(-1);
+        if (note && lastResult?.role === "Tool") lastResult.content += `\n\n${note}`;
         this.#keep(chat);
         if (stop.signal.aborted) break;
       }
@@ -617,6 +624,35 @@ export class Core {
     if (picked && !chat.name && answer.content && !answer.error && !this.#deleted.has(chat.id))
       void this.#name(chat, answer.content, picked);
     this.#deleted.delete(chat.id);
+  }
+
+  /** Reads one answer's stream into [answer]: its text and thinking, the tools it calls, the server's numbers. */
+  async #read(stream: AsyncGenerator<GatewayEvent>, chat: Chat, answer: Message, round: number) {
+    for await (const e of stream) {
+      if (e.type === "text") {
+        this.#status.delete(chat.id);
+        answer.reasoning += e.reasoning ?? "";
+        answer.content += e.content ?? "";
+      } else if (e.type === "tool") {
+        this.#status.delete(chat.id);
+        const calls = answer.toolCalls;
+        while (calls.length <= e.index)
+          calls.push({
+            id: `call_${round}_${calls.length}`,
+            name: "",
+            arguments: "",
+            state: "Streaming",
+            result: "",
+            browser: false,
+            page: null,
+          });
+        const c = calls[e.index];
+        if (e.id) c.id = e.id;
+        if (e.name) c.name += e.name;
+        if (e.arguments) c.arguments += e.arguments;
+      } else if (e.type === "stats") answer.stats = [e.perSecond, e.cached, e.prompt, e.predicted];
+      this.#notify({ what: "chat", id: chat.id });
+    }
   }
 
   /** Shows the call's Allow / Decline and waits for the user (a stop declines it). */

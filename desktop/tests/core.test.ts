@@ -392,6 +392,25 @@ test("tools: the model's calls run, their results go back, and the answer that f
   expect(second[4].tool_call_id).toBe("t1");
 });
 
+test("context: refused as too long, the results are cut to their start and the model answers without tools", async () => {
+  const c = await coreWith("full", {
+    words: ["From what I read."],
+    fullAt: 2,
+    toolCalls: [{ name: "calculate", arguments: JSON.stringify({ code: "'page '.repeat(600)" }) }],
+  });
+  const { id } = c.send(null, "Read a lot");
+  await until(() => !c.chat(id).running);
+  const chat = c.chat(id);
+  expect(chat.messages.map((m) => m.role)).toEqual(["User", "Assistant", "Tool", "User", "Assistant"]);
+  expect(chat.messages[2].content).toMatch(/^page page .*\n\[…cut: the context was full\]$/s);
+  expect(chat.messages[2].content.length).toBeLessThan(700);
+  expect(chat.messages[3]).toMatchObject({ auto: true });
+  expect(chat.messages[4]).toMatchObject({ content: "From what I read.", error: null });
+  // the last request offered no tools
+  const asked = fake!.requests.filter((r) => r.path === "/v1/chat/completions" && !r.oneShot);
+  expect(asked.at(-1)?.body.tools).toBeUndefined();
+});
+
 test("tools: opening a link waits for the user's OK; declined, the model is told", async () => {
   const opened: string[] = [];
   const c = await coreWith(
