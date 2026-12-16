@@ -8,6 +8,9 @@ import MarkdownIt from "markdown-it";
 import { type Attached, isEmpty, nothing } from "../../src/attach.ts";
 import { add, entries } from "./attach.ts";
 import { label as toolLabel } from "../../src/tool-labels.ts";
+import { AGENTS_SERVER } from "../../src/agents.ts";
+import { modelKey } from "../../src/picker.ts";
+import { Picker } from "./picker.ts";
 
 interface Model {
   id: string;
@@ -16,6 +19,9 @@ interface Model {
   /** Its server's address, and the server's name ("pc"). */
   server: string;
   where: string;
+  /** Who serves it ("llamatop"…), and the efforts it takes (src/gateway.ts Model). */
+  owner: string;
+  efforts: string[];
 }
 interface Server {
   name: string;
@@ -30,6 +36,7 @@ interface State {
     /** The picked model's server (its address). */
     server: string;
     thinking: string[];
+    efforts: Record<string, string>;
     instructions: string;
     theme: "auto" | "light" | "dark";
     searxng: string;
@@ -185,9 +192,6 @@ async function loadState() {
   if (!state.settings.servers.length && !state.settings.agents) openSettings();
 }
 
-/** A model's option in the picker: its server's address and its id (two servers may list the same model). */
-const optionValue = (server: string, id: string) => JSON.stringify([server, id]);
-
 /**
  * The model picked, as its server lists it (undefined while it isn't listed). Another server's model of the
  * same name stands in only when the picked server is gone from Settings, as the core does (#serverOf).
@@ -200,46 +204,31 @@ const picked = () => {
   return state.models.find((m) => m.id === model);
 };
 
+const picker = new Picker($<HTMLButtonElement>("model"), (m) =>
+  post("settings", { model: m.id, server: m.server }).catch(fail),
+);
+
 function renderModels() {
   if (!state) return;
-  const select = $<HTMLSelectElement>("model");
   const { models, settings } = state;
-  const options: { value: string; text: string }[] = models.map((m) => ({
-    value: optionValue(m.server, m.id),
-    text: `${m.id} · ${m.where}${m.ready ? "" : " (starts when asked)"}`,
-  }));
   const current = picked();
-  // the one picked, while its server isn't listing it
-  if (settings.model && !current) {
-    const where = settings.servers.find((x) => x.baseUrl === settings.server)?.name;
-    options.unshift({
-      value: optionValue(settings.server, settings.model),
-      text: `${where ? `${settings.model} · ${where}` : settings.model} (not listed now)`,
-    });
-  }
-  select.replaceChildren(
-    ...options.map(({ value, text }) => {
-      const o = el("option");
-      o.value = value;
-      o.textContent = text;
-      return o;
-    }),
-  );
-  if (!options.length) {
-    const o = el("option");
-    o.textContent = state.modelsError ? "Server not reached" : "No models";
-    select.append(o);
-  }
   // none picked yet: the one the core will take (the first running model)
   const first = models.find((m) => m.ready) ?? models[0];
-  select.value = current
-    ? optionValue(current.server, current.id)
-    : settings.model
-      ? optionValue(settings.server, settings.model)
-      : first
-        ? optionValue(first.server, first.id)
-        : "";
-  select.title = state.modelsError ?? "The model that answers";
+  const where = settings.servers.find((x) => x.baseUrl === settings.server)?.name;
+  picker.update({
+    models,
+    picked: current
+      ? { key: modelKey(current.server, current.id), name: current.id, where: current.where }
+      : settings.model
+        ? // the one picked, while its server isn't listing it
+          { key: modelKey(settings.server, settings.model), name: settings.model, where: where ?? "" }
+        : first
+          ? { key: modelKey(first.server, first.id), name: first.id, where: first.where }
+          : null,
+    empty: state.modelsError ? "Server not reached" : "No models",
+    error: state.modelsError,
+    agentsServer: AGENTS_SERVER,
+  });
 }
 
 function renderSide() {
@@ -407,7 +396,9 @@ function renderComposer() {
   const model = state?.settings.model ?? "";
   const thinking = $("thinking");
   thinking.innerHTML = `${icon("bulb")}Thinking`;
-  thinking.classList.toggle("on", Boolean(model && state?.settings.thinking.includes(model)));
+  const on = Boolean(model && state?.settings.thinking.includes(model));
+  thinking.classList.toggle("on", on);
+  renderEffort(on);
   // how full the model's context is, from the last answer's numbers
   const last = chat?.messages.findLast((m) => m.stats);
   const context = picked()?.context ?? 0;
@@ -418,6 +409,50 @@ function renderComposer() {
       ? `${k(used)} / ${k(context)} tokens`
       : `${k(used)} tokens`
     : "";
+}
+
+/** The efforts that turn thinking off (the Thinking switch does that): not in the effort menu. */
+const OFF = ["off", "none"];
+const EFFORT_NAMES: Record<string, string> = {
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+  ultra: "Ultra",
+};
+
+/** The effort menu beside Thinking: the efforts the picked model takes, hidden when it lists none. */
+function renderEffort(thinking: boolean) {
+  const select = $<HTMLSelectElement>("effort");
+  const m = picked();
+  const all = m?.efforts ?? [];
+  const levels = all.filter((l) => !OFF.includes(l));
+  select.hidden = !m || !levels.length;
+  if (!m || !levels.length) return;
+  const value = state?.settings.efforts[m.id] ?? "";
+  const options = ["", ...levels];
+  const text = (l: string) =>
+    l ? `${EFFORT_NAMES[l] ?? l[0].toUpperCase() + l.slice(1)} effort` : "Default effort";
+  if (select.dataset.for !== `${m.server} ${m.id} ${levels.join()}`) {
+    select.dataset.for = `${m.server} ${m.id} ${levels.join()}`;
+    select.replaceChildren(
+      ...options.map((l) => {
+        const o = el("option");
+        o.value = l;
+        o.textContent = text(l);
+        return o;
+      }),
+    );
+  }
+  select.value = levels.includes(value) ? value : "";
+  // with Thinking off, a model that has an effort for off is sent that one: the menu waits
+  const offHere = all.some((l) => OFF.includes(l));
+  select.disabled = offHere && !thinking;
+  select.title = select.disabled
+    ? "Turn Thinking on to choose how hard it thinks"
+    : "How hard the model thinks before it answers";
 }
 
 function grow() {
@@ -662,9 +697,9 @@ $("new-chat").innerHTML = icon("plus");
 $("new-chat").onclick = () => setOpen(null);
 $("settings-button").innerHTML = icon("gear");
 $("settings-button").onclick = openSettings;
-$<HTMLSelectElement>("model").onchange = (e) => {
-  const [server, model] = JSON.parse((e.target as HTMLSelectElement).value) as [string, string];
-  post("settings", { model, server }).catch(fail);
+$<HTMLSelectElement>("effort").onchange = (e) => {
+  const model = picked()?.id;
+  if (model) post("effort", { model, effort: (e.target as HTMLSelectElement).value }).catch(fail);
 };
 $("thinking").onclick = () => {
   const model = state?.settings.model;
@@ -703,6 +738,12 @@ input.onkeydown = (e) => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("settings").hidden) $("settings").hidden = true;
+  // Ctrl+K: the model picker
+  if (e.ctrlKey && e.key.toLowerCase() === "k" && $("settings").hidden) {
+    e.preventDefault();
+    if (picker.isOpen) picker.close();
+    else picker.open();
+  }
   if (e.ctrlKey && e.key.toLowerCase() === "n") {
     e.preventDefault();
     setOpen(null);

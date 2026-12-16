@@ -56,6 +56,7 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "server-save": (b) => core.saveServer(b),
     "server-remove": (b) => core.removeServer(str(b.baseUrl)),
     thinking: (b) => core.setThinking(str(b.model), b.on === true),
+    effort: (b) => core.setEffort(str(b.model), str(b.effort)),
     send: (b) => core.send(str(b.chat) || null, str(b.text), readAttached(b.attached)),
     stop: (b) => core.stop(str(b.chat)),
     "tool-decide": (b) => core.decide(str(b.chat), str(b.call), b.yes === true),

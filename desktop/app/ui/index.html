@@ -14,7 +14,7 @@
       </div>
       <button class="ghost" id="new-chat" title="New chat (Ctrl+N)"></button>
       <div class="spacer"></div>
-      <select id="model" title="The model that answers"></select>
+      <button id="model" class="picker-button" title="The model that answers"></button>
       <button class="ghost" id="settings-button" title="Settings"></button>
     </header>
     <div class="columns">
@@ -38,6 +38,7 @@
               id="thinking"
               title="Let the model think before it answers"
             ></button>
+            <select id="effort" class="chip" hidden></select>
             <span class="spacer"></span>
             <span class="muted" id="context"></span>
             <button type="submit" class="primary" id="send" title="Send (Enter)"></button>

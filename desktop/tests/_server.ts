@@ -33,7 +33,12 @@ export interface FakeOptions {
   /** Refuse tools as llama-server without --jinja does. */
   noTools?: boolean;
   /** What /v1/models lists (llamatop's: qwen not ready, gemma ready, whisper for speech). */
-  models?: { id: string; meta?: Record<string, unknown> }[];
+  models?: {
+    id: string;
+    owned_by?: string;
+    meta?: Record<string, unknown>;
+    chat_template_caps?: Record<string, unknown>;
+  }[];
 }
 
 const LLAMATOP_MODELS = [

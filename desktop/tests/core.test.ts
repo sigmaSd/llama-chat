@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { AgentsHost, AgentsStatus } from "../src/agents.ts";
-import { apiMessages, cleanTitle, Core, mend } from "../src/core.ts";
+import { apiMessages, cleanTitle, Core, effortFor, mend } from "../src/core.ts";
 import { History, message } from "../src/history.ts";
 import { readSettings } from "../src/settings.ts";
 import { type Fake, fakeServer } from "./_server.ts";
@@ -218,6 +218,7 @@ test("settings: a file from before the list (one address and key) reads as a lis
     model: "qwen",
     server: old.baseUrl,
     thinking: ["qwen"],
+    efforts: {},
     instructions: "",
     theme: "auto",
     searxng: "",
@@ -528,7 +529,14 @@ class FakeAgents implements AgentsHost {
   async stop() {
     this.#set({ state: "off", port: null });
   }
-  async installAdapters() {}
+  installs = 0;
+  async installAdapters() {
+    this.installs++;
+  }
+  /** The adapters downloaded while the gateway runs: these agents become ready. */
+  ready(ids: string[]) {
+    this.#set({ agents: ids.map((id) => ({ id, name: id, ready: true, why: null })) });
+  }
   async cancel(conversation: string) {
     this.cancelled.push(conversation);
   }
@@ -570,4 +578,62 @@ test("agents: turned on, the gateway's models are listed as this PC's and answer
     agents: false,
     agentsTailnet: true,
   });
+});
+
+test("agents: an agent that becomes ready while the gateway runs is listed (its adapter downloaded)", async () => {
+  const options = { models: [{ id: "opencode/deepseek/chat" }] as { id: string }[] };
+  fake = await fakeServer(options);
+  const agents = new FakeAgents(Number(new URL(fake.url).port));
+  const c = new Core(scratch("agents-ready"));
+  c.shell = { agents };
+  await c.init();
+  await c.setAgents({ on: true });
+  await until(() => c.models.length === 1);
+  options.models = [{ id: "claude" }, { id: "codex" }, { id: "opencode/deepseek/chat" }];
+  agents.ready(["claude", "codex", "opencode"]);
+  await until(() => c.models.length === 3);
+  expect(c.models.map((m) => m.id)).toEqual(["claude", "codex", "opencode/deepseek/chat"]);
+});
+
+test("effort: Thinking off sends the model's off effort; on, the one picked if the model takes it", () => {
+  const qwen4 = ["low", "high", "xhigh", "off"];
+  expect(effortFor(qwen4, false, "high")).toBe("off");
+  expect(effortFor(qwen4, true, "high")).toBe("high");
+  expect(effortFor(qwen4, true, "medium")).toBeUndefined();
+  expect(effortFor(qwen4, true, undefined)).toBeUndefined();
+  // an agent's efforts have no off: the one picked goes either way
+  expect(effortFor(["low", "medium", "high"], false, "low")).toBe("low");
+  expect(effortFor([], true, "high")).toBeUndefined();
+});
+
+test("effort: picked per model, remembered, and sent with the request", async () => {
+  fake = await fakeServer({
+    models: [{ id: "qwen4", meta: { ready: true, efforts: ["low", "high", "off"] } }],
+  });
+  const c = new Core(scratch("effort"));
+  await c.init();
+  await c.saveServer({ baseUrl: fake.url, name: "pc" });
+  await until(() => c.models.length === 1);
+  await c.setThinking("qwen4", true);
+  await c.setEffort("qwen4", "high");
+  const { id } = c.send(null, "Hi");
+  await until(() => !c.chat(id).running);
+  expect(fake.requests.find((r) => r.body.model === "qwen4")?.body.reasoning_effort).toBe("high");
+  await expect(readSettings(join(TMP, "effort", "settings.json"))).resolves.toMatchObject({
+    efforts: { qwen4: "high" },
+  });
+});
+
+test("agents: the adapters downloaded while the gateway runs, it starts again (to serve Claude and Codex)", async () => {
+  fake = await fakeServer({ models: [{ id: "opencode/deepseek/chat" }] });
+  const agents = new FakeAgents(Number(new URL(fake.url).port));
+  const c = new Core(scratch("agents-install"));
+  c.shell = { agents };
+  await c.init();
+  await c.setAgents({ on: true });
+  expect(agents.started).toHaveLength(1);
+  await c.installAdapters();
+  expect(agents.installs).toBe(1);
+  expect(agents.started).toHaveLength(2);
+  expect(agents.status().state).toBe("on");
 });

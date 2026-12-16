@@ -11,6 +11,15 @@ export interface Model {
   ready: boolean;
   context: number;
   kind: string;
+  /**
+   * The efforts it takes (`reasoning_effort`), least first, as the server lists them in
+   * `chat_template_caps.reasoning_effort_levels` (llama-server's name for them in /props; acp-chat's agents,
+   * llamatop's runs from their templates) or `meta.efforts`; empty when it lists none. "off" or "none" among
+   * them is the one that turns thinking off.
+   */
+  efforts: string[];
+  /** Who serves it (`owned_by`): "llamatop", "acp-chat"…, or "". */
+  owner: string;
 }
 
 /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
@@ -87,11 +96,17 @@ function failure(status: number, text: string): GatewayError {
   return new GatewayError(`${status}: ${message.trim() || text.slice(0, 300)}`);
 }
 
+/** Efforts from the least to the most; others after them, as they come (a template lists them any way). */
+const ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const rank = (effort: string) => (ORDER.indexOf(effort) + ORDER.length + 1) % (ORDER.length + 1);
+
 export class Gateway {
   /** Servers that refused `chat_template_kwargs`, by address: asked without it from then on. */
   #noTemplateKwargs = new Set<string>();
   /** Servers that refused tools (llama-server without --jinja), by address: asked without them from then on. */
   #noTools = new Set<string>();
+  /** Servers that refused `reasoning_effort`, by address. */
+  #noEffort = new Set<string>();
 
   async models(e: Endpoint, signal?: AbortSignal): Promise<Model[]> {
     let r: Response;
@@ -104,19 +119,33 @@ export class Gateway {
     if (!r.ok) throw failure(r.status, text);
     const data = (JSON.parse(text) as { data?: unknown[] }).data ?? [];
     return data.map((x) => {
-      const m = x as { id: string; meta?: { ready?: boolean; n_ctx?: number; kind?: string } };
+      const m = x as {
+        id: string;
+        owned_by?: unknown;
+        meta?: { ready?: boolean; n_ctx?: number; kind?: string; efforts?: unknown };
+        chat_template_caps?: { reasoning_effort_levels?: unknown };
+      };
+      const listed = m.chat_template_caps?.reasoning_effort_levels ?? m.meta?.efforts;
+      // "default" is no effort sent: the window's own Default
+      const efforts = (Array.isArray(listed) ? listed : []).filter((e) => e !== "default");
       return {
         id: String(m.id),
         ready: m.meta?.ready ?? true,
         context: m.meta?.n_ctx ?? 0,
         kind: m.meta?.kind || "chat",
+        efforts: efforts
+          .filter((e): e is string => typeof e === "string" && e !== "")
+          .sort((a, b) => rank(a) - rank(b)),
+        owner: typeof m.owned_by === "string" ? m.owned_by : "",
       };
     });
   }
 
   /**
    * Streams a chat completion. Thinking is turned on or off through the chat template (llama-server, vLLM,
-   * SGLang…); a server that refuses the unknown field (OpenAI's own API) is asked again without it.
+   * SGLang…); a server that refuses the unknown field (OpenAI's own API) is asked again without it. An effort
+   * goes as `reasoning_effort` (OpenAI's field, acp-chat's agents) and in the template's arguments too (where
+   * llama.cpp's templates read it: Qwen4's).
    */
   async *stream(
     e: Endpoint,
@@ -124,6 +153,8 @@ export class Gateway {
       model: string;
       messages: ApiMessage[];
       thinking: boolean;
+      /** The effort ("low", "high"…, or the model's "off"); none: the model's own. */
+      effort?: string;
       tools?: unknown[];
       /** The chat's id (x-conversation). */
       conversation?: string;
@@ -134,7 +165,11 @@ export class Gateway {
   ): AsyncGenerator<Event> {
     const body: Record<string, unknown> = { model: request.model, stream: true, messages: request.messages };
     if (!this.#noTemplateKwargs.has(e.baseUrl))
-      body.chat_template_kwargs = { enable_thinking: request.thinking };
+      body.chat_template_kwargs = {
+        enable_thinking: request.thinking,
+        ...(request.effort ? { reasoning_effort: request.effort } : {}),
+      };
+    if (request.effort && !this.#noEffort.has(e.baseUrl)) body.reasoning_effort = request.effort;
     if (request.tools?.length && !this.#noTools.has(e.baseUrl)) body.tools = request.tools;
     const sent = {
       ...headers(e),
@@ -156,9 +191,12 @@ export class Gateway {
     let r = await send();
     // a field the server refuses: asked again without it (each once)
     // (llama-server refuses tools without --jinja with a 500)
-    for (let i = 0; i < 2 && r.status >= 400 && r.status <= 500; i++) {
+    for (let i = 0; i < 3 && r.status >= 400 && r.status <= 500; i++) {
       const text = await r.text();
-      if ("chat_template_kwargs" in body && text.includes("chat_template_kwargs")) {
+      if ("reasoning_effort" in body && text.includes("reasoning_effort")) {
+        this.#noEffort.add(e.baseUrl);
+        delete body.reasoning_effort;
+      } else if ("chat_template_kwargs" in body && text.includes("chat_template_kwargs")) {
         this.#noTemplateKwargs.add(e.baseUrl);
         delete body.chat_template_kwargs;
       } else if ("tools" in body && /tool/i.test(text)) {

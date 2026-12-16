@@ -15,9 +15,9 @@ test("gateway: lists the models with llamatop's meta", async () => {
   fake = await fakeServer({ key: "k1" });
   const models = await new Gateway().models({ baseUrl: fake.url, apiKey: "k1" });
   expect(models).toEqual([
-    { id: "qwen", ready: false, context: 32768, kind: "chat" },
-    { id: "gemma", ready: true, context: 8192, kind: "chat" },
-    { id: "whisper", ready: true, context: 0, kind: "transcribe" },
+    { id: "qwen", ready: false, context: 32768, kind: "chat", efforts: [], owner: "" },
+    { id: "gemma", ready: true, context: 8192, kind: "chat", efforts: [], owner: "" },
+    { id: "whisper", ready: true, context: 0, kind: "transcribe", efforts: [], owner: "" },
   ]);
   expect(fake.requests[0].auth).toBe("Bearer k1");
 });
@@ -48,6 +48,32 @@ test("gateway: streams reasoning, text and timings, with thinking asked through 
     stream: true,
     chat_template_kwargs: { enable_thinking: true },
   });
+});
+
+test("gateway: a model's efforts and owner are read; an effort goes as reasoning_effort and to the template", async () => {
+  fake = await fakeServer({
+    models: [
+      {
+        id: "qwen4",
+        owned_by: "llamatop",
+        chat_template_caps: { reasoning_effort_levels: ["xhigh", "high", "low", "off", 3] },
+      },
+      { id: "claude/opus", meta: { efforts: ["default", "max", "low", "ultra"] } },
+    ],
+  });
+  const g = new Gateway();
+  const e = { baseUrl: fake.url, apiKey: "" };
+  const [m, claude] = await g.models(e);
+  expect(m).toMatchObject({ efforts: ["low", "high", "xhigh", "off"], owner: "llamatop" });
+  // "default" is the window's own; one it doesn't know goes last
+  expect(claude.efforts).toEqual(["low", "max", "ultra"]);
+  await collect(g.stream(e, { model: "qwen4", thinking: true, effort: "xhigh", messages: [] }));
+  expect(fake.requests[1].body).toMatchObject({
+    reasoning_effort: "xhigh",
+    chat_template_kwargs: { enable_thinking: true, reasoning_effort: "xhigh" },
+  });
+  await collect(g.stream(e, { model: "qwen4", thinking: true, messages: [] }));
+  expect(fake.requests[2].body).not.toHaveProperty("reasoning_effort");
 });
 
 test("gateway: a server refusing chat_template_kwargs is asked again without it, and remembered", async () => {

@@ -1,0 +1,297 @@
+// The model picker in the top bar: a button showing the model picked, opening a panel with a search box over the
+// models in sections (src/picker.ts decides what goes where). Typing filters, the arrows move, Enter picks (or
+// opens a folder), Esc closes; the models used last come first. main.ts gives it the models and hears the pick.
+
+import {
+  type Folder,
+  type PickerModel,
+  type Row,
+  label,
+  modelKey,
+  sections,
+  used,
+} from "../../src/picker.ts";
+
+export interface PickerState {
+  models: PickerModel[];
+  /** The model picked (its key), listed or not, and how to show it while it isn't listed. */
+  picked: { key: string; name: string; where: string } | null;
+  /** Shown in place of the list when there is nothing to pick. */
+  empty: string;
+  /** Under the list: a server that couldn't be reached. */
+  error: string | null;
+  agentsServer: string;
+}
+
+const RECENT_KEY = "recent-models";
+const OPEN_KEY = "open-folders";
+
+const read = (key: string): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+
+const chevron = '<svg viewBox="0 0 24 24" class="chevron"><path d="m6 9 6 6 6-6"/></svg>';
+
+export class Picker {
+  #button: HTMLButtonElement;
+  #panel: HTMLDivElement;
+  #search: HTMLInputElement;
+  #list: HTMLDivElement;
+  #state: PickerState | null = null;
+  /** The row or folder the arrows are on (its key). */
+  #active = "";
+  #open = new Set(read(OPEN_KEY));
+  #onPick: (m: PickerModel) => void;
+
+  constructor(button: HTMLButtonElement, onPick: (m: PickerModel) => void) {
+    this.#button = button;
+    this.#onPick = onPick;
+    this.#panel = document.createElement("div");
+    this.#panel.id = "picker";
+    this.#panel.hidden = true;
+    this.#search = document.createElement("input");
+    this.#search.type = "search";
+    this.#search.placeholder = "Search models";
+    this.#search.spellcheck = false;
+    this.#search.setAttribute("aria-controls", "picker-list");
+    this.#list = document.createElement("div");
+    this.#list.id = "picker-list";
+    this.#list.setAttribute("role", "listbox");
+    this.#panel.append(this.#search, this.#list);
+    document.body.append(this.#panel);
+
+    button.setAttribute("aria-haspopup", "listbox");
+    button.onclick = () => (this.#panel.hidden ? this.open() : this.close());
+    button.onkeydown = (e) => {
+      if (e.key === "ArrowDown" && this.#panel.hidden) {
+        e.preventDefault();
+        this.open();
+      }
+    };
+    this.#search.oninput = () => {
+      this.#active = "";
+      this.#render();
+    };
+    this.#search.onkeydown = (e) => this.#key(e);
+    // a click anywhere else closes it
+    document.addEventListener("mousedown", (e) => {
+      const t = e.target as Node;
+      if (!this.#panel.hidden && !this.#panel.contains(t) && !button.contains(t)) this.close();
+    });
+    window.addEventListener("resize", () => this.#place());
+    window.addEventListener("blur", () => this.close());
+  }
+
+  get isOpen() {
+    return !this.#panel.hidden;
+  }
+
+  update(state: PickerState) {
+    this.#state = state;
+    const m = state.models.find((x) => modelKey(x.server, x.id) === state.picked?.key);
+    const shown = m ? label(m, state.agentsServer) : state.picked;
+    this.#button.replaceChildren();
+    const name = document.createElement("span");
+    name.className = "picker-name";
+    name.textContent = shown?.name ?? state.empty;
+    this.#button.append(name);
+    if (shown?.where) {
+      const where = document.createElement("span");
+      where.className = "picker-where";
+      where.textContent = shown.where;
+      this.#button.append(where);
+    }
+    this.#button.insertAdjacentHTML("beforeend", chevron);
+    this.#button.title = state.error ?? "The model that answers";
+    if (this.isOpen) this.#render();
+  }
+
+  open() {
+    this.#search.value = "";
+    this.#active = this.#state?.picked?.key ?? "";
+    this.#panel.hidden = false;
+    this.#button.setAttribute("aria-expanded", "true");
+    this.#place();
+    this.#render();
+    this.#search.focus();
+    this.#list.querySelector(".active")?.scrollIntoView({ block: "center" });
+  }
+
+  close() {
+    if (this.#panel.hidden) return;
+    this.#panel.hidden = true;
+    this.#button.setAttribute("aria-expanded", "false");
+  }
+
+  /** Under the button, its end lined up with the button's, kept inside the window. */
+  #place() {
+    const r = this.#button.getBoundingClientRect();
+    const width = Math.min(420, window.innerWidth - 16);
+    this.#panel.style.width = `${width}px`;
+    this.#panel.style.top = `${r.bottom + 6}px`;
+    this.#panel.style.left = `${Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))}px`;
+    this.#panel.style.maxHeight = `${Math.max(200, window.innerHeight - r.bottom - 24)}px`;
+  }
+
+  #pick(row: Row) {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(used(read(RECENT_KEY), row.key)));
+    this.close();
+    this.#button.focus();
+    this.#onPick(row.model);
+  }
+
+  #toggle(folder: Folder) {
+    if (this.#open.has(folder.key)) this.#open.delete(folder.key);
+    else this.#open.add(folder.key);
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...this.#open]));
+    this.#active = folder.key;
+    this.#render();
+  }
+
+  #key(e: KeyboardEvent) {
+    const items = [...this.#list.querySelectorAll<HTMLElement>("[data-key]")];
+    const at = items.findIndex((x) => x.dataset.key === this.#active);
+    const move = (to: number) => {
+      const next = items[Math.max(0, Math.min(items.length - 1, to))];
+      if (!next) return;
+      this.#active = next.dataset.key ?? "";
+      for (const x of items) x.classList.toggle("active", x === next);
+      next.scrollIntoView({ block: "nearest" });
+    };
+    if (e.key === "ArrowDown") move(at + 1);
+    else if (e.key === "ArrowUp") move(at - 1);
+    else if (e.key === "PageDown") move(at + 8);
+    else if (e.key === "PageUp") move(at - 8);
+    else if (e.key === "Enter") (items[at] ?? items[0])?.click();
+    else if (e.key === "Escape") {
+      this.close();
+      this.#button.focus();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  #render() {
+    const state = this.#state;
+    if (!state) return;
+    const query = this.#search.value;
+    const list = sections(state.models, {
+      agentsServer: state.agentsServer,
+      recent: read(RECENT_KEY),
+      query,
+    });
+    const out: HTMLElement[] = [];
+    const picked = state.picked?.key;
+    const row = (r: Row, inFolder: boolean) => {
+      const b = document.createElement("div");
+      b.className = `picker-row${inFolder ? " in-folder" : ""}${r.key === picked ? " picked" : ""}`;
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(r.key === picked));
+      // the same model in Recent and in its section: keys apart, for the arrows
+      b.dataset.key = r.key;
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = r.name;
+      b.append(name);
+      if (r.note) {
+        const note = document.createElement("span");
+        note.className = "note";
+        note.textContent = r.note;
+        b.append(note);
+      }
+      b.onmousedown = (e) => e.preventDefault(); // the search keeps the focus
+      b.onclick = () => this.#pick(r);
+      b.onmousemove = () => {
+        if (this.#active === b.dataset.key) return;
+        this.#active = b.dataset.key ?? "";
+        for (const x of this.#list.querySelectorAll(".active")) x.classList.remove("active");
+        b.classList.add("active");
+      };
+      return b;
+    };
+    // the picked model not listed now (its server unreached): still shown, first
+    if (state.picked && !query && !state.models.some((m) => modelKey(m.server, m.id) === picked)) {
+      out.push(heading("Picked", "not listed now"));
+      out.push(
+        row(
+          {
+            key: picked!,
+            name: state.picked.name,
+            note: state.picked.where,
+            model: { id: "", server: "", where: "", ready: false },
+          },
+          false,
+        ),
+      );
+      out.at(-1)!.onclick = () => this.close();
+    }
+    for (const s of list) {
+      out.push(heading(s.title, s.note));
+      for (const r of s.rows) {
+        const e = row(r, false);
+        if (s.key === "recent") e.dataset.key = `recent ${r.key}`;
+        out.push(e);
+      }
+      for (const f of s.folders) {
+        const open = Boolean(query) || this.#open.has(f.key);
+        const b = document.createElement("div");
+        b.className = `picker-folder${open ? " open" : ""}${query ? " found" : ""}`;
+        // while searching, a folder is open and only a heading: the arrows go to its models
+        if (!query) {
+          b.dataset.key = f.key;
+          b.setAttribute("role", "option");
+          b.setAttribute("aria-expanded", String(open));
+        }
+        b.innerHTML = chevron;
+        const t = document.createElement("span");
+        t.className = "name";
+        t.textContent = f.title;
+        const n = document.createElement("span");
+        n.className = "note";
+        n.textContent = String(f.rows.length);
+        b.append(t, n);
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => (query ? undefined : this.#toggle(f));
+        out.push(b);
+        if (open) for (const r of f.rows) out.push(row(r, true));
+      }
+    }
+    if (!list.length) {
+      const p = document.createElement("div");
+      p.className = "picker-empty";
+      p.textContent = query ? `No model matches “${query}”` : state.empty;
+      out.push(p);
+    }
+    if (state.error) {
+      const p = document.createElement("div");
+      p.className = "picker-error";
+      p.textContent = state.error;
+      out.push(p);
+    }
+    this.#list.replaceChildren(...out);
+    const items = [...this.#list.querySelectorAll<HTMLElement>("[data-key]")];
+    const active = items.find((x) => x.dataset.key === this.#active) ?? items[0];
+    if (active) {
+      active.classList.add("active");
+      this.#active = active.dataset.key ?? "";
+    }
+  }
+}
+
+function heading(title: string, note: string): HTMLElement {
+  const h = document.createElement("div");
+  h.className = "picker-heading";
+  h.textContent = title;
+  if (note) {
+    const n = document.createElement("span");
+    n.className = "note";
+    n.textContent = note;
+    h.append(n);
+  }
+  return h;
+}

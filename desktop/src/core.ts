@@ -52,6 +52,23 @@ concisely; give detail when asked for it. Use Markdown only where it helps (list
 const NAMING = `You give chats short titles, like “Fajr times in Tunis” or “Fixing a leaking tap”: 2 to 6 words naming the topic, in the chat's language. Reply with the title only: no quotes, no full stop.`;
 
 /** The system prompt as sent: the user's own instructions on top, what the tools are for below. */
+/** The efforts that turn thinking off, as templates name them (Qwen4: "off"; Inkling 2: "none"). */
+const OFF = ["off", "none"];
+
+/**
+ * The effort a request sends, from the model's efforts: with Thinking off, the one that turns it off (when the
+ * model has one); otherwise the one picked, if the model still offers it; else none (the model's own).
+ */
+export function effortFor(
+  efforts: string[],
+  thinking: boolean,
+  picked: string | undefined,
+): string | undefined {
+  const off = efforts.find((e) => OFF.includes(e));
+  if (!thinking && off) return off;
+  return picked && efforts.includes(picked) && !OFF.includes(picked) ? picked : undefined;
+}
+
 export function systemPrompt(instructions: string): string {
   const own = instructions.trim();
   return (
@@ -188,13 +205,18 @@ export class Core {
     this.settings = await readSettings(this.#settingsFile, this.shell.protect);
     this.shell.setTheme?.(this.settings.theme);
     const agents = this.shell.agents;
-    // the gateway's models come and go with it: listed again each time it starts or stops
-    let port: number | null = null;
+    // the gateway's models come and go with it: listed again each time it starts or stops, and each time an
+    // agent becomes ready or not (the adapters downloaded while it runs)
+    let seen = "";
     agents?.onChange(() => {
       const now = agents.status();
-      const ready = now.state === "on" ? now.port : null;
-      if (ready !== port) {
-        port = ready;
+      const key = JSON.stringify([
+        now.state === "on" ? now.port : null,
+        now.adapters.installed,
+        now.agents.filter((a) => a.ready).map((a) => a.id),
+      ]);
+      if (key !== seen) {
+        seen = key;
         void this.refreshModels();
       }
       this.#notify({ what: "state" });
@@ -236,12 +258,16 @@ export class Core {
       await this.#startAgents();
   }
 
-  /** Downloads the agents' adapters, then starts the gateway if it's on (it needs them). */
+  /**
+   * Downloads the agents' adapters, then starts the gateway again if it's on: one started before them serves
+   * only the agents that need none (opencode), so Claude and Codex would be missing from the picker until
+   * Llama Chat was restarted.
+   */
   async installAdapters() {
     const host = this.shell.agents;
     if (!host) throw new UserError("The agents run only in the desktop app");
     await host.installAdapters();
-    if (this.settings.agents && host.status().state !== "on") {
+    if (this.settings.agents) {
       await host.stop();
       await this.#startAgents();
     }
@@ -372,6 +398,16 @@ export class Core {
     await this.#save();
   }
 
+  /** The effort for a model's next answers ("" for the model's own), remembered per model. */
+  async setEffort(model: string, effort: string) {
+    const efforts = { ...this.settings.efforts };
+    if (effort) efforts[model] = effort;
+    else delete efforts[model];
+    this.settings = { ...this.settings, efforts };
+    this.#notify({ what: "state" });
+    await this.#save();
+  }
+
   /** Lists every server's models, all at once: one that can't be reached leaves the others' models listed. */
   async refreshModels() {
     const listing = ++this.#listing;
@@ -491,6 +527,11 @@ export class Core {
         this.#status.set(chat.id, "Starting the model (the first answer can take a while)…");
       this.#notify({ what: "chat", id: chat.id });
       const thinking = this.settings.thinking.includes(model);
+      const effort = effortFor(
+        this.models.find((m) => m.id === model && m.server === server.baseUrl)?.efforts ?? [],
+        thinking,
+        this.settings.efforts[model],
+      );
       for (let round = 0; round < MAX_ROUNDS; round++) {
         const last = round === MAX_ROUNDS - 1;
         if (round > 0) {
@@ -507,7 +548,7 @@ export class Core {
         const messages = apiMessages(systemPrompt(this.settings.instructions), chat.messages.slice(0, -1));
         for await (const e of this.#gateway.stream(
           server,
-          { model, messages, thinking, conversation: chat.id, tools: last ? undefined : DEFINITIONS },
+          { model, messages, thinking, effort, conversation: chat.id, tools: last ? undefined : DEFINITIONS },
           stop.signal,
         )) {
           if (e.type === "text") {

@@ -23,6 +23,8 @@ export interface Settings {
   server: string;
   /** The models whose answers start with thinking on: the Thinking switch is remembered for each model. */
   thinking: string[];
+  /** The effort picked for each model that offers some (model → "high"…); absent: the model's own. */
+  efforts: Record<string, string>;
   /** The user's own instructions, put on top of the system prompt. */
   instructions: string;
   theme: Theme;
@@ -39,6 +41,7 @@ export const defaults: Settings = {
   model: "",
   server: "",
   thinking: [],
+  efforts: {},
   instructions: "",
   theme: "auto",
   searxng: "",
@@ -107,6 +110,12 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
     // an old file's model is on its one server
     server: str("server") || (str("model") && servers.length === 1 ? servers[0].baseUrl : ""),
     thinking: Array.isArray(raw.thinking) ? raw.thinking.map(String) : [],
+    efforts:
+      typeof raw.efforts === "object" && raw.efforts !== null && !Array.isArray(raw.efforts)
+        ? Object.fromEntries(
+            Object.entries(raw.efforts).filter((e): e is [string, string] => typeof e[1] === "string"),
+          )
+        : {},
     instructions: str("instructions"),
     theme,
     searxng: str("searxng"),
