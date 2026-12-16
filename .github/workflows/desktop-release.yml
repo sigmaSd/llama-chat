@@ -1,0 +1,90 @@
+# A desktop-v<version> tag: Llama Chat desktop's packages for every system, attached to that tag's GitHub
+# release, with the hand-written notes (desktop/docs/releases/v<version>.md). The desktop releases sit beside
+# the Android app's (tagged v<version>, released by hand: RELEASING.md) and are never marked "latest": that
+# stays the Android app's, where the website's download button points (desktop/docs/packaging.md).
+# Packages not signed (see desktop/shell/electron/builder.yml), macOS ad-hoc.
+# The release is a draft while the builds upload, and published only when all of them succeeded.
+# The update files (latest-linux.yml, latest.yml, latest-mac.yml, *.blockmap) go up with the packages: the
+# installed apps read them to update (desktop/shell/electron/updates.ts).
+name: Desktop release
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch: # run on a desktop-v* tag again (pick the tag as the ref)
+permissions:
+  contents: write
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+    working-directory: desktop
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tag matches desktop/package.json's version
+        run: |
+          v=$(node -p "require('./package.json').version")
+          test "${GITHUB_REF_NAME}" = "desktop-v$v" || { echo "tag ${GITHUB_REF_NAME} ≠ desktop/package.json desktop-v$v"; exit 1; }
+      - name: Create the draft release (the build jobs upload into it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # the notes are written by hand (desktop/docs/releases/v<version>.md): no notes, no release
+        run: |
+          node tools/release-notes.ts "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft \
+            --latest=false --title "Llama Chat desktop ${GITHUB_REF_NAME#desktop-v}" --notes-file "$RUNNER_TEMP/notes.md"
+
+  build:
+    needs: release
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04, args: "--linux AppImage deb rpm --x64" }
+          - { name: windows-x64, os: windows-2025, args: "--win nsis --x64" }
+          - { name: macos, os: macos-15, args: "--mac dmg zip --arm64 --x64" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - name: rpm tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp test
+      - run: pnpm exec vp build
+      - run: pnpm exec vp pack
+      - name: Package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false" # no signing certificate looked for
+        run: pnpm exec electron-builder --config shell/electron/builder.yml ${{ matrix.args }} --publish never
+      - name: Attach the packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # with the update files they describe; never a bare *.yml: it would upload builder-debug.yml too
+        run: |
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" dist/packages/*.{AppImage,deb,rpm,exe,dmg,zip,blockmap} dist/packages/latest*.yml --clobber
+
+  publish:
+    needs: [build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish the release, now that every system's packages are in it (not marked latest, which stays the Android app's)
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false --latest=false

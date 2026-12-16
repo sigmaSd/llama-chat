@@ -13,7 +13,10 @@ share formats, not code: a chat file written by one is read by the other (src/hi
 - `src/` has no Electron in it (node:* and web standards only): everything Electron is in `shell/electron/`.
 - A change to a format the Android app also reads (chats, settings it may import) changes both apps.
 - Packages: `vp run install-app` builds the AppImage and installs it for the user (menu entry, `llama-chat`);
-  `vp run dist` also builds the .rpm and .deb (shell/electron/builder.yml). Run the installed copy once on
+  `vp run dist` also builds the .rpm and .deb (shell/electron/builder.yml). Releases: `desktop-v<version>` tags
+  beside the Android app's `v<version>`, never GitHub's "latest" (that's the Android app's), each with its
+  hand-written docs/releases/v<version>.md; CI builds and uploads them, and the app updates from them
+  (docs/packaging.md, shell/electron/updates.ts). Run the installed copy once on
   scratch data (`LLAMACHAT_USERDATA=<dir> llama-chat --dev --no-window`) after touching the build: the
   calculator's WebAssembly and pdf.js are bundled, and break only there.
 - The user's menu entry and `llama-chat` run this checkout (`vp run install-dev`, since 2026-12-16): the
