@@ -54,3 +54,13 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   work left, the app tells the model to go on with `new_chat` and a brief (today it's for when the user asks);
   past a few pages read in the main chat, it tells the model to hand the research to an `agent`; and old page
   reads keep only their start as the chat goes on, not only once the server refuses it.
+- A call mode, as in localGPT (github.com/yazinsai/localgpt, `src/lib/callMachine.ts`, `vad.ts`): listen,
+  answer, speak, then listen again, hands-free, with a tap to interrupt the reply. Its end of speech is 1.9 s
+  of quiet, "loud" measured against the room's quietest level of the last 3 s, so it works next to a fan or in
+  a car. The reply is read out as it streams (the phone's voice, or a server's `/v1/audio/speech`), and a
+  foreground service keeps the mic on with the screen off. Its other engine, speech to speech, sends audio
+  straight to an audio model over llama.cpp's `/v1/realtime` (LFM3-Audio). Noted 2026-12-16.
+- Pictures: a `generate_image` tool for a ComfyUI server in the servers list, as localGPT does (`src/lib/comfy.ts`):
+  Z-Image Turbo, 8 steps, square, portrait or landscape. The model writes the prompt, progress comes over
+  ComfyUI's `/ws`, the picture from `/view`, and a photo can be edited (Flux 2 Klein). Only worth it with
+  ComfyUI running; on the 7600 XT it would be slow. Noted 2026-12-16.
