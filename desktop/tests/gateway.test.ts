@@ -15,9 +15,42 @@ test("gateway: lists the models with llamatop's meta", async () => {
   fake = await fakeServer({ key: "k1" });
   const models = await new Gateway().models({ baseUrl: fake.url, apiKey: "k1" });
   expect(models).toEqual([
-    { id: "qwen", ready: false, context: 32768, kind: "chat", efforts: [], owner: "" },
-    { id: "gemma", ready: true, context: 8192, kind: "chat", efforts: [], owner: "" },
-    { id: "whisper", ready: true, context: 0, kind: "transcribe", efforts: [], owner: "" },
+    {
+      id: "qwen",
+      ready: false,
+      context: 32768,
+      kind: "chat",
+      efforts: [],
+      owner: "",
+      title: "",
+      description: "",
+      agent: "",
+      opens: "",
+    },
+    {
+      id: "gemma",
+      ready: true,
+      context: 8192,
+      kind: "chat",
+      efforts: [],
+      owner: "",
+      title: "",
+      description: "",
+      agent: "",
+      opens: "",
+    },
+    {
+      id: "whisper",
+      ready: true,
+      context: 0,
+      kind: "transcribe",
+      efforts: [],
+      owner: "",
+      title: "",
+      description: "",
+      agent: "",
+      opens: "",
+    },
   ]);
   expect(fake.requests[0].auth).toBe("Bearer k1");
 });

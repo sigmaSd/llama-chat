@@ -19,6 +19,13 @@ export interface Model {
   efforts: string[];
   /** Who serves it (`owned_by`): "llamatop", "acp-chat"…, or "". */
   owner: string;
+  /** acp-chat's agents: the agent's name for the model ("Sonnet"), and its line about it; else "". */
+  title: string;
+  description: string;
+  /** acp-chat's agents: whose model it is ("claude"); "" elsewhere. */
+  agent: string;
+  /** An agent's own entry ("claude"): the model a session opens with ("sonnet"), when the gateway knows. */
+  opens: string;
 }
 
 /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
@@ -95,6 +102,8 @@ function failure(status: number, text: string): GatewayError {
   return new GatewayError(`${status}: ${message.trim() || text.slice(0, 300)}`);
 }
 
+const textOf = (v: unknown) => (typeof v === "string" ? v : "");
+
 /** Efforts from the least to the most; others after them, as they come (a template lists them any way). */
 const ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const rank = (effort: string) => (ORDER.indexOf(effort) + ORDER.length + 1) % (ORDER.length + 1);
@@ -121,7 +130,16 @@ export class Gateway {
       const m = x as {
         id: string;
         owned_by?: unknown;
-        meta?: { ready?: boolean; n_ctx?: number; kind?: string; efforts?: unknown };
+        meta?: {
+          ready?: boolean;
+          n_ctx?: number;
+          kind?: string;
+          efforts?: unknown;
+          title?: unknown;
+          description?: unknown;
+          agent?: unknown;
+          model?: unknown;
+        };
       };
       // "default" is no effort sent: the window's own Default
       const efforts = (Array.isArray(m.meta?.efforts) ? m.meta.efforts : []).filter((e) => e !== "default");
@@ -134,6 +152,10 @@ export class Gateway {
           .filter((e): e is string => typeof e === "string" && e !== "")
           .sort((a, b) => rank(a) - rank(b)),
         owner: typeof m.owned_by === "string" ? m.owned_by : "",
+        title: textOf(m.meta?.title),
+        description: textOf(m.meta?.description),
+        agent: textOf(m.meta?.agent),
+        opens: textOf(m.meta?.model),
       };
     });
   }
