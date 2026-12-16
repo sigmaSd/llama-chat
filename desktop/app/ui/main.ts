@@ -792,11 +792,16 @@ const events = new EventSource("/api/events");
 events.onmessage = (e) => {
   const c = JSON.parse(String(e.data)) as
     | { what: "state" }
-    | { what: "files" }
-    | { what: "chat"; id: string };
+    | { what: "library" }
+    | { what: "chat" | "open"; id: string };
   if (c.what === "state") loadState().catch(fail);
-  else if (c.what === "files") void library.refresh();
-  else if (c.id === openId) void loadChat();
+  else if (c.what === "library") void library.refresh();
+  else if (c.what === "open") {
+    // a notification was clicked: its chat, over whatever sheet was open
+    if (library.isOpen) library.close();
+    $("settings").hidden = true;
+    setOpen(c.id);
+  } else if (c.id === openId) void loadChat();
 };
 renderMessages();
 if (openId) void loadChat();

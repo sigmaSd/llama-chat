@@ -68,6 +68,12 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "file-delete": (b) => core.deleteFile(str(b.path)),
     "skill-install": (b) => core.installSkill(str(b.data)),
     "skill-manual": (b) => core.setSkillManual(str(b.name), b.manual === true),
+    schedules: () => core.schedulesState(),
+    "schedule-enable": (b) => core.schedules.setEnabled(str(b.id), b.enabled === true),
+    // not awaited: the answer comes as a notification, and the chat shows it as it's written
+    "schedule-run": (b) => void core.schedules.run(str(b.id)),
+    "schedule-delete": (b) => core.schedules.remove(str(b.id)),
+    "reminder-delete": (b) => core.schedules.dismiss(Array.isArray(b.ids) ? b.ids.map(String) : []),
     "chat-move": (b) => core.moveChat(str(b.chat), b.pinned === true, b.before ? str(b.before) : null),
     agents: (b) => core.setAgents(b),
     // not awaited: the download takes a while, its progress comes with the state

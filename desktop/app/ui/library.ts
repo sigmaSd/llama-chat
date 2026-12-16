@@ -27,7 +27,24 @@ interface Skill {
   path: string;
 }
 
-export type Tab = "files" | "skills";
+interface Task {
+  id: string;
+  prompt: string;
+  enabled: boolean;
+  when: string;
+  title: string;
+  next: number | null;
+  running: boolean;
+}
+interface Reminder {
+  id: string;
+  text: string;
+  at: number;
+  alarm: boolean;
+  group: string;
+}
+
+export type Tab = "files" | "skills" | "scheduled";
 
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, {
@@ -50,6 +67,8 @@ export class Library {
   #tab: Tab = "files";
   #files: StoredFile[] = [];
   #skills: Skill[] = [];
+  #tasks: Task[] = [];
+  #reminders: Reminder[] = [];
   /** The file shown under the list, or null. */
   #shown: string | null = null;
 
@@ -81,6 +100,9 @@ export class Library {
       const s = await this.#env.post<{ files: StoredFile[]; skills: Skill[] }>("files");
       this.#files = s.files;
       this.#skills = s.skills;
+      const t = await this.#env.post<{ tasks: Task[]; reminders: Reminder[] }>("schedules");
+      this.#tasks = t.tasks;
+      this.#reminders = t.reminders;
     } catch (e) {
       this.#env.fail(e);
     }
@@ -95,6 +117,7 @@ export class Library {
     for (const [key, name] of [
       ["files", "Files"],
       ["skills", "Skills"],
+      ["scheduled", "Scheduled"],
     ] as const) {
       const b = el("button", key === this.#tab ? "tab on" : "tab", name);
       b.setAttribute("role", "tab");
@@ -112,7 +135,12 @@ export class Library {
     close.setAttribute("aria-label", "Close the library");
     close.onclick = () => this.close();
     head.append(h1, tabs, el("span", "spacer"), close);
-    const body = this.#tab === "files" ? this.#filesTab() : this.#skillsTab();
+    const body =
+      this.#tab === "files"
+        ? this.#filesTab()
+        : this.#tab === "skills"
+          ? this.#skillsTab()
+          : this.#scheduledTab();
     this.#sheet.replaceChildren(head, ...body);
   }
 
@@ -245,5 +273,85 @@ export class Library {
       list.append(row);
     }
     return [hint, list, buttons];
+  }
+
+  #scheduledTab(): HTMLElement[] {
+    const hint = el(
+      "p",
+      "hint",
+      "Requests that run by themselves, and reminders. Ask the model: “every morning at 7, the weather here”, “remind me at 5 to call Sami”. They come while Llama Chat is open; a time missed while it was closed runs when it opens.",
+    );
+    const out: HTMLElement[] = [hint];
+    const tasks = el("div", "lib-list");
+    for (const t of this.#tasks) {
+      const row = el("div", "lib-row static");
+      const text = el("div", "lib-text");
+      const next = t.running ? "Running now…" : t.next ? `Next: ${when(t.next)}` : "Paused";
+      text.append(el("strong", "", t.title), el("span", "hint", `${t.when} · ${next}`));
+      const on = el("label", "switch small");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = t.enabled;
+      box.onchange = () =>
+        this.#env.post("schedule-enable", { id: t.id, enabled: box.checked }).catch(this.#env.fail);
+      on.append(box, "On");
+      text.append(on);
+      const run = el("button", "ghost", "Run now");
+      run.disabled = t.running;
+      run.onclick = () => this.#env.post("schedule-run", { id: t.id }).catch(this.#env.fail);
+      const del = el("button", "icon-button");
+      del.innerHTML = this.#env.icon("trash");
+      del.title = "Delete";
+      del.setAttribute("aria-label", `Delete the task ${t.title}`);
+      del.onclick = () => {
+        if (confirm(`Delete the task “${t.title}”?`))
+          this.#env.post("schedule-delete", { id: t.id }).catch(this.#env.fail);
+      };
+      row.title = t.prompt;
+      row.append(text, run, del);
+      tasks.append(row);
+    }
+    out.push(el("h2", "", "Tasks"), this.#tasks.length ? tasks : el("p", "empty", "No scheduled tasks."));
+    // reminders: a batch as one row
+    const groups = new Map<string, Reminder[]>();
+    for (const r of this.#reminders) {
+      const key = r.group || r.id;
+      groups.set(key, [...(groups.get(key) ?? []), r]);
+    }
+    const list = el("div", "lib-list");
+    for (const g of groups.values()) {
+      const row = el("div", "lib-row static");
+      const text = el("div", "lib-text");
+      const first = g[0];
+      const ring = g.some((r) => r.alarm) ? " · stays on screen" : "";
+      text.append(
+        el("strong", "", first.group || first.text),
+        el(
+          "span",
+          "hint",
+          g.length > 1
+            ? `${g.length} reminders, ${when(first.at)} to ${when(g.at(-1)!.at)}${ring}`
+            : `${when(first.at)}${ring}`,
+        ),
+      );
+      const del = el("button", "icon-button");
+      del.innerHTML = this.#env.icon("trash");
+      del.title = "Delete";
+      del.setAttribute("aria-label", `Delete ${first.group || first.text}`);
+      del.onclick = () => {
+        if (
+          confirm(
+            g.length > 1
+              ? `Delete the ${g.length} reminders “${first.group}”?`
+              : `Delete the reminder “${first.text}”?`,
+          )
+        )
+          this.#env.post("reminder-delete", { ids: g.map((r) => r.id) }).catch(this.#env.fail);
+      };
+      row.append(text, del);
+      list.append(row);
+    }
+    out.push(el("h2", "", "Reminders"), groups.size ? list : el("p", "empty", "No reminders."));
+    return out;
   }
 }

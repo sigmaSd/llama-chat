@@ -8,6 +8,7 @@
 import { calculate } from "./calc.ts";
 import type { Files } from "./files.ts";
 import type { ToolCallRecord } from "./history.ts";
+import { DAY_NAMES, fromArguments, localTime, type Schedules, shortTime, whenText } from "./schedules.ts";
 import { install } from "./skills.ts";
 import { args } from "./tool-labels.ts";
 import { checkUrl, readPage, search } from "./web.ts";
@@ -22,6 +23,8 @@ export interface ToolEnv {
   signal?: AbortSignal;
   /** The model's storage. */
   files?: Files;
+  /** Scheduled tasks and reminders. */
+  schedules?: Schedules;
 }
 
 const p = (type: string, description: string) => ({ type, description });
@@ -78,8 +81,11 @@ export const DEFINITIONS = [
   fn(
     "write_file",
     "Write a file in the app's storage, which lasts between chats: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS). It replaces the file of that path. Keep each page in a folder of its own (tasbih/index.html).",
-    { path: p("string", "Where, like notes/list.md"), text: p("string", "The whole file") },
-    ["path", "text"],
+    {
+      path: p("string", "Like notes/shopping.md or fajr/index.html"),
+      content: p("string", "The whole file"),
+    },
+    ["path", "content"],
   ),
   fn(
     "edit_file",
@@ -103,10 +109,102 @@ export const DEFINITIONS = [
     { path: p("string", "The .zip, SKILL.md or folder, e.g. downloads/tea-timer.zip") },
     ["path"],
   ),
+  fn(
+    "schedule_task",
+    'Schedule a request to run by itself at a time of day, every day or on some days ("every morning: the weather"), while Llama Chat is open on this computer (a time missed while it was closed runs when it opens, that day). Its answer arrives as a notification. It can use the tools that need no confirmation, set reminders, and read and write files. If a task like it exists (list_scheduled_tasks), change that one.',
+    {
+      prompt: p("string", "The request, written to stand on its own"),
+      time: p("string", "HH:MM, 24-hour"),
+      days: {
+        type: "array",
+        description: "Optional: only on these days",
+        items: { type: "string", enum: DAY_NAMES },
+      },
+      day_of_month: p("integer", "Optional: run once a month, on this day (1 to 28), instead of every day"),
+      id: p(
+        "string",
+        "Only to change a task that exists: its id, from list_scheduled_tasks. Leave it out for a new task",
+      ),
+    },
+    ["prompt", "time"],
+  ),
+  fn(
+    "list_scheduled_tasks",
+    "The scheduled tasks (their ids, times and requests) and the reminders set.",
+    {},
+    [],
+  ),
+  fn(
+    "delete_scheduled_task",
+    "Delete a scheduled task (the user confirms).",
+    { id: p("string", "Its id, from list_scheduled_tasks") },
+    ["id"],
+  ),
+  fn(
+    "remind",
+    "Show the user reminder notifications at times (no calendar event), while Llama Chat is open on this computer; with alarm, they stay on screen until dismissed. Several at once (a month of prayer times): list them all in reminders, in one call. Reminders already set stay: to change them, delete_reminders first.",
+    {
+      text: p("string", "What to remind"),
+      at: p("string", "Local time, YYYY-MM-DDTHH:MM"),
+      alarm: p(
+        "boolean",
+        "Stay on screen until dismissed: only to wake up or for a prayer time; default false",
+      ),
+      label: p(
+        "string",
+        "For several reminders: a short name for the batch, e.g. “Fajr, January”; the user sees them as one group",
+      ),
+      reminders: {
+        type: "array",
+        description: "Instead of text and at: many reminders, up to 100",
+        items: {
+          type: "object",
+          properties: {
+            text: p("string", "What to remind"),
+            at: p("string", "Local time, YYYY-MM-DDTHH:MM"),
+            alarm: p("boolean", "Stay until dismissed (default: the call's alarm)"),
+          },
+          required: ["text", "at"],
+        },
+      },
+    },
+    [],
+  ),
+  fn(
+    "delete_reminders",
+    "Delete reminders set before: a batch by its name, or one reminder by its text, as list_scheduled_tasks gives them (the user confirms).",
+    {
+      name: p("string", "The batch's name or the reminder's text"),
+      from: p("string", "YYYY-MM-DD: only those from this day on (default all)"),
+    },
+    ["name"],
+  ),
 ];
 
 /** The tools that read or change the user's own data: kept from cloud models unless the user allows them. */
-export const PRIVATE = new Set(["read_file", "write_file", "edit_file", "delete_file", "install_skill"]);
+export const PRIVATE = new Set([
+  "read_file",
+  "write_file",
+  "edit_file",
+  "delete_file",
+  "install_skill",
+  "list_scheduled_tasks",
+  "delete_scheduled_task",
+  "delete_reminders",
+]);
+
+/** The reminders a remind call sets: its list, or its one text and time. */
+export function remindersOf(a: Record<string, unknown>): { text: string; at: string; alarm: boolean }[] {
+  const alarm = a.alarm === true;
+  const list = Array.isArray(a.reminders)
+    ? (a.reminders as Record<string, unknown>[]).map((r) => ({
+        text: String(r?.text ?? ""),
+        at: String(r?.at ?? ""),
+        alarm: typeof r?.alarm === "boolean" ? r.alarm : alarm,
+      }))
+    : [{ text: String(a.text ?? ""), at: String(a.at ?? ""), alarm }];
+  return list.filter((r) => r.text.trim()).slice(0, 100);
+}
 
 /** The tools a model gets: all of them, or without PRIVATE's. The same list each time, for the prompt cache. */
 export function definitions(own: boolean) {
@@ -118,11 +216,17 @@ export const TOOL_NOTE = `Each user message starts with the current date and tim
 You have tools. Search the web when the answer depends on current events or facts you are not sure of, read
 a result's page when its snippet is not enough, and give the links you used. Use calculate for exact sums,
 dates and conversions rather than working them out yourself. To show the user a page, open the link: the user
-confirms first. Keep notes and data the user wants kept in your files (notes/…): they last between chats. Call
+confirms first. For something at a time, set a reminder; for a request to run by itself every day, schedule a
+task. Keep notes and data the user wants kept in your files (notes/…): they last between chats. Call
 tools only when the request needs them. Tool results may end with how full your context is:
 pages take room, so when it gets full, stop using tools and answer with what you have.`;
 
 const NAMES = new Set(DEFINITIONS.map((d) => d.function.name));
+
+function needSchedules(env: ToolEnv): Schedules {
+  if (!env.schedules) throw new Error("scheduled tasks can't be set here");
+  return env.schedules;
+}
 
 function need(env: ToolEnv): Files {
   if (!env.files) throw new Error("the files can't be reached here");
@@ -178,7 +282,7 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
         result = need(env).read(s("path"), s("find"), typeof a.offset === "number" ? a.offset : 0);
         break;
       case "write_file": {
-        const f = need(env).write(s("path"), s("text"));
+        const f = need(env).write(s("path"), s("content"));
         result = `Saved ${f.path} (${f.size} bytes).`;
         break;
       }
@@ -211,6 +315,66 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
         }
         const skill = install(files, { path: s("path") });
         result = `Installed the skill “${skill.name}” (${skill.path}).`;
+        break;
+      }
+      case "schedule_task": {
+        const sc = needSchedules(env);
+        const old = s("id") ? sc.list.find((x) => x.id === s("id")) : undefined;
+        if (s("id") && !old)
+          throw new Error(
+            `no scheduled task has the id “${s("id")}”. Leave id out for a new task, or change one of these:\n${sc.describe().split("\n\nReminders:")[0]}`,
+          );
+        const task = fromArguments(a, old);
+        if (!task) throw new Error("the time must be HH:MM");
+        if (!task.prompt) throw new Error("the prompt is empty");
+        sc.put(task);
+        result = `Scheduled (id ${task.id}): ${whenText(task)}. It runs while Llama Chat is open; the user can change or remove it in the Library (Scheduled).`;
+        break;
+      }
+      case "list_scheduled_tasks":
+        result = needSchedules(env).describe();
+        break;
+      case "delete_scheduled_task": {
+        const sc = needSchedules(env);
+        const task = sc.list.find((x) => x.id === s("id"));
+        if (!task) throw new Error(`no scheduled task has the id “${s("id")}”`);
+        call.state = "Confirm";
+        if (!(await env.confirm(call))) {
+          call.state = "Declined";
+          return "The user declined.";
+        }
+        sc.remove(task.id);
+        result = `Deleted the task “${whenText(task)}: ${task.prompt}”.`;
+        break;
+      }
+      case "remind": {
+        const sc = needSchedules(env);
+        const list = remindersOf(a);
+        if (!list.length) throw new Error("there is nothing to remind");
+        const bad = list.find((r) => Number.isNaN(localTime(r.at)));
+        if (bad) throw new Error(`“${bad.at}” isn't a time like 2026-12-16T18:30`);
+        const now = Date.now();
+        const set = list.filter((r) => localTime(r.at) > now);
+        for (const r of set) sc.remind(r.text, localTime(r.at), r.alarm, list.length > 1 ? s("label") : "");
+        const past = list.length - set.length;
+        result = set.length
+          ? `Set ${set.length === 1 ? `the reminder for ${shortTime(localTime(set[0].at))}` : `${set.length} reminders`}${past ? ` (${past} already past, left out)` : ""}. They show while Llama Chat is open on this computer.`
+          : "Every time given is already past: nothing was set.";
+        break;
+      }
+      case "delete_reminders": {
+        const sc = needSchedules(env);
+        const from = s("from") ? localTime(`${s("from")}T00:00`) : 0;
+        const found = sc.matching(s("name"), Number.isNaN(from) ? 0 : from);
+        if (!found.length)
+          throw new Error(`no reminder is called “${s("name")}”. ${sc.describe().split("\n\n")[1] ?? ""}`);
+        call.state = "Confirm";
+        if (!(await env.confirm(call))) {
+          call.state = "Declined";
+          return "The user declined.";
+        }
+        sc.dismiss(found.map((r) => r.id));
+        result = `Deleted ${found.length === 1 ? "the reminder" : `${found.length} reminders`}.`;
         break;
       }
       default:

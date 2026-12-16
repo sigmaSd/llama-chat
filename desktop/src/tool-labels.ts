@@ -47,6 +47,20 @@ export function label(call: ToolCallRecord): string {
       return `Edit ${s("path")}`;
     case "delete_file":
       return `Delete ${s("path")}`;
+    case "schedule_task":
+      return `Schedule ${s("time")}: “${s("prompt").slice(0, 60)}”`;
+    case "list_scheduled_tasks":
+      return "Scheduled tasks";
+    case "delete_scheduled_task":
+      return `Delete the scheduled task ${s("id").slice(0, 8)}`;
+    case "remind": {
+      const n = Array.isArray(a.reminders) ? a.reminders.length : 1;
+      return n > 1
+        ? `${s("label") ? `${s("label")}: ` : ""}${n} reminders`
+        : `Remind “${s("text")}” · ${s("at").replace("T", " ")}`;
+    }
+    case "delete_reminders":
+      return `Delete reminders “${s("name")}”${s("from") ? ` from ${s("from")} on` : ""}`;
     case "install_skill":
       return `Install the skill ${s("path")}`;
     default:

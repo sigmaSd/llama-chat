@@ -22,6 +22,7 @@ import {
   writeSettings,
 } from "./settings.ts";
 import { Files, MAX as MAX_FILE } from "./files.ts";
+import { next as nextRun, type Schedule, Schedules, title as scheduleTitle, whenText } from "./schedules.ts";
 import {
   DIR as SKILLS_DIR,
   HOW as SKILLS_HOW,
@@ -42,6 +43,8 @@ export interface Shell {
   openExternal?: (url: string) => void;
   /** The agents' gateway (src/agents.ts), where the shell can run it. */
   agents?: AgentsHost;
+  /** A system notification (a scheduled task's answer, a reminder); clicking it opens [chat] if given. */
+  notify?: (n: { title: string; body: string; chat?: string; urgent?: boolean }) => void;
 }
 
 /** Model turns per answer: each can call tools (searches, pages); the last one has none, so it answers. */
@@ -57,7 +60,13 @@ export interface Listed extends Model {
 export class UserError extends Error {}
 
 /** What changed: the state (settings, models, the list of chats), or one chat. */
-export type Change = { what: "state" } | { what: "files" } | { what: "chat"; id: string };
+export type Change =
+  | { what: "state" }
+  /** the Library's lists: files, skills, scheduled tasks, reminders */
+  | { what: "library" }
+  | { what: "chat"; id: string }
+  /** show this chat (a notification was clicked) */
+  | { what: "open"; id: string };
 
 const SYSTEM = `You are a helpful assistant the user talks to from their computer. Answer directly and
 concisely; give detail when asked for it. Use Markdown only where it helps (lists, code).`;
@@ -177,6 +186,10 @@ export class Core {
   history: History;
   /** The model's storage (notes, data, pages, skills). */
   files: Files;
+  /** Scheduled tasks and reminders; their clock starts with init(). */
+  schedules: Schedules;
+  /** Chats a scheduled task answers, with no one there: what asks the user is declined. */
+  #unattended = new Set<string>();
 
   #dir: string;
   #gateway = new Gateway();
@@ -203,7 +216,12 @@ export class Core {
     this.#dir = dir;
     this.history = new History(join(dir, "chats"));
     this.files = new Files(join(dir, "files"));
-    this.files.onChange(() => this.#notify({ what: "files" }));
+    this.files.onChange(() => this.#notify({ what: "library" }));
+    this.schedules = new Schedules(join(dir, "schedules.json"), {
+      run: (s) => this.#runTask(s),
+      remind: (r) => this.shell.notify?.({ title: r.group || "Reminder", body: r.text, urgent: r.alarm }),
+      changed: () => this.#notify({ what: "library" }),
+    });
   }
 
   async init() {
@@ -229,6 +247,55 @@ export class Core {
     });
     void this.refreshModels();
     if (this.settings.agents) void this.#startAgents();
+    this.schedules.start();
+  }
+
+  /**
+   * A scheduled task's run, as on Android: a new chat with the request, answered with the tools (what needs the
+   * user's OK is declined: no one is there), then a notification that opens the chat.
+   */
+  async #runTask(s: Schedule) {
+    const chat: Chat = {
+      id: crypto.randomUUID(),
+      task: "Chat",
+      name: `⏰ ${scheduleTitle(s)}`,
+      mailed: false,
+      messages: [message("User", `${stamp()}\n${s.prompt}`, { shown: s.prompt })],
+    };
+    this.#chats.set(chat.id, chat);
+    this.#unattended.add(chat.id);
+    this.#keep(chat);
+    this.#notify({ what: "state" });
+    try {
+      await this.#answer(chat);
+    } finally {
+      this.#unattended.delete(chat.id);
+    }
+    const answer = chat.messages.findLast((m) => m.role === "Assistant");
+    const text = answer?.error ? `Couldn't run: ${answer.error}` : answer?.content.trim() || "No answer.";
+    this.shell.notify?.({ title: scheduleTitle(s), body: text.slice(0, 400), chat: chat.id });
+  }
+
+  /** Shows a chat in the window (its notification was clicked). */
+  show(id: string) {
+    this.#notify({ what: "open", id });
+  }
+
+  /** The Library's Scheduled tab: the tasks (with when, and whether running) and the reminders. */
+  schedulesState() {
+    const sc = this.schedules;
+    return {
+      tasks: sc.list
+        .filter((s) => !s.artifact)
+        .map((s) => ({
+          ...s,
+          when: whenText(s),
+          title: scheduleTitle(s),
+          next: s.enabled ? nextRun(s).getTime() : null,
+          running: sc.running.has(s.id),
+        })),
+      reminders: sc.reminders,
+    };
   }
 
   /** The servers asked for models: the user's, then the agents' gateway while it runs. */
@@ -672,6 +739,7 @@ export class Core {
             confirm: (c) => this.#ask(chat, c, stop.signal),
             // a cloud model calling a file tool it wasn't given (the chat had a local model before) gets none
             files: own ? this.files : undefined,
+            schedules: this.schedules,
           });
           chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
           this.#notify({ what: "chat", id: chat.id });
@@ -731,6 +799,7 @@ export class Core {
 
   /** Shows the call's Allow / Decline and waits for the user (a stop declines it). */
   #ask(chat: Chat, call: ToolCallRecord, signal: AbortSignal): Promise<boolean> {
+    if (this.#unattended.has(chat.id)) return Promise.resolve(false);
     const key = `${chat.id}/${call.id}`;
     this.#notify({ what: "chat", id: chat.id });
     return new Promise((done) => {
@@ -785,6 +854,7 @@ export class Core {
 
   /** Stops every answer being written (quitting). */
   stopAll() {
+    this.schedules.stop();
     for (const s of this.#running.values()) s.abort();
   }
 }

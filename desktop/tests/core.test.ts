@@ -734,3 +734,32 @@ test("files: a local model gets the file tools and the skills; a cloud one only 
   await until(() => !c.chat(id).running);
   expect(names(asked())).toContain("write_file");
 });
+
+test("schedules: a task runs in a chat of its own, declines what needs the user, and says its answer", async () => {
+  const notes: { title: string; body: string; chat?: string }[] = [];
+  const c = await coreWith(
+    "task-run",
+    {
+      words: ["Sunny, 18°."],
+      toolCalls: [{ name: "open_url", arguments: '{"url":"https://example.org/"}' }],
+    },
+    { notify: (n) => notes.push(n), openExternal: () => {} },
+  );
+  c.schedules.put({
+    id: "w",
+    prompt: "The weather",
+    hour: 7,
+    minute: 0,
+    days: [],
+    enabled: true,
+    lastRun: 0,
+    monthDay: 0,
+    artifact: "",
+  });
+  await c.schedules.run("w");
+  const chat = c.chat(notes[0].chat!);
+  expect(chat.name).toBe("⏰ The weather");
+  expect(chat.messages[1].toolCalls[0].state).toBe("Declined");
+  expect(notes).toEqual([{ title: "The weather", body: "Sunny, 18°.", chat: chat.id }]);
+  c.stopAll();
+});

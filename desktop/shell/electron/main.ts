@@ -13,6 +13,7 @@ import {
   dialog,
   Menu,
   nativeTheme,
+  Notification,
   safeStorage,
   session,
   shell,
@@ -92,6 +93,25 @@ async function main() {
     copy: (text) => clipboard.writeText(text),
     openExternal: (url) => void shell.openExternal(url),
     agents,
+    // a scheduled task's answer or a reminder; a click brings the window forward, on the task's chat
+    notify: ({ title, body, chat, urgent }) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title,
+        body,
+        icon: ICON,
+        urgency: urgent ? "critical" : "normal",
+        timeoutType: urgent ? "never" : "default",
+      });
+      n.on("click", () => {
+        if (!mainWindow) mainWindow = createWindow();
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        if (chat) core.show(chat);
+      });
+      n.show();
+    },
   };
   await core.init();
 

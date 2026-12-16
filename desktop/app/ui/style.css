@@ -1107,7 +1107,10 @@ details.tool .result {
   border-radius: 6px;
   cursor: pointer;
 }
-.lib-row:hover,
+.lib-row.static {
+  cursor: default;
+}
+.lib-row:not(.static):hover,
 .lib-row.open {
   background: var(--hover);
 }
