@@ -1,8 +1,9 @@
 // The chats in the side list: the pinned ones in a "Pinned" group on top, then the rest, in the order the user
 // gave them (src/history.ts keeps it). A chat is renamed in place (double-click its title, F2, or Rename in its
 // right-click menu: Enter or a click away keeps the name, Esc or an empty name leaves it), pinned from its menu,
-// and moved by dragging (into or out of Pinned pins or unpins it) or with Alt+Up and Alt+Down. main.ts gives it
-// the list and does what it asks.
+// and moved by dragging (into or out of Pinned pins or unpins it) or with Alt+Up and Alt+Down. A search box on
+// top (Ctrl+F) lists the chats whose title or messages have the words, each with the line they were found in.
+// main.ts gives it the list and does what it asks.
 
 import type { ChatInfo } from "../../src/history.ts";
 
@@ -12,6 +13,8 @@ export interface ChatListActions {
   /** Into the Pinned group or the rest, before `before` (null: at the group's end). */
   move: (id: string, pinned: boolean, before: string | null) => void;
   delete: (chat: ChatInfo) => void;
+  /** The chats with these words in their title or messages, with the line they're in ("" for the title). */
+  search: (query: string) => Promise<(ChatInfo & { found: string })[]>;
 }
 
 const svg = (path: string) => `<svg viewBox="0 0 24 24">${path}</svg>`;
@@ -40,10 +43,34 @@ export class ChatList {
   #focus: string | null = null;
   #dragging: string | null = null;
   #menu: HTMLDivElement;
+  #search: HTMLInputElement;
+  /** What the search found, for the words in the box; null while it's empty. */
+  #found: (ChatInfo & { found: string })[] | null = null;
+  #searching = 0;
 
-  constructor(side: HTMLElement, actions: ChatListActions) {
-    this.#side = side;
+  constructor(aside: HTMLElement, actions: ChatListActions) {
     this.#do = actions;
+    this.#search = document.createElement("input");
+    this.#search.type = "search";
+    this.#search.id = "chat-search";
+    this.#search.placeholder = "Search chats";
+    this.#search.spellcheck = false;
+    this.#search.setAttribute("aria-label", "Search chats");
+    this.#search.oninput = () => this.#find();
+    this.#search.onkeydown = (e) => {
+      if (e.key === "Escape" && this.#search.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.#search.value = "";
+        this.#find();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.#side.querySelector<HTMLElement>(".chat-item")?.focus();
+      } else if (e.key === "Enter") this.#side.querySelector<HTMLElement>(".chat-item")?.click();
+    };
+    const side = div("chat-list");
+    aside.replaceChildren(this.#search, side);
+    this.#side = side;
     this.#menu = document.createElement("div");
     this.#menu.id = "chat-menu";
     this.#menu.setAttribute("role", "menu");
@@ -62,7 +89,32 @@ export class ChatList {
     side.addEventListener("drop", (e) => this.#drop(e));
   }
 
-  render(chats: ChatInfo[], openId: string | null) {
+  /** Ctrl+F: to the search box. */
+  focusSearch() {
+    this.#search.focus();
+    this.#search.select();
+  }
+
+  /** Asks for the chats with the box's words (the last asked wins), then lists them. */
+  #find(): void {
+    const query = this.#search.value.trim();
+    const asked = ++this.#searching;
+    if (!query) {
+      this.#found = null;
+      return this.render(this.#chats, this.#openId);
+    }
+    void this.#do.search(query).then(
+      (found) => {
+        if (asked !== this.#searching) return;
+        this.#found = found;
+        this.render(this.#chats, this.#openId);
+      },
+      () => {},
+    );
+  }
+
+  render(chats: ChatInfo[], openId: string | null): void {
+    const changed = chats !== this.#chats;
     this.#chats = chats;
     this.#openId = openId;
     if (this.#editing || this.#dragging) {
@@ -70,6 +122,19 @@ export class ChatList {
       return;
     }
     this.#pending = false;
+    if (this.#found) {
+      // the list changed (a title, a new answer): search again
+      if (changed) return this.#find();
+      const found = this.#found;
+      const out: HTMLElement[] = found.map((c) => this.#row(chats.find((x) => x.id === c.id) ?? c, c.found));
+      if (!found.length) {
+        const none = div("side-empty");
+        none.textContent = `No chat has “${this.#search.value.trim()}”.`;
+        out.push(none);
+      }
+      this.#side.replaceChildren(...out);
+      return;
+    }
     if (!chats.length) {
       const empty = div("side-empty");
       empty.textContent = "Your chats will be listed here.";
@@ -98,11 +163,12 @@ export class ChatList {
     }
   }
 
-  #row(c: ChatInfo): HTMLElement {
+  /** A chat's row; a search's result has the line its words were found in under the title, and isn't dragged. */
+  #row(c: ChatInfo, found?: string): HTMLElement {
     const row = div(`chat-item${c.id === this.#openId ? " open" : ""}${c.pinned ? " pinned" : ""}`);
     row.dataset.id = c.id;
     row.tabIndex = 0;
-    row.draggable = true;
+    row.draggable = found === undefined;
     row.setAttribute("role", "button");
     row.setAttribute("aria-current", String(c.id === this.#openId));
     row.title = `${c.title}\nDouble-click to rename, drag to move, right-click for more`;
@@ -121,7 +187,16 @@ export class ChatList {
       e.stopPropagation();
       this.#do.delete(c);
     };
-    row.append(name, del);
+    if (found) {
+      const text = document.createElement("span");
+      text.className = "text";
+      const line = document.createElement("span");
+      line.className = "found";
+      line.textContent = found;
+      line.dir = "auto";
+      text.append(name, line);
+      row.append(text, del);
+    } else row.append(name, del);
     row.onclick = () => this.#do.open(c.id);
     name.ondblclick = (e) => {
       e.stopPropagation();
@@ -135,9 +210,10 @@ export class ChatList {
       if (e.target !== row) return;
       if (e.key === "Enter" || e.key === " ") this.#do.open(c.id);
       else if (e.key === "F2") this.#rename(c.id);
-      else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown"))
-        this.#step(c, e.key === "ArrowUp" ? -1 : 1);
-      else if (e.key === "ArrowUp" || e.key === "ArrowDown")
+      else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        // moved in the list, not among a search's results
+        if (!this.#found) this.#step(c, e.key === "ArrowUp" ? -1 : 1);
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown")
         this.#focusNext(row, e.key === "ArrowUp" ? -1 : 1);
       else if (e.key === "Delete") this.#do.delete(c);
       else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {

@@ -67,3 +67,21 @@ test("history: a chat the user named keeps the flag on disk", () => {
   expect(h.load("n")?.named).toBe(true);
   expect(h.chats[0].title).toBe("Mine");
 });
+
+test("history: search finds titles and words in the chats, with the line they're in", () => {
+  const h = new History(scratch("history-search"));
+  h.save({ ...chat("a", "When is fajr in Tunis?"), name: "Prayer times" });
+  h.save({
+    ...chat("b", "Fix my tap"),
+    messages: [
+      message("User", "Fix my tap"),
+      message("Assistant", "Turn off the water, then unscrew the handle and replace the washer inside it."),
+    ],
+  });
+  expect(h.search("prayer").map((c) => [c.id, c.found])).toEqual([["a", ""]]);
+  expect(h.search("WASHER").map((c) => [c.id, c.found])).toEqual([
+    // from a few words before it
+    ["b", "…and replace the washer inside it."],
+  ]);
+  expect(h.search("   ")).toEqual([]);
+});

@@ -225,6 +225,7 @@ const chatList = new ChatList($("side"), {
   open: (id) => setOpen(id),
   rename: (id, name) => post("chat-rename", { chat: id, name }).catch(fail),
   move: (id, pinned, before) => post("chat-move", { chat: id, pinned, before }).catch(fail),
+  search: (query) => post<(State["chats"][number] & { found: string })[]>("chat-search", { query }),
   delete: (c) => {
     if (!confirm(`Delete “${c.title}”?`)) return;
     post("chat-delete", { chat: c.id })
@@ -751,6 +752,11 @@ document.addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === "n") {
     e.preventDefault();
     setOpen(null);
+  }
+  // Ctrl+F: search the chats
+  if (e.ctrlKey && e.key.toLowerCase() === "f" && $("settings").hidden) {
+    e.preventDefault();
+    chatList.focusSearch();
   }
 });
 

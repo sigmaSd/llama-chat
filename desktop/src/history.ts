@@ -169,6 +169,42 @@ export class History {
     return this.chats.filter((c) => c.pinned).length;
   }
 
+  /**
+   * The chats whose title or messages contain [query] (case ignored), in the list's order, each with the line
+   * it was found in (the title's match: none). As Android's History.search.
+   */
+  search(query: string): (ChatInfo & { found: string })[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const out: (ChatInfo & { found: string })[] = [];
+    for (const info of this.chats) {
+      if (info.title.toLowerCase().includes(q)) {
+        out.push({ ...info, found: "" });
+        continue;
+      }
+      const chat = this.load(info.id);
+      for (const m of chat?.messages ?? []) {
+        if (m.auto || m.role === "Tool") continue;
+        const text = m.shown ?? m.content;
+        const at = text.toLowerCase().indexOf(q);
+        if (at < 0) continue;
+        // the words around it, on one line
+        // a few words before it: the side list shows only the line's start
+        const start = Math.max(0, text.lastIndexOf(" ", Math.max(0, at - 14)) + 1);
+        const line = text
+          .slice(start, at + q.length + 60)
+          .replace(/\s+/g, " ")
+          .trim();
+        out.push({
+          ...info,
+          found: `${start > 0 ? "…" : ""}${line}${at + q.length + 60 < text.length ? "…" : ""}`,
+        });
+        break;
+      }
+    }
+    return out;
+  }
+
   delete(id: string) {
     this.chats = this.chats.filter((c) => c.id !== id);
     if (/^[\w-]+$/.test(id)) rmSync(join(this.#dir, `${id}.json`), { force: true });

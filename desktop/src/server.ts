@@ -62,6 +62,7 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     retry: (b) => core.retry(str(b.chat)),
     "chat-delete": (b) => core.deleteChat(str(b.chat)),
     "chat-rename": (b) => core.renameChat(str(b.chat), str(b.name)),
+    "chat-search": (b) => core.history.search(str(b.query)),
     "chat-move": (b) => core.moveChat(str(b.chat), b.pinned === true, b.before ? str(b.before) : null),
     agents: (b) => core.setAgents(b),
     // not awaited: the download takes a while, its progress comes with the state
