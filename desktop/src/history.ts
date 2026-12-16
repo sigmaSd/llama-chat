@@ -1,6 +1,9 @@
-// The chats, one JSON file each in <data>/chats/, plus index.json (id, title, updated; newest first) for the
-// side list. The same files, field for field, as the Android app's History.kt: a chat can move between the
-// two (and later sync) as it is. Written whole to a .tmp file then renamed, so a crash never leaves half a chat.
+// The chats, one JSON file each in <data>/chats/, plus index.json (id, title, updated, pinned) for the side
+// list, in the order it shows them: the pinned ones first, then the rest, each group as the user arranged it
+// (a new chat goes on top of the rest; writing in a chat doesn't move it). The same files as the Android app's
+// History.kt, which reads them field for field and ignores what it doesn't know yet (`pinned` in the index,
+// `named` in a chat): a chat can move between the two (and later sync) as it is. Written whole to a .tmp file
+// then renamed, so a crash never leaves half a chat.
 
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,8 +43,10 @@ export interface Chat {
   id: string;
   /** Android's task (Chat, Ask, Share…): every desktop chat is "Chat" so far. */
   task: string;
-  /** The title the model gave it, once it has one. */
+  /** Its title: the one the model gave it, or the user's. */
   name: string | null;
+  /** The user named it: the model's title never replaces theirs. */
+  named?: boolean;
   mailed: boolean;
   messages: Message[];
 }
@@ -50,6 +55,8 @@ export interface ChatInfo {
   id: string;
   title: string;
   updated: number;
+  /** In the Pinned group, at the top of the list. */
+  pinned: boolean;
 }
 
 export function message(role: Role, content = "", more: Partial<Message> = {}): Message {
@@ -82,6 +89,7 @@ function fromJson(j: Partial<Chat> & { id: string }): Chat {
     id: j.id,
     task: j.task ?? "Chat",
     name: j.name || null,
+    named: Boolean(j.named),
     mailed: Boolean(j.mailed),
     messages: (j.messages ?? []).map((m) =>
       message(m.role, m.content ?? "", { ...m, toolCalls: m.toolCalls ?? [] }),
@@ -98,7 +106,17 @@ export class History {
     this.#dir = dir;
     mkdirSync(dir, { recursive: true });
     try {
-      this.chats = JSON.parse(readFileSync(join(dir, "index.json"), "utf8")) as ChatInfo[];
+      const list = JSON.parse(readFileSync(join(dir, "index.json"), "utf8")) as Partial<ChatInfo>[];
+      // an index written by Android (no pins) or by hand: the pinned ones first, the order kept otherwise
+      this.chats = list
+        .filter((c): c is ChatInfo => typeof c.id === "string")
+        .map((c) => ({
+          id: c.id,
+          title: String(c.title ?? ""),
+          updated: Number(c.updated) || 0,
+          pinned: c.pinned === true,
+        }))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned));
     } catch {
       /* no chats yet */
     }
@@ -113,15 +131,39 @@ export class History {
     }
   }
 
-  /** Saves the chat (once it has a request in it) and moves it to the top of the list. */
+  /** Saves the chat (once it has a request in it): a new one on top of the unpinned chats, one listed where it is. */
   save(chat: Chat) {
     if (!chat.messages.some((m) => m.role === "User")) return;
     this.#write(`${chat.id}.json`, JSON.stringify(chat));
-    this.chats = [
-      { id: chat.id, title: title(chat), updated: Date.now() },
-      ...this.chats.filter((c) => c.id !== chat.id),
-    ];
+    const at = this.chats.findIndex((c) => c.id === chat.id);
+    const info = {
+      id: chat.id,
+      title: title(chat),
+      updated: Date.now(),
+      pinned: at >= 0 && this.chats[at].pinned,
+    };
+    if (at >= 0) this.chats[at] = info;
+    else this.chats.splice(this.#pinnedCount(), 0, info);
     this.#write("index.json", JSON.stringify(this.chats));
+  }
+
+  /**
+   * Puts the chat in the Pinned group or the rest, before the chat `before` (null, or one in the other group:
+   * at the group's end). Dragging, Pin/Unpin and Alt+Up/Down all come down to this.
+   */
+  move(id: string, pinned: boolean, before: string | null) {
+    const chat = this.chats.find((c) => c.id === id);
+    if (!chat || before === id) return;
+    const rest = this.chats.filter((c) => c.id !== id);
+    let at = before ? rest.findIndex((c) => c.id === before) : -1;
+    if (at < 0 || rest[at].pinned !== pinned) at = pinned ? rest.filter((c) => c.pinned).length : rest.length;
+    rest.splice(at, 0, { ...chat, pinned });
+    this.chats = rest;
+    this.#write("index.json", JSON.stringify(this.chats));
+  }
+
+  #pinnedCount() {
+    return this.chats.filter((c) => c.pinned).length;
   }
 
   delete(id: string) {

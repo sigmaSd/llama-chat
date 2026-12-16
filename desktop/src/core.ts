@@ -497,6 +497,24 @@ export class Core {
     this.#asking.get(`${id}/${call}`)?.(yes);
   }
 
+  /** The user's name for the chat; the model's title never replaces it. */
+  renameChat(id: string, name: string) {
+    const clean = name.replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!clean) throw new UserError("Give the chat a name");
+    if (!this.history.chats.some((c) => c.id === id)) throw new UserError("That chat is gone");
+    const chat = this.#open(id);
+    chat.name = clean;
+    chat.named = true;
+    this.history.save(chat);
+    this.#notify({ what: "state" });
+  }
+
+  /** Pins, unpins or reorders a chat: into the Pinned group or the rest, before `before` (null: at its end). */
+  moveChat(id: string, pinned: boolean, before: string | null) {
+    this.history.move(id, pinned, before);
+    this.#notify({ what: "state" });
+  }
+
   deleteChat(id: string) {
     if (this.#running.has(id)) this.#deleted.add(id);
     this.stop(id);
@@ -663,7 +681,8 @@ export class Core {
       ))
         if (e.type === "text") reply += e.content ?? "";
       const name = cleanTitle(reply);
-      if (!name || !this.history.chats.some((c) => c.id === chat.id)) return;
+      // renamed by the user meanwhile: theirs stays
+      if (!name || chat.named || !this.history.chats.some((c) => c.id === chat.id)) return;
       chat.name = name;
       this.#keep(chat);
       this.#notify({ what: "state" });

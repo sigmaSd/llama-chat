@@ -63,6 +63,20 @@ test("core: a request gets its answer streamed, saved, and the chat a title from
   ]);
 });
 
+test("core: a chat renamed by the user keeps its name; the model's title doesn't replace it", async () => {
+  const c = await core("rename", ["Model", " title"], 30);
+  const { id } = c.send(null, "Hello there");
+  // renamed while the answer is still written, before the model names it
+  c.renameChat(id, "  My   greeting ");
+  await until(() => !c.chat(id).running);
+  await new Promise((r) => setTimeout(r, 300));
+  expect(c.history.chats[0].title).toBe("My greeting");
+  expect(c.chat(id)).toMatchObject({ name: "My greeting", named: true });
+  expect(() => c.renameChat(id, "   ")).toThrow("Give the chat a name");
+  c.moveChat(id, true, null);
+  expect(c.state().chats).toEqual([expect.objectContaining({ id, pinned: true })]);
+});
+
 test("core: the transcribe model is not offered for chat", async () => {
   const c = await core("models");
   expect(c.state().models.map((m) => m.id)).toEqual(["qwen", "gemma"]);

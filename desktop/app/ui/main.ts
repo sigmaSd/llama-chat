@@ -11,6 +11,7 @@ import { label as toolLabel } from "../../src/tool-labels.ts";
 import { AGENTS_SERVER } from "../../src/agents.ts";
 import { label, modelKey, OFF } from "../../src/picker.ts";
 import { Picker } from "./picker.ts";
+import { ChatList } from "./chat-list.ts";
 import { type Efforts, EffortMenu } from "./effort.ts";
 
 interface Model {
@@ -50,7 +51,7 @@ interface State {
   };
   models: Model[];
   modelsError: string | null;
-  chats: { id: string; title: string; updated: number }[];
+  chats: { id: string; title: string; updated: number; pinned: boolean }[];
   running: string[];
   /** The agents' gateway (src/agents.ts AgentsStatus); null in the browser mode. */
   agents: Agents | null;
@@ -212,6 +213,18 @@ const picked = () => {
 const picker = new Picker($<HTMLButtonElement>("model"), (m) =>
   post("settings", { model: m.id, server: m.server }).catch(fail),
 );
+// the side list: open, rename, pin, reorder, delete
+const chatList = new ChatList($("side"), {
+  open: (id) => setOpen(id),
+  rename: (id, name) => post("chat-rename", { chat: id, name }).catch(fail),
+  move: (id, pinned, before) => post("chat-move", { chat: id, pinned, before }).catch(fail),
+  delete: (c) => {
+    if (!confirm(`Delete “${c.title}”?`)) return;
+    post("chat-delete", { chat: c.id })
+      .then(() => openId === c.id && setOpen(null))
+      .catch(fail);
+  },
+});
 // the effort of the model picked, beside it (remembered per model by the core)
 const effortMenu = new EffortMenu($<HTMLButtonElement>("effort"), (effort) => {
   const m = picked();
@@ -270,32 +283,7 @@ function renderModels() {
 }
 
 function renderSide() {
-  const side = $("side");
-  if (!state) return;
-  if (!state.chats.length) {
-    side.replaceChildren(el("div", "side-empty", "Your chats will be listed here."));
-    return;
-  }
-  side.replaceChildren(
-    ...state.chats.map((c) => {
-      const b = el("button", `chat-item${c.id === openId ? " open" : ""}`);
-      const name = el("span");
-      name.textContent = c.title;
-      name.dir = "auto";
-      const del = el("button", "delete", icon("trash"));
-      del.title = "Delete this chat";
-      del.onclick = (e) => {
-        e.stopPropagation();
-        if (!confirm(`Delete “${c.title}”?`)) return;
-        post("chat-delete", { chat: c.id })
-          .then(() => openId === c.id && setOpen(null))
-          .catch(fail);
-      };
-      b.append(name, del);
-      b.onclick = () => setOpen(c.id);
-      return b;
-    }),
-  );
+  if (state) chatList.render(state.chats, openId);
 }
 
 const atBottom = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight < 40;

@@ -177,7 +177,8 @@ button.picker-button {
 }
 button.picker-button:focus-visible,
 button.effort-chip:focus-visible,
-#effort-menu button:focus-visible {
+#effort-menu button:focus-visible,
+#chat-menu button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -351,7 +352,8 @@ button.effort-chip {
   color: var(--accent);
   font-weight: 600;
 }
-#effort-menu {
+#effort-menu,
+#chat-menu {
   position: fixed;
   z-index: 20;
   min-width: 190px;
@@ -364,7 +366,8 @@ button.effort-chip {
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
   user-select: none;
 }
-#effort-menu button {
+#effort-menu button,
+#chat-menu button {
   border: none;
   background: transparent;
   border-radius: 6px;
@@ -373,7 +376,9 @@ button.effort-chip {
   text-align: start;
 }
 #effort-menu button:hover:not(:disabled),
-#effort-menu button:focus-visible {
+#effort-menu button:focus-visible,
+#chat-menu button:hover,
+#chat-menu button:focus-visible {
   background: var(--hover);
 }
 #effort-menu button:disabled {
@@ -398,12 +403,22 @@ button.effort-chip {
   color: var(--accent);
   font-weight: 600;
 }
-#effort-menu .hint {
+#effort-menu .hint,
+#chat-menu .hint {
   margin-inline-start: auto;
   padding-inline-start: 12px;
   font-size: 12px;
   font-weight: 400;
   color: var(--faint);
+}
+#chat-menu {
+  min-width: 160px;
+}
+#chat-menu button {
+  padding-inline-start: 10px;
+}
+#chat-menu button.danger {
+  color: var(--danger, #d03b3b);
 }
 .effort-note {
   padding: 6px 10px 4px;
@@ -463,35 +478,130 @@ aside {
   padding: 8px;
   user-select: none;
 }
+.side-heading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.side-heading:first-child {
+  padding-top: 2px;
+}
+.side-heading svg,
+.chat-item .pin-mark svg,
+.pin-zone svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
 .chat-item {
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
-  border: none;
-  background: transparent;
-  text-align: start;
   padding: 7px 10px;
   border-radius: 8px;
   gap: 6px;
+  cursor: default;
+  outline: none;
 }
-.chat-item span {
+.chat-item:hover {
+  background: var(--hover);
+}
+.chat-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.chat-item .title {
   flex: 1;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.chat-item .pin-mark {
+  display: flex;
+  color: var(--faint);
+}
 .chat-item.open {
   background: var(--accent-soft);
   color: var(--accent);
 }
+.chat-item.open .pin-mark {
+  color: var(--accent);
+}
 .chat-item .delete {
   visibility: hidden;
+  display: flex;
   padding: 2px;
   border: none;
   background: transparent;
 }
 .chat-item:hover .delete {
   visibility: visible;
+}
+.chat-item.editing .delete {
+  display: none;
+}
+.chat-rename {
+  flex: 1;
+  min-width: 0;
+  margin: -3px -6px;
+  padding: 2px 5px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  outline: none;
+  user-select: text;
+}
+.chat-item.dragged {
+  opacity: 0.4;
+}
+/* the drop line: a bar between two chats */
+.chat-item.drop-before::before,
+.chat-item.drop-after::after {
+  content: "";
+  position: absolute;
+  inset-inline: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.chat-item.drop-before::before {
+  top: -1px;
+}
+.chat-item.drop-after::after {
+  bottom: -1px;
+}
+.pin-zone {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 10px;
+  border: 1.5px dashed var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--faint);
+}
+#side.dragging .pin-zone {
+  display: flex;
+}
+.pin-zone.drop-in {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .side-empty {
   padding: 16px 10px;
