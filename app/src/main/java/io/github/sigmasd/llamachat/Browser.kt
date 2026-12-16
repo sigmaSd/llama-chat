@@ -153,7 +153,7 @@ object Browser {
         layout(0, 0, w, h)
     }
 
-    /** For the live view: the WebView, moved into the user's screen. */
+    /** For the live view: the WebView, moved into the user's screen ([context] is that screen's). */
     fun attach(context: Context): WebView {
         val v = view()
         (v.parent as? ViewGroup)?.removeView(v)
@@ -164,8 +164,10 @@ object Browser {
         return v
     }
 
-    fun detach() {
+    /** The live view of [context]'s screen closed: the page goes back off screen, unless another screen has it now. */
+    fun detach(context: Context) {
         val v = web ?: return
+        if (wrapper?.baseContext !== context) return
         (v.parent as? ViewGroup)?.removeView(v)
         wrapper?.baseContext = app
         v.offscreen()
@@ -302,7 +304,8 @@ return true})()"""
         val opened = !shown
         shown = true
         try {
-            withTimeoutOrNull(5_000) { while (!(v.isAttachedToWindow && window != null && v.width > 0)) delay(100) }
+            // In the live view's own window, not just any: the copy is taken from that window's surface.
+            withTimeoutOrNull(5_000) { while (!(v.isAttachedToWindow && v.rootView === window?.decorView && v.width > 0 && v.height > 0)) delay(100) }
                 ?: throw IllegalStateException("a screenshot needs the app on screen")
             delay(900) // the page's first frames
             // A window just shown may not have its surface yet ("Window doesn't have a backing surface!"): wait for it.

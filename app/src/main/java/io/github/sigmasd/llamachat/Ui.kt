@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.currentStateAsState
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -908,7 +909,10 @@ fun shortModel(id: String): String {
  */
 @Composable
 fun BrowserView() {
-    if (!Browser.shown) return
+    // Only on the screen in front: the app's other screens (a quick sheet left in the background) would open
+    // theirs too, unseen, and take the one WebView from the visible one, leaving it blank.
+    val state by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    if (!Browser.shown || !state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
     val context = LocalContext.current
     androidx.compose.ui.window.Dialog(
         onDismissRequest = { if (!Browser.back()) Browser.shown = false }, // back goes back a page first
@@ -916,11 +920,12 @@ fun BrowserView() {
     ) {
         val dialogView = androidx.compose.ui.platform.LocalView.current
         DisposableEffect(dialogView) {
-            Browser.window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            Browser.window = window
             // The keyboard shrinks the page instead of pushing the address bar off the top.
             @Suppress("DEPRECATION")
-            Browser.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            onDispose { Browser.window = null }
+            window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            onDispose { if (Browser.window === window) Browser.window = null }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column {
@@ -934,8 +939,8 @@ fun BrowserView() {
                     }
                 }
                 androidx.compose.ui.viewinterop.AndroidView(
-                    factory = { Browser.attach(it) },
-                    onRelease = { Browser.detach() },
+                    factory = { Browser.attach(context) },
+                    onRelease = { Browser.detach(context) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
