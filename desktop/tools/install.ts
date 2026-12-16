@@ -42,7 +42,7 @@ await copyFile(source, appImage);
 await chmod(appImage, 0o755);
 
 await mkdir(`${home}/.local/bin`, { recursive: true });
-await rm(bin).catch(() => {});
+await rm(bin).catch(() => {}); // the previous symlink, or the checkout's launcher (tools/install-dev.ts)
 await symlink(appImage, bin);
 
 await mkdir(iconDir, { recursive: true });

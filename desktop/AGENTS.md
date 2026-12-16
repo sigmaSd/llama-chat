@@ -16,6 +16,9 @@ share formats, not code: a chat file written by one is read by the other (src/hi
   `vp run dist` also builds the .rpm and .deb (shell/electron/builder.yml). Run the installed copy once on
   scratch data (`LLAMACHAT_USERDATA=<dir> llama-chat --dev --no-window`) after touching the build: the
   calculator's WebAssembly and pdf.js are bundled, and break only there.
+- The user's menu entry and `llama-chat` run this checkout (`vp run install-dev`, since 2026-12-16): the
+  launcher rebuilds when the sources (or acp-chat's) changed, so what they open is the code as it is now, on
+  their real data. `vp run install-app` puts the AppImage back.
 - The model's tools (src/tools.ts) keep the Android app's names and arguments; anything that reaches outside
   the app by itself (opening a link) waits for the user's Allow. read_page never reads this computer or the
   local network (src/web.ts checkUrl).

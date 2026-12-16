@@ -15,7 +15,8 @@
     "browser": "vp build && node tools/dev.ts",
     "dist": "node tools/dist-check.ts && vp build && vp pack && electron-builder --config shell/electron/builder.yml",
     "appimage": "vp build && vp pack && electron-builder --config shell/electron/builder.yml --linux AppImage",
-    "install-app": "vp run appimage && node tools/install.ts"
+    "install-app": "vp run appimage && node tools/install.ts",
+    "install-dev": "node tools/install-dev.ts"
   },
   "dependencies": {
     "@jitl/quickjs-singlefile-mjs-release-sync": "^0.32.0",
