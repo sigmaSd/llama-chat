@@ -65,6 +65,11 @@ async function start(tailnet: boolean, dir: string) {
       state: join(dir, "gateway.json"),
       tailnet,
       log,
+      // what /v1/models lists changed (an agent asked, its names learned): the window lists the models again
+      onModels: () => {
+        listed++;
+        tell();
+      },
     });
     state = "on";
   } catch (e) {
@@ -98,17 +103,12 @@ async function install() {
         tell();
       },
     });
-    // a gateway already running serves the agents whose adapters just came, once it has their models; the
-    // download is done meanwhile (Claude takes ~10 s to list its own)
-    const g = running;
-    if (g)
-      void g.setAgents(gatewayAgents()).then(
-        () => {
-          listed++;
-          tell();
-        },
-        (e: unknown) =>
-          log(`The new agents couldn't be listed: ${e instanceof Error ? e.message : String(e)}`),
+    // a gateway already running serves the agents whose adapters just came, once it has their models (onModels
+    // says when); the download is done meanwhile (Claude takes ~10 s to list its own)
+    void running
+      ?.setAgents(gatewayAgents())
+      .catch((e: unknown) =>
+        log(`The new agents couldn't be listed: ${e instanceof Error ? e.message : String(e)}`),
       );
   } catch (e) {
     error = `The adapters couldn't be downloaded: ${e instanceof Error ? e.message : String(e)}`;
