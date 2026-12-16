@@ -1,0 +1,1 @@
+Several servers in Settings, all their models in one picker ("Qwen · pc"). One Thinking button beside the model, offering only the levels the model has. Chats renamed, pinned and arranged by dragging in the drawer. Fixes: the model's browser could stay blank and its screenshots fail; Stop ends the model's tool calls; a deleted chat stays deleted.

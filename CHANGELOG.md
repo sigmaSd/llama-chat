@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.4
+
+- Several servers: Settings keeps a list (added by QR code or typed, each with its key), and the picker lists
+  every server's models with the server's name ("Qwen4-35B-A3B · pc"). A chat goes to its model's server; a
+  server that can't be reached leaves the others' models listed. An old single server reads as a list of one.
+- One Thinking button beside the model, offering only what the model really does: its levels, and Off only if
+  it can stop thinking. It shows a bulb, and the level once chosen ("X-high"); the model's name shortens to
+  make room. Models are named as the desktop app names them.
+- Chats renamed, pinned and arranged by dragging in the drawer, stored as the desktop app stores them.
+- Requests say which chat they belong to, so Claude Code, Codex and opencode through acp-chat's gateway keep one
+  session per chat.
+- Fixes: the model's browser could stay blank and its screenshots fail ("the page didn't come on screen") while
+  a quick sheet was left in the background; Stop ends the model's tool calls; a chat deleted while it answered
+  stays deleted; the tool calls end after 25 rounds; a chat's title comes from the model that answered.
+
 ## 0.4.3
 
 - Artifacts that wake by themselves: a page can ask once to run on a schedule (every Sunday at 01:00, say),
