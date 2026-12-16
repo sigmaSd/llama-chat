@@ -12,6 +12,7 @@ export interface Running {
   installing: boolean;
   progress: string | null;
   error: string | null;
+  listed: number;
 }
 
 export function agentsStatus(r: Running): AgentsStatus {
@@ -39,5 +40,6 @@ export function agentsStatus(r: Running): AgentsStatus {
       versions: Object.fromEntries(installed.flatMap((a) => (a.installed ? [[a.package, a.installed]] : []))),
     },
     error: r.error,
+    listed: r.listed,
   };
 }

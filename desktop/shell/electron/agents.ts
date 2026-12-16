@@ -36,6 +36,7 @@ export function agentsHost(dir: string): AgentsHost {
       installing: false,
       progress: null,
       error,
+      listed: 0,
     });
   let status = off();
   let next = 0;

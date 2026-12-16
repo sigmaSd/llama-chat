@@ -512,6 +512,7 @@ class FakeAgents implements AgentsHost {
     agents: [{ id: "claude", name: "Claude Code", ready: true, why: null }],
     adapters: { installed: true, installing: false, progress: null, versions: {} },
     error: null,
+    listed: 0,
   };
   #listeners: (() => void)[] = [];
   #port: number;
@@ -530,8 +531,10 @@ class FakeAgents implements AgentsHost {
     this.#set({ state: "off", port: null });
   }
   installs = 0;
+  /** As the shell's: a gateway running takes the new agents (setAgents), then says so. */
   async installAdapters() {
     this.installs++;
+    if (this.#status.state === "on") setTimeout(() => this.#set({ listed: this.#status.listed + 1 }), 50);
   }
   /** The adapters downloaded while the gateway runs: these agents become ready. */
   ready(ids: string[]) {
@@ -624,16 +627,20 @@ test("effort: picked per model, remembered, and sent with the request", async ()
   });
 });
 
-test("agents: the adapters downloaded while the gateway runs, it starts again (to serve Claude and Codex)", async () => {
-  fake = await fakeServer({ models: [{ id: "opencode/deepseek/chat" }] });
+test("agents: adapters downloaded while the gateway runs: its new agents are listed once it has them", async () => {
+  const options = { models: [{ id: "opencode/deepseek/chat" }] as { id: string }[] };
+  fake = await fakeServer(options);
   const agents = new FakeAgents(Number(new URL(fake.url).port));
   const c = new Core(scratch("agents-install"));
   c.shell = { agents };
   await c.init();
   await c.setAgents({ on: true });
-  expect(agents.started).toHaveLength(1);
+  await until(() => c.models.length === 1);
+  options.models = [{ id: "claude/sonnet" }, { id: "opencode/deepseek/chat" }];
   await c.installAdapters();
   expect(agents.installs).toBe(1);
-  expect(agents.started).toHaveLength(2);
-  expect(agents.status().state).toBe("on");
+  // not started again: the running gateway took them
+  expect(agents.started).toHaveLength(1);
+  await until(() => c.models.length === 2);
+  expect(c.models.map((m) => m.id)).toEqual(["claude/sonnet", "opencode/deepseek/chat"]);
 });

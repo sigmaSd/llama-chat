@@ -214,6 +214,7 @@ export class Core {
         now.state === "on" ? now.port : null,
         now.adapters.installed,
         now.agents.filter((a) => a.ready).map((a) => a.id),
+        now.listed,
       ]);
       if (key !== seen) {
         seen = key;
@@ -259,15 +260,14 @@ export class Core {
   }
 
   /**
-   * Downloads the agents' adapters, then starts the gateway again if it's on: one started before them serves
-   * only the agents that need none (opencode), so Claude and Codex would be missing from the picker until
-   * Llama Chat was restarted.
+   * Downloads the agents' adapters, then starts the gateway if it's on and not running (it failed without them).
+   * One already running takes the new agents itself (the shell's setAgents), and says so in its status' `listed`.
    */
   async installAdapters() {
     const host = this.shell.agents;
     if (!host) throw new UserError("The agents run only in the desktop app");
     await host.installAdapters();
-    if (this.settings.agents) {
+    if (this.settings.agents && host.status().state !== "on") {
       await host.stop();
       await this.#startAgents();
     }
@@ -413,7 +413,8 @@ export class Core {
     const listing = ++this.#listing;
     const servers = this.#servers();
     const lists = await Promise.allSettled(
-      servers.map((s) => this.#gateway.models(s, AbortSignal.timeout(15_000))),
+      // (the agents' gateway, on its first start, waits up to 15 s for the agents to list their models)
+      servers.map((s) => this.#gateway.models(s, AbortSignal.timeout(20_000))),
     );
     if (listing !== this.#listing) return;
     const errors: string[] = [];

@@ -29,6 +29,11 @@ export interface AgentsStatus {
   };
   /** What went wrong last (starting, the download), or null. */
   error: string | null;
+  /**
+   * Goes up each time the running gateway's agents change (adapters downloaded while it runs: it asks the new
+   * agents for their models, ~10 s for Claude): the core lists the models again.
+   */
+  listed: number;
 }
 
 /** The shell's side: starts and stops the gateway's process, and downloads the adapters. */

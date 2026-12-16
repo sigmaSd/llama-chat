@@ -23,6 +23,8 @@ let state: AgentsStatus["state"] = "off";
 let installing = false;
 let progress: string | null = null;
 let error: string | null = null;
+/** Each time the running gateway's agents changed (AgentsStatus.listed). */
+let listed = 0;
 
 const say = (m: FromHost) => port.postMessage(m);
 const log = (line: string) => say({ type: "log", line });
@@ -36,6 +38,7 @@ function status(): AgentsStatus {
     installing,
     progress,
     error: error ?? tailnet?.error ?? null,
+    listed,
   });
 }
 
@@ -95,6 +98,18 @@ async function install() {
         tell();
       },
     });
+    // a gateway already running serves the agents whose adapters just came, once it has their models; the
+    // download is done meanwhile (Claude takes ~10 s to list its own)
+    const g = running;
+    if (g)
+      void g.setAgents(gatewayAgents()).then(
+        () => {
+          listed++;
+          tell();
+        },
+        (e: unknown) =>
+          log(`The new agents couldn't be listed: ${e instanceof Error ? e.message : String(e)}`),
+      );
   } catch (e) {
     error = `The adapters couldn't be downloaded: ${e instanceof Error ? e.message : String(e)}`;
     throw e;
