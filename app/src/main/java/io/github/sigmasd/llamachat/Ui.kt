@@ -371,7 +371,8 @@ fun Composer(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = tools)
+            // No scrolling: what's here fits, the model's name giving way first, so nothing hides past the edge.
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = tools)
             // The mic, when something can write speech down: the server's speech model, or the phone's own.
             val canListen = Prefs.current.voice == "phone" || !Models.loaded || Models.transcriber != null
             if (voice.transcribing) {
@@ -760,12 +761,13 @@ fun ServerDot() {
  * model by its name), and beside it the Thinking chip, when the model has a choice.
  */
 @Composable
-fun ModelChip() {
+fun RowScope.ModelChip() {
     val s by Prefs.state.collectAsState()
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val picked = Models.picked(s)
-    Box {
+    // the one that gives way when the row is narrow (a phone upright): its name shortens, the Thinking chip stays whole
+    Box(Modifier.weight(1f, fill = false)) {
         Row(
             Modifier
                 .clip(RoundedCornerShape(18.dp))
@@ -787,7 +789,8 @@ fun ModelChip() {
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 180.dp),
+                // never less than a few letters of the name ("Qwen4-…"), however long the Thinking chip
+                modifier = Modifier.weight(1f, fill = false).widthIn(min = 56.dp, max = 180.dp),
             )
             Ic(R.drawable.ic_expand, null, Modifier.size(18.dp), colors.outline)
         }
@@ -840,7 +843,7 @@ fun ModelChip() {
 }
 
 /**
- * How the picked model thinks, the app's one thinking control: a chip ("Thinking High", "Thinking Off") opening a
+ * How the picked model thinks, the app's one thinking control: a chip (a bulb, then "High" or "Off" once chosen) opening a
  * short menu of only what that model really does ([Thinking.choices]), remembered per model. None when it has no
  * choice (most agents can't stop thinking and list no levels; many models don't think).
  */
@@ -859,23 +862,25 @@ private fun ThinkingChip(s: Settings, m: Model?) {
                 .clip(RoundedCornerShape(18.dp))
                 .clickable { open = true }
                 .semantics { contentDescription = "Thinking: ${Thinking.name(current, onOff)}. Whether and how hard the model thinks before it answers" }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Thinking ", style = MaterialTheme.typography.labelLarge, color = colors.outline, maxLines = 1)
-            Text(
-                Thinking.name(current, onOff),
-                style = MaterialTheme.typography.labelLarge,
-                color = when (current) {
-                    "" -> colors.onSurfaceVariant
-                    "off" -> colors.outline
-                    else -> colors.primary
-                },
-                maxLines = 1,
-            )
-            Ic(R.drawable.ic_expand, null, Modifier.size(18.dp), colors.outline)
+            // small enough to fit beside the model on a phone upright: a bulb, and the level once one is chosen
+            val asModelLikes = current == "" && !onOff
+            val tint = if (asModelLikes || current == "off") colors.outline else colors.primary
+            Ic(R.drawable.ic_thinking, null, Modifier.size(18.dp), tint)
+            if (!asModelLikes) {
+                Text(
+                    Thinking.shortName(current, onOff),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tint,
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text("Thinking", style = MaterialTheme.typography.labelLarge, color = colors.primary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             offered.forEach { c ->
                 DropdownMenuItem(
                     text = { Text(Thinking.name(c, onOff)) },

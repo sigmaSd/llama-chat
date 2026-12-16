@@ -69,6 +69,11 @@ object Thinking {
         else -> EFFORT_NAMES[choice] ?: choice.replaceFirstChar { it.uppercase() }
     }
 
+    /** [name], short enough for the chip beside the model on a phone upright ("X-high", "Med"). */
+    fun shortName(choice: String, onOff: Boolean = false): String = SHORT_NAMES[choice] ?: name(choice, onOff)
+
+    private val SHORT_NAMES = mapOf("minimal" to "Min", "medium" to "Med", "xhigh" to "X-high")
+
     private val EFFORT_NAMES = mapOf(
         "minimal" to "Minimal",
         "low" to "Low",
