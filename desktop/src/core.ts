@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { AGENTS_SERVER, type AgentsHost, agentsUrl } from "./agents.ts";
 import { type Attached, isEmpty, nothing, request as withAttached } from "./attach.ts";
 import { type ApiMessage, Gateway, GatewayError, type Model } from "./gateway.ts";
+import { cloudOf } from "./cloud.ts";
 import { choiceFor, requestFor } from "./thinking.ts";
 import { type Chat, type ChatInfo, History, message, type Message, type ToolCallRecord } from "./history.ts";
 import {
@@ -285,7 +286,8 @@ export class Core {
     return {
       version: this.appVersion,
       settings: { ...this.settings, servers },
-      models: this.models.filter((m) => m.kind !== "transcribe"),
+      // each with whose cloud it runs in ("" on the user's own computers)
+      models: this.models.filter((m) => m.kind !== "transcribe").map((m) => ({ ...m, cloud: cloudOf(m) })),
       modelsError: this.modelsError,
       chats: this.history.chats satisfies ChatInfo[],
       running: [...this.#running.keys()],
@@ -513,15 +515,18 @@ export class Core {
     try {
       picked = await this.#model();
       const { model, server } = picked;
+      const listed = this.models.find((m) => m.id === model && m.server === server.baseUrl);
+      const cloud = Boolean(cloudOf(listed ?? { id: model, server: server.baseUrl }));
+      answer.model = model;
+      answer.cloud = cloud;
       if (server.name === AGENTS_SERVER && !this.settings.servers.includes(server))
         this.#onAgents.add(chat.id);
       if (!this.models.find((m) => m.id === model && m.server === server.baseUrl)?.ready)
         this.#status.set(chat.id, "Starting the model (the first answer can take a while)…");
       this.#notify({ what: "chat", id: chat.id });
-      const listed = this.models.find((m) => m.id === model && m.server === server.baseUrl) ?? { id: model };
       const { thinking, effort } = requestFor(
-        listed,
-        choiceFor(listed, this.settings.efforts[model], this.settings.thinking),
+        listed ?? { id: model },
+        choiceFor(listed ?? { id: model }, this.settings.efforts[model], this.settings.thinking),
       );
       for (let round = 0; round < MAX_ROUNDS; round++) {
         const last = round === MAX_ROUNDS - 1;
@@ -532,7 +537,7 @@ export class Core {
                 auto: true,
               }),
             );
-          answer = message("Assistant");
+          answer = message("Assistant", "", { model, cloud });
           chat.messages.push(answer);
           this.#keep(chat);
         }

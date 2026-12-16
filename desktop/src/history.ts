@@ -37,6 +37,9 @@ export interface Message {
   /** Sent by the app, not typed: not shown. */
   auto: boolean;
   toolCalls: ToolCallRecord[];
+  /** An answer: the model that wrote it, and whether it ran in someone's cloud (src/cloud.ts); unknown in older chats. */
+  model?: string;
+  cloud?: boolean;
 }
 
 export interface Chat {

@@ -25,6 +25,8 @@ interface Model {
   /** Who serves it ("llamatop"…), the efforts it takes, and acp-chat's agents' details (src/gateway.ts Model). */
   owner: string;
   efforts: string[];
+  /** Whose cloud it runs in ("Anthropic", a hosted API's host); "" on the user's own computers. */
+  cloud: string;
   /** Its template reads enable_thinking: its thinking can be turned off. */
   thinkingSwitch: boolean;
   title: string;
@@ -77,6 +79,8 @@ interface Message {
   images: string[];
   auto: boolean;
   toolCalls: ToolCall[];
+  /** An answer from a model in someone's cloud (unknown in older chats). */
+  cloud?: boolean;
 }
 interface ToolCall {
   id: string;
@@ -103,6 +107,7 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  cloud: '<path d="M17.5 19H7a5 5 0 1 1 .9-9.9A6 6 0 0 1 19.4 11 4 4 0 0 1 17.5 19z"/>',
   clip: '<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/>',
 };
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
@@ -402,7 +407,51 @@ function renderMessages() {
 
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** Chats whose warning was put away, with the model it was about (chat id → model key). */
+const cloudSeen = new Map<string, string>();
+
+/**
+ * Over the box, before a chat that stayed on the user's own computers goes to a model in someone's cloud: what
+ * sending will share, and a new chat instead. Not a question: Enter still sends.
+ */
+function renderCloudNote() {
+  const note = $("cloud-note");
+  const m = picked();
+  const answers = chat?.messages.filter((x) => x.role === "Assistant" && x.cloud !== undefined) ?? [];
+  const key = m ? modelKey(m.server, m.id) : "";
+  const show =
+    Boolean(chat && m?.cloud && answers.length && answers.every((a) => !a.cloud)) &&
+    !chat!.running &&
+    cloudSeen.get(chat!.id) !== key;
+  note.hidden = !show;
+  if (!show || !m || !state || !chat) return;
+  const id = chat.id;
+  const name = label(m, state.models, AGENTS_SERVER).name;
+  note.replaceChildren();
+  note.insertAdjacentHTML("beforeend", icon("cloud"));
+  const text = el("span", "text");
+  text.append(
+    "This chat has stayed on your computers. ",
+    Object.assign(document.createElement("b"), { textContent: name }),
+    ` runs on ${m.cloud}'s servers: sending shares the whole chat with them, attachments included.`,
+  );
+  const fresh = el("button", "", "New chat instead");
+  fresh.type = "button";
+  fresh.title = "Start a new chat with this model; what you typed stays";
+  fresh.onclick = () => setOpen(null);
+  const ok = el("button", "icon-button", icon("close"));
+  ok.type = "button";
+  ok.title = "Got it";
+  ok.setAttribute("aria-label", "Dismiss");
+  ok.onclick = () => {
+    cloudSeen.set(id, key);
+    renderCloudNote();
+  };
+  note.append(text, fresh, ok);
+}
+
 function renderComposer() {
+  renderCloudNote();
   const running = Boolean(chat?.running);
   const send = $("send");
   send.innerHTML = running ? icon("stop") : icon("send");

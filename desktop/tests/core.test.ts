@@ -47,6 +47,8 @@ test("core: a request gets its answer streamed, saved, and the chat a title from
     /^\[\w{3} \d{1,2} \w{3} \d{4}, \d\d:\d\d\]\nWhen is fajr in Tunis\?$/,
   );
   expect(chat.messages[1].stats).toEqual([42.5, 10, 20, 3]);
+  // the answer says which model wrote it, and that it stayed on this computer
+  expect(chat.messages[1]).toMatchObject({ model: "gemma", cloud: false });
   // the first ready chat model was taken, and remembered
   expect(c.settings.model).toBe("gemma");
   // on disk, as the Android app writes it

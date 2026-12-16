@@ -745,6 +745,30 @@ details.reasoning .text {
   font-size: 12px;
 }
 
+/* Before a local chat goes to a cloud model (main.ts renderCloudNote). */
+#cloud-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 max(20px, calc((100% - 780px) / 2)) 8px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+#cloud-note > svg {
+  color: var(--accent);
+}
+#cloud-note .text {
+  flex: 1;
+}
+#cloud-note button:not(.icon-button) {
+  flex: none;
+  padding: 4px 10px;
+  font-size: 13px;
+}
 #composer {
   flex: none;
   margin: 0 max(20px, calc((100% - 780px) / 2)) 16px;
