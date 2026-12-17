@@ -1,0 +1,1 @@
+Use several chats at once: a chat you leave while it answers keeps going, with a spinner by it in the menu. When other chats answer on the same server, the chat says so, since a local model then answers each more slowly. The menu's links are one row of icons, leaving the room to your chats.

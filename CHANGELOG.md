@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.6
+
+- Several chats at once: opening another chat no longer stops the one answering. It goes on (its title is
+  still asked for) and closes once done; opened again meanwhile, it's the same chat, not a copy from its file.
+  The drawer shows a spinner by each chat still answering, the menu button a dot when one other than the open
+  chat is.
+- When other chats answer on the same server, the chat says so above the box: a local model shares one
+  computer, so each answer is slower until the others finish. Agents through acp-chat aren't counted.
+- The drawer's five links (Reminders, Artifacts, Skills, Files, Settings) are one row of icons with their
+  names, so the chats get the drawer's height.
+- Llama Chat Dev (debug builds) has a hollow bubble icon, unlike the release one even with themed icons.
+- Store description: where to download the desktop app.
+
 ## 0.4.5
 
 - Artifacts from any chat: an `artifacts` tool lists the user's artifacts and opens one to change it (the
