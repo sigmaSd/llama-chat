@@ -1,6 +1,6 @@
 {
   "name": "llama-chat-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Llama Chat on the desktop: chat with your own AI models, on any OpenAI-compatible server",
   "homepage": "https://sigmasd.github.io/llama-chat/",
@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@jitl/quickjs-singlefile-mjs-release-sync": "^0.32.0",
-    "@sigmasd/acp-chat": "0.7.0",
+    "@sigmasd/acp-chat": "0.7.3",
     "electron-updater": "6.8.11",
     "markdown-it": "^15.0.3",
     "pdfjs-dist": "^6.5.438",
