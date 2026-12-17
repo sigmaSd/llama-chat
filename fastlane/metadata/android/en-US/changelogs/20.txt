@@ -1,0 +1,1 @@
+Share an artifact as a .zip from its menu: you choose its files, and your data stays behind. Share the .zip into a chat on another phone and say "install it", or have it update one you already have, keeping its data and home-screen icon.

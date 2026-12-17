@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.7
+
+- Share an artifact: Share in its menu on the Artifacts screen sends it as a .zip, to share into Llama Chat on
+  another phone or to keep. It lists its files to choose from. The ones its page wrote (your data, a water
+  tracker's history) start unticked, and what it keeps elsewhere never goes: its own storage, reminders, wake
+  and the tools it may use.
+- Share that .zip into a chat and say "install it": the model saves it with the same name, icon and color. If
+  you already have one by that name, it asks whether this updates yours, as a new version that keeps its data,
+  home-screen icon, wake and reminders, or goes beside it.
+- `save_artifact` can update one of your artifacts from another folder, and an artifact named by several is
+  asked for by its id instead of the first one being picked.
+
 ## 0.4.6
 
 - Several chats at once: opening another chat no longer stops the one answering. It goes on (its title is

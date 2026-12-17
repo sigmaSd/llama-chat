@@ -57,7 +57,8 @@ Each server's models show up in the same picker, so one chat can use Claude and 
   small app) that it opens on your screen.
 - **Artifacts**: a small app the model made can be kept. It opens full screen, can go on your home screen,
   keeps its data, can ask your model things, and can use its tools (reminders, notifications, the calendar…).
-  It can also wake by itself on a schedule to plan its own reminders, like prayer times for the week ahead.
+  It can also wake by itself on a schedule to plan its own reminders, like prayer times for the week ahead,
+  and be shared as a .zip that Llama Chat on another phone installs.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
 - **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you
