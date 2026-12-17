@@ -1,0 +1,1 @@
+Backup and restore in Settings: everything you made in one file (artifacts and their data, chats, files, skills, reminders, settings; no passwords), saved where you choose or every week into a folder. Restore replaces or adds what's missing.

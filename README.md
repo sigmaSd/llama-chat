@@ -61,6 +61,7 @@ Each server's models show up in the same picker, so one chat can use Claude and 
   and be shared as a .zip that Llama Chat on another phone installs.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
+- **Backup**: everything you made in one file, now or every week, restored on a new phone.
 - **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you
   type `/` and pick it. Export a skill as a .zip to move it to another phone or share it.
 

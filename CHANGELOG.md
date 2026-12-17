@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.9
+
+- Backup and restore, in Settings → Backup. Back up now saves everything you made in one .zip, wherever you
+  choose: artifacts and what they saved, chats, files, skills, reminders, scheduled tasks and settings. Server
+  keys and the email password stay out: you enter them again after a restore. The file isn't encrypted.
+- Back up every week: into a folder you choose, about once a week, keeping the last 4.
+- Restore… shows what a backup holds, then Replace (this phone ends up like the backup) or Add missing (what's
+  here stays, what's only in the backup is added). Llama Chat restarts and sets its reminders again. An empty
+  first chat offers "Restore from a backup", for a new phone.
+- A reinstall with "Keep app data" now gets its settings back too, without their secrets: Android deletes the
+  key that encrypted them when the app is uninstalled. Xiaomi's own uninstall dialog doesn't offer to keep the
+  data; Android's does.
+
 ## 0.4.8
 
 - Uninstalling Llama Chat asks whether to keep its data. Kept, a reinstall brings back your artifacts, chats,
