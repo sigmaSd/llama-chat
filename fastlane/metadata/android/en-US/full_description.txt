@@ -4,7 +4,7 @@
 
 <ul>
 <li><b>Local models</b>: install <a href="https://github.com/sigmaSd/llamatop">llamatop</a> (Linux) on the PC, turn on Settings → Gateway → Reachable from your tailnet, and scan its two QR codes (the address and the key) in Llama Chat's Settings. It also writes down your speech on the PC, with Cohere Transcribe running locally.</li>
-<li><b>Claude Code, Codex or opencode</b>, on your own subscription: install one on the PC and sign in, then turn on Settings → Agents and "Share them with my devices on my tailnet" in the Llama Chat desktop app, and add the server http://&lt;your PC's name&gt;:9932/v1 on the phone. While the agent works, the chat shows what it's doing.</li>
+<li><b>Claude Code, Codex or opencode</b>, on your own subscription: install one on the PC and sign in, then turn on Settings → Agents and "Share them with my devices on my tailnet" in the Llama Chat desktop app (Linux, Windows and macOS: https://github.com/sigmaSd/llama-chat/releases?q=desktop), and add the server http://&lt;your PC's name&gt;:9932/v1 on the phone. While the agent works, the chat shows what it's doing.</li>
 <li><b>Any other server</b>: type its address and key.</li>
 </ul>
 
