@@ -174,14 +174,24 @@ object Files {
             val entries = unzip(bytes)
             // A zip of one folder (tea-timer/SKILL.md, as Export makes) unpacks its contents, not a folder in a folder.
             val top = entries.keys.map { it.substringBefore('/', "") }.distinct().singleOrNull()?.takeIf { it.isNotEmpty() }
-            val paths = entries.map { (p, b) ->
+            var shared: JSONObject? = null
+            val paths = entries.mapNotNull { (p, b) ->
                 val rel = clean(if (top != null) p.removePrefix("$top/") else p)
+                // An artifact shared from Llama Chat: what it says goes to the model, not into the files.
+                if (rel == Artifacts.SHARED_INFO) {
+                    shared = runCatching { JSONObject(b.decodeToString()) }.getOrNull()
+                    return@mapNotNull null
+                }
                 val out = file("$folder/$rel")
                 out.parentFile?.mkdirs()
                 out.writeBytes(b)
                 "$folder/$rel"
             }
-            "saved as $saved and unpacked: " + paths.take(40).joinToString(", ") + if (paths.size > 40) ", …" else ""
+            "saved as $saved and unpacked: " + paths.take(40).joinToString(", ") + (if (paths.size > 40) ", …" else "") +
+                (shared?.let { s ->
+                    val same = Artifacts.list.filter { it.name.equals(s.optString("name").trim(), true) }.map { it.id }
+                    "\n" + sharedArtifactNote(folder, s, same)
+                } ?: "")
         } catch (e: Exception) {
             "saved as $saved (couldn't unpack it: ${e.message})"
         }
@@ -374,7 +384,11 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
         fun read(path: String): String? = guard { text(path) }
 
         @JavascriptInterface
-        fun write(path: String, text: String): Boolean = guard { Files.write(path, text); true } ?: false
+        fun write(path: String, text: String): Boolean = guard {
+            Files.write(path, text)
+            page?.let { Artifacts.wrote(it, path) }
+            true
+        } ?: false
 
         @JavascriptInterface
         fun list(): String = guard { JSONArray(all().map { JSONObject().put("path", it.path).put("size", it.size).put("updated", it.updated) }).toString() } ?: "[]"
@@ -585,3 +599,20 @@ private const val MAX_PAGE_REMINDERS = 300
 
 /** What a page's `llamachat.ask` gets as instructions when it gives none. */
 private const val ASK_SYSTEM = "You answer requests from a small app on the user's phone. Reply with exactly what the request asks for, with no introduction or comments."
+
+/** What the model is told of an artifact shared from Llama Chat, unpacked in [folder]: how to install it. */
+fun sharedArtifactNote(folder: String, info: JSONObject, sameName: List<String> = emptyList()): String {
+    val name = info.optString("name").take(40)
+    val icon = info.optString("icon").take(16)
+    val page = folder.trimEnd('/') + "/" + info.optString("page").ifBlank { "index.html" }.trimStart('/')
+    val color = info.optString("color").takeIf { Regex("#[0-9a-fA-F]{6}").matches(it) }
+    return "It's an artifact shared from Llama Chat, “$name” $icon. To install it when the user asks, save it with save_artifact: " +
+        "page $page, name “$name”, icon $icon" + (color?.let { ", color $it" } ?: "") + ". Don't change it first unless they ask." +
+        when (sameName.size) {
+            0 -> ""
+            1 -> " The user already has an artifact called “$name” (id ${sameName[0]}): ask whether this updates it (save_artifact with update ${sameName[0]}: " +
+                "a new version, keeping its data and home-screen icon) or is added beside it."
+            else -> " The user already has artifacts called “$name” (ids ${sameName.joinToString()}): ask whether this updates one of them " +
+                "(save_artifact with update and its id) or is added beside them."
+        }
+}

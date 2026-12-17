@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +59,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
     var deleting by remember { mutableStateOf<Artifact?>(null) }
     var allowedOf by remember { mutableStateOf<String?>(null) }
     var runsOf by remember { mutableStateOf<String?>(null) }
+    var sharing by remember { mutableStateOf<String?>(null) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -106,6 +108,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                                 pin(a)
                             })
                             DropdownMenuItem(text = { Text("Change with Llama Chat") }, onClick = { menu = false; change(a) })
+                            DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; sharing = a.id })
                             DropdownMenuItem(
                                 text = { Text("Full screen") },
                                 trailingIcon = { Checkbox(checked = a.fullScreen, onCheckedChange = null) },
@@ -149,6 +152,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
         }
     }
     runsOf?.let(Artifacts::get)?.let { a -> Runs(a) { runsOf = null } }
+    sharing?.let(Artifacts::get)?.let { a -> Share(a) { sharing = null } }
     allowedOf?.let(Artifacts::get)?.let { a ->
         AlertDialog(
             onDismissRequest = { allowedOf = null },
@@ -179,6 +183,55 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
 }
 
 /** The example that comes with the app, to add: an artifact that asks the model. */
+/**
+ * Shares an artifact as a .zip: its files, each ticked or not. What its page wrote is unticked at first,
+ * since it's the user's own (a water tracker's history), and what it keeps elsewhere never goes.
+ */
+@Composable
+private fun Share(a: Artifact, close: () -> Unit) {
+    val context = LocalContext.current
+    val files = remember(a.id, a.version) { Artifacts.shareFiles(a) }
+    var chosen by remember(a.id, a.version) { mutableStateOf(files.filter { !it.second }.map { it.first }.toSet()) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Share “${a.name}”") },
+        text = {
+            Column {
+                Text(
+                    "Sends it as a .zip, to share into Llama Chat on another phone and install it there, or to keep. " +
+                        "What it keeps in its own storage, its reminders and its wake stay here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Column(Modifier.padding(top = 8.dp).heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                    files.forEach { (path, data) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { chosen = if (path in chosen) chosen - path else chosen + path },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = path in chosen, onCheckedChange = null, Modifier.padding(8.dp))
+                            Column {
+                                Text(path, style = MaterialTheme.typography.bodyMedium)
+                                if (data) Text("Your data: it wrote this", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = a.entry in chosen,
+                onClick = {
+                    runCatching { Artifacts.share(context, a, chosen) }
+                        .onFailure { Toast.makeText(context, "Couldn't share it: ${it.message}", Toast.LENGTH_LONG).show() }
+                    close()
+                },
+            ) { Text("Share") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
+}
+
 /** The page's last runs on its schedule: when, how long, and what it did (or why it failed). */
 @Composable
 private fun Runs(a: Artifact, close: () -> Unit) {

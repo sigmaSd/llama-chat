@@ -48,6 +48,8 @@ data class Artifact(
     val fullScreen: Boolean = false,
     /** Its page's last runs on its schedule ([PageRuns]), newest first. */
     val runs: List<PageRun> = emptyList(),
+    /** Files in its folder its page wrote (llamachat.write), by path inside the folder: the user's data, left out when it's shared. */
+    val data: Set<String> = emptySet(),
 )
 
 object Artifacts {
@@ -87,6 +89,7 @@ object Artifacts {
                 j.optJSONArray("runs")?.let { l ->
                     (0 until l.length()).map { k -> l.getJSONObject(k).let { r -> PageRun(r.getLong("at"), r.optLong("ms"), r.optBoolean("ok"), r.optString("text")) } }
                 } ?: emptyList(),
+                j.optJSONArray("data")?.let { l -> (0 until l.length()).map(l::getString).toSet() } ?: emptySet(),
             )
         }
     }
@@ -98,7 +101,8 @@ object Artifacts {
                 JSONObject().put("id", it.id).put("name", it.name).put("icon", it.icon).put("color", it.color).put("source", it.source)
                     .put("entry", it.entry).put("version", it.version).put("latest", it.latest).put("updated", it.updated)
                     .put("allowed", JSONArray(it.allowed.sorted())).put("fullScreen", it.fullScreen)
-                    .put("runs", JSONArray(it.runs.map { r -> JSONObject().put("at", r.at).put("ms", r.ms).put("ok", r.ok).put("text", r.text) })),
+                    .put("runs", JSONArray(it.runs.map { r -> JSONObject().put("at", r.at).put("ms", r.ms).put("ok", r.ok).put("text", r.text) }))
+                    .put("data", JSONArray(it.data.sorted())),
             )
         }
         val tmp = File(root, "index.json.tmp")
@@ -120,20 +124,44 @@ object Artifacts {
     fun versions(a: Artifact): List<Int> =
         File(root, a.id).listFiles()?.mapNotNull { it.name.toIntOrNull() }?.sortedDescending().orEmpty()
 
+    /** The one artifact called [wanted] (its id, its name, or part of it), or an error that says which there are. */
+    fun find(wanted: String): Artifact {
+        val w = wanted.trim()
+        if (w.isEmpty()) throw IllegalStateException("give the artifact's name, as list gives it")
+        list.firstOrNull { it.id == w }?.let { return it }
+        val named = list.filter { it.name.equals(w, true) }.ifEmpty { list.filter { it.name.contains(w, true) || w.contains(it.name, true) } }
+        return named.singleOrNull() ?: throw IllegalStateException(
+            if (named.size > 1) "several artifacts are called “$w”: give one's id (" + named.joinToString { "${it.id}, saved ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date(it.updated))}" } + ")"
+            else "no artifact is called “$w”: the user's are " + list.joinToString { "“${it.name}”" }.ifEmpty { "none" },
+        )
+    }
+
     /**
      * Saves [page]'s folder as it is now: a new artifact, or the next version of the one saved from that
-     * folder. Returns it, and whether it's new. The copying is done off the main thread, the list on it.
+     * folder, or with [update] (its name or id) the next version of that one, from wherever the page is (one
+     * shared into a chat, say). Returns it, and whether it's new. The copying is done off the main thread, the list on it.
      */
-    suspend fun save(page: String, name: String, icon: String, color: String?): Pair<Artifact, Boolean> = withContext(Dispatchers.Main) {
+    suspend fun save(page: String, name: String, icon: String, color: String?, update: String? = null): Pair<Artifact, Boolean> = withContext(Dispatchers.Main) {
         val p = Files.clean(page)
         if (!p.endsWith(".html", true) && !p.endsWith(".htm", true)) throw IllegalStateException("give the HTML page that opens first, like tasbih/index.html")
         if (!Files.exists(p)) throw IllegalStateException("there is no file “$p”: write it first")
-        val (source, entry) = sourceOf(p)
-        val from = Files.local(source)
-        val old = list.firstOrNull { it.source == source }
+        val (pageSource, entry) = sourceOf(p)
+        val from = Files.local(pageSource)
+        val old = update?.takeIf { it.isNotBlank() }?.let(::find) ?: list.firstOrNull { it.source == pageSource }
+        // An update keeps the folder where its changes are made, and gets the new files there too (data its page
+        // wrote there stays), so a later change starts from this version. A lone page can't hold a folder: it moves.
+        val source = if (old != null && old.source != pageSource && old.source != old.entry) old.source else pageSource
         val id = old?.id ?: java.util.UUID.randomUUID().toString().replace("-", "").take(10)
         val version = (old?.latest ?: 0) + 1
-        withContext(Dispatchers.IO) { copy(from, source, id, version) }
+        withContext(Dispatchers.IO) {
+            copy(from, pageSource, id, version)
+            if (source != pageSource) {
+                val to = Files.local(source)
+                if (from.isDirectory) from.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { it.copyTo(File(to, it.relativeTo(from).path), overwrite = true) }
+                else from.copyTo(File(to, from.name), overwrite = true)
+            }
+        }
+        if (source != pageSource) Files.refresh()
         val a = Artifact(
             id, name.trim().ifBlank { old?.name ?: source.substringAfterLast('/').substringBeforeLast('.') }.take(40),
             icon.trim().ifBlank { old?.icon ?: "" }.take(16),
@@ -142,6 +170,7 @@ object Artifacts {
             old?.allowed ?: emptySet(), // like an app's permissions after an update
             old?.fullScreen ?: false,
             old?.runs ?: emptyList(),
+            old?.data ?: emptySet(),
         )
         list.removeAll { it.id == id }
         list.add(0, a)
@@ -203,6 +232,49 @@ object Artifacts {
         val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
         list[i] = list[i].copy(fullScreen = on)
         store()
+    }
+
+    /** Its page wrote [path] (llamachat.write): if that's in its folder, it's the user's data from now on. Called off the main thread. */
+    fun wrote(id: String, path: String) {
+        val a = get(id) ?: return
+        if (a.source == a.entry) return
+        val rel = Files.clean(path).takeIf { it.startsWith(a.source + "/") }?.removePrefix(a.source + "/") ?: return
+        if (rel in a.data) return
+        Handler(Looper.getMainLooper()).post {
+            val i = list.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return@post
+            list[i] = list[i].copy(data = list[i].data + rel)
+            store()
+        }
+    }
+
+    /** The files of the version in use, by path inside its folder, and whether each is data its page wrote (left out by default). */
+    fun shareFiles(a: Artifact): List<Pair<String, Boolean>> {
+        val dir = dir(a.id, a.version)
+        return dir.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).invariantSeparatorsPath }.sorted()
+            .map { it to (it in a.data) }.toList()
+    }
+
+    /** What a shared zip says of the artifact in it, beside its files: its name, icon, color and first page. */
+    const val SHARED_INFO = "llamachat-artifact.json"
+
+    /**
+     * Shares the version in use as <name>.zip through the share sheet: the [files] chosen (by path inside its
+     * folder), in a folder of its own, with [SHARED_INFO]. Nothing it kept elsewhere goes (localStorage, its
+     * reminders, its wake, the tools it may use).
+     */
+    fun share(context: Context, a: Artifact, files: Set<String>) {
+        val dir = dir(a.id, a.version)
+        val top = a.name.replace(Regex("[^\\p{L}\\p{N}]+"), "-").trim('-').take(40).ifEmpty { "artifact" }
+        val out = File(context.cacheDir, "exports").apply { deleteRecursively(); mkdirs() }.resolve("$top.zip")
+        val chosen = files.sorted().mapNotNull { rel ->
+            File(dir, rel).takeIf { it.isFile && it.canonicalPath.startsWith(dir.canonicalPath + File.separator) }?.let { rel to it }
+        }
+        val info = JSONObject().put("name", a.name).put("icon", a.icon).put("color", "#%06x".format(a.color and 0xffffff)).put("page", a.entry)
+        out.outputStream().use { writeArtifactZip(it, top, chosen, info) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", out)
+        val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(send, "Share ${a.name}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Keeps a run of its page, with the few before it. */
@@ -355,5 +427,19 @@ object Artifacts {
     private fun palette(id: String): Int {
         val colors = intArrayOf(0xFF3F51B5.toInt(), 0xFF00897B.toInt(), 0xFFE65100.toInt(), 0xFF6A1B9A.toInt(), 0xFF2E7D32.toInt(), 0xFFC62828.toInt(), 0xFF1565C0.toInt(), 0xFF4E342E.toInt())
         return colors[Math.floorMod(id.hashCode(), colors.size)]
+    }
+}
+
+/** A shared artifact's zip: its [files] (path inside its folder, and the file) in folder [top], with [info] as [Artifacts.SHARED_INFO]. */
+fun writeArtifactZip(out: java.io.OutputStream, top: String, files: List<Pair<String, File>>, info: JSONObject) {
+    java.util.zip.ZipOutputStream(out).use { zip ->
+        for ((rel, f) in files) {
+            zip.putNextEntry(java.util.zip.ZipEntry("$top/$rel"))
+            f.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+        }
+        zip.putNextEntry(java.util.zip.ZipEntry("$top/${Artifacts.SHARED_INFO}"))
+        zip.write(info.toString(2).toByteArray())
+        zip.closeEntry()
     }
 }

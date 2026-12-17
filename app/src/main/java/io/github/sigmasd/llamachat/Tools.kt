@@ -371,7 +371,8 @@ object Tools {
                 JSONObject().put("page", p("string", "The page that opens first, like tasbih/index.html"))
                     .put("name", p("string", "Its short name, for the home screen (Tasbih)"))
                     .put("icon", p("string", "One emoji for its icon"))
-                    .put("color", p("string", "Optional: the icon's background color, as #rrggbb")),
+                    .put("color", p("string", "Optional: the icon's background color, as #rrggbb"))
+                    .put("update", p("string", "Optional: an artifact the user has (its name or id, as artifacts list gives it) that this page is a new version of, from another folder: one shared into the chat, say. Its data, home-screen icon, wake and reminders stay.")),
                 listOf("page", "name", "icon"),
             ),
         )
@@ -537,7 +538,8 @@ object Tools {
             "delete_file" -> "Delete ${a.optString("path")}"
             "install_skill" -> "Add the skill " + a.optString("path").trimEnd('/').substringAfterLast('/').removeSuffix(".zip").removeSuffix(".md")
             "open_page" -> target(a).let { u -> "Open " + (Files.pathOf(u) ?: short(u)) }
-            "save_artifact" -> "Save artifact “${a.optString("name").ifBlank { a.optString("page") }}”"
+            "save_artifact" -> a.optString("update").takeIf { it.isNotBlank() }?.let { "Update artifact “$it”" }
+                ?: "Save artifact “${a.optString("name").ifBlank { a.optString("page") }}”"
             "artifacts" -> if (a.optString("action") == "change") "Open artifact “${a.optString("name")}” to change it" else "List artifacts"
             else -> call.name
         }
@@ -952,7 +954,7 @@ object Tools {
                 "Added the skill ${s.name} (${s.path}): ${s.description}" + if (s.manual) " It runs only when the user types /${s.name}." else ""
             }
             "save_artifact" -> {
-                val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null })
+                val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null }, a.optString("update").ifBlank { null })
                 (if (new) "Saved “${art.name}” as an artifact." else "Saved version ${art.version} of the artifact “${art.name}”.") +
                     " The user opens it from this step's card or from Artifacts in the menu, where they can also put it on their home screen."
             }
@@ -1038,11 +1040,7 @@ object Tools {
                     ", saved ${f.format(java.util.Date(x.updated))}, page ${page(x)}"
             } + "\nTo change one: artifacts with action change and its name."
         }
-        val wanted = name.trim()
-        if (wanted.isEmpty()) throw IllegalStateException("give the artifact's name, as list gives it")
-        val x = all.firstOrNull { it.id == wanted } ?: all.firstOrNull { it.name.equals(wanted, true) }
-            ?: all.filter { it.name.contains(wanted, true) || wanted.contains(it.name, true) }.singleOrNull()
-            ?: throw IllegalStateException("no single artifact is called “$wanted”: the user's are " + all.joinToString { "“${it.name}”" }.ifEmpty { "none" })
+        val x = Artifacts.find(name)
         Artifacts.prepareChange(x)
         return "The files of “${x.name}” (version ${x.version}) are in ${x.source}, its page ${page(x)}. Change them (read_file, edit_file), check the page with open_page, " +
             "then save_artifact with page ${page(x)}, name “${x.name}” and icon ${x.icon} for version ${x.latest + 1}."
