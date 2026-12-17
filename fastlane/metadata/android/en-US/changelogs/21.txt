@@ -1,0 +1,1 @@
+Uninstalling Llama Chat asks whether to keep its data: kept, a reinstall brings back your artifacts, chats, files, skills, reminders and settings. Nothing is backed up anywhere else.

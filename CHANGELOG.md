@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.8
+
+- Uninstalling Llama Chat asks whether to keep its data. Kept, a reinstall brings back your artifacts, chats,
+  files, skills, reminders and settings. Before, uninstalling deleted all of it. Nothing is backed up anywhere
+  else: the data stays on the phone.
+
 ## 0.4.7
 
 - Share an artifact: Share in its menu on the Artifacts screen sends it as a .zip, to share into Llama Chat on
