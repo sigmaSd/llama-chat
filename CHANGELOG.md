@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.5
+
+- Artifacts from any chat: an `artifacts` tool lists the user's artifacts and opens one to change it (the
+  version in use put back in its folder, its data kept), so "improve my prayer times app" works in a chat, not
+  only from the artifact's Change button. Saving it again makes its next version. The desktop app has it too.
+- While an answer is still coming, a spinner stays under it, with what the agent is doing when the server says
+  (acp-chat 0.7.3's gateway: "Write page…", "Read src/app.ts…"). Before, once an answer had some text,
+  nothing showed that Claude was still writing a long page.
+- README and store description: how to start with llamatop, or with Claude Code, Codex or opencode through the
+  desktop app.
+
 ## 0.4.4
 
 - Several servers: Settings keeps a list (added by QR code or typed, each with its key), and the picker lists

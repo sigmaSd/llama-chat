@@ -1,0 +1,1 @@
+Ask in any chat to change one of your artifacts: the model finds it, changes it and saves a new version. While Claude Code, Codex or opencode works through the desktop app, a spinner stays under the answer with what it's doing. The README and description now say how to start with llamatop or the desktop app.

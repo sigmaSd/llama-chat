@@ -3,8 +3,12 @@
 An Android app for your own AI models. It works with any OpenAI-compatible server (llama-server, Ollama,
 vLLM or a hosted API), and it is built into Android rather than being a chat screen alone.
 
-To run the models on your own PC, use [llamatop](https://github.com/sigmaSd/llamatop). It serves them over
-Tailscale and writes down your speech on the PC, with Cohere Transcribe running locally. You set the app up by scanning two of its QR codes.
+It talks to models on your own PC over [Tailscale](https://tailscale.com): local models through
+[llamatop](https://github.com/sigmaSd/llamatop), or Claude Code, Codex and opencode on your own subscription
+through the Llama Chat desktop app.
+
+**New in 0.4.5:** ask in any chat to change one of your artifacts, and see what Claude, Codex or opencode is
+doing while it works. All changes: [CHANGELOG.md](CHANGELOG.md).
 
 <p>
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-chat.png" width="200" alt="An answer with a table, from pages the model read">
@@ -18,6 +22,24 @@ Tailscale and writes down your speech on the PC, with Cohere Transcribe running 
 </p>
 
 Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). It has also been submitted to F-Droid. Website: [sigmasd.github.io/llama-chat](https://sigmasd.github.io/llama-chat/).
+
+## Getting started
+
+Put the phone and your PC on the same Tailscale network, then pick what answers you:
+
+- **Models on your PC**: install [llamatop](https://github.com/sigmaSd/llamatop) on the PC and load a model.
+  In llamatop, turn on **Settings → Gateway → Reachable from your tailnet**. In Llama Chat, **Settings →
+  Servers → Scan QR code**, once for the address and once for the key llamatop shows. It also writes down what
+  you say, on the PC.
+- **Claude Code, Codex or opencode**: install one on the PC and sign in, as in a terminal. Install the Llama
+  Chat [desktop app](https://github.com/sigmaSd/llama-chat/releases?q=desktop), and turn on **Settings →
+  Agents** and **Share them with my devices on my tailnet**. In Llama Chat on the phone, add the server
+  `http://<your PC's name>:9932/v1`. Keep the desktop app open while you use them.
+- **Any other server** (llama-server, Ollama, vLLM, a hosted API): type its address and key in Settings.
+
+Each server's models show up in the same picker, so one chat can use Claude and the next a local model.
+
+## Features
 
 - **Ask Llama Chat** in any app's text-selection menu: explain, translate or rewrite the text, or ask about it.
 - **Share** text, links, images, PDFs or any file to it. Share a skill's .zip and ask the model to import it.

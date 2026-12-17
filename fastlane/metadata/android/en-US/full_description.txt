@@ -1,6 +1,14 @@
 <p>Llama Chat is an Android app for your own AI models. It works with any OpenAI-compatible server, such as llama-server, Ollama, vLLM or a hosted API.</p>
 
-<p>To run the models on your own PC, use <a href="https://github.com/sigmaSd/llamatop">llamatop</a> (Linux). It serves them over your Tailscale network and writes down your speech on the PC, with Cohere Transcribe running locally. You set the app up by scanning two of its QR codes.</p>
+<p>It talks to models on your own PC over your Tailscale network:</p>
+
+<ul>
+<li><b>Local models</b>: install <a href="https://github.com/sigmaSd/llamatop">llamatop</a> (Linux) on the PC, turn on Settings → Gateway → Reachable from your tailnet, and scan its two QR codes (the address and the key) in Llama Chat's Settings. It also writes down your speech on the PC, with Cohere Transcribe running locally.</li>
+<li><b>Claude Code, Codex or opencode</b>, on your own subscription: install one on the PC and sign in, then turn on Settings → Agents and "Share them with my devices on my tailnet" in the Llama Chat desktop app, and add the server http://&lt;your PC's name&gt;:9932/v1 on the phone. While the agent works, the chat shows what it's doing.</li>
+<li><b>Any other server</b>: type its address and key.</li>
+</ul>
+
+<p>Every server's models show up in one picker.</p>
 
 <ul>
 <li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the selected text, or ask about it. Rewrite and Translate can replace the selection.</li>
@@ -11,7 +19,7 @@
 <li><b>Gmail</b>: the model searches and reads your mail and saves attachments, read only, with an app password from your Google account. It drafts emails for you to send. Once a chat has read email, what it sends to the web waits for your tap.</li>
 <li><b>Phone tools</b>: alarms, timers and reminders, calendar events, message drafts, the dialer and maps, apps, music, Do Not Disturb, the flashlight, your calendar, your contacts, your notifications (with your permission) and your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
 <li><b>Files and pages</b>: the model keeps notes and data between chats, and writes web pages (a chart, a checklist, a small app or game) that it opens on your screen. A Files screen lists them.</li>
-<li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, and can ask your model things. Flashcards, whose cards your model writes, comes as an example.</li>
+<li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, and can ask your model things. Ask in any chat to change or improve one: each change is a new version, and you can go back. Flashcards, whose cards your model writes, comes as an example.</li>
 <li><b>Scheduled tasks</b>: requests that run by themselves daily, weekly or monthly (a morning brief, a notification digest), answered as a notification. Reminders can ring like an alarm.</li>
 <li><b>Chat</b> with a searchable history, Markdown, photos from the camera, the model's thinking shown separately, and a gauge of how full the context is. Edit a message you sent to take the chat another way.</li>
 <li>A quick-settings tile and a home-screen widget.</li>
