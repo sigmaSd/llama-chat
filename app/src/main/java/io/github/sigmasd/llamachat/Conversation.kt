@@ -193,6 +193,9 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     var named = false
     private val scope = MainScope()
     private var job: Job? = null
+    private var naming: Job? = null
+    /** On the chat screen; a chat the user left mid-answer goes on, and closes when done ([leave]). */
+    var onScreen = true
 
     fun send(message: Msg) {
         stop()
@@ -293,6 +296,27 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     fun close() = scope.cancel()
 
+    /**
+     * The user went to another chat: one that is answering goes on (and its title is still asked for), then
+     * closes, unless it was opened again meanwhile ([Live.find] gives it back, not a copy from its file).
+     */
+    fun leave() {
+        onScreen = false
+        if (!busy) return close()
+        scope.launch {
+            // An answer can be followed by the message the user sent meanwhile: idle twice in a row means done.
+            do {
+                awaitIdle()
+                naming?.join()
+                delay(200)
+            } while (busy)
+            if (!onScreen) close()
+        }
+    }
+
+    /** The server and model it is answering on, while it does. */
+    val answeringOn: Pair<Server, String>? get() = target.takeIf { busy }
+
     /** Waits until no answer is being written. */
     suspend fun awaitIdle() {
         while (true) {
@@ -305,7 +329,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
      * The server and model of the answer being written, chosen at its first round: its other rounds and its title
      * go to the same one, whatever is picked meanwhile.
      */
-    private var target: Pair<Server, String>? = null
+    private var target by mutableStateOf<Pair<Server, String>?>(null)
 
     /** Asks the model for a short name, once the first answer is in (chats kept in the history only). */
     private fun nameIt() {
@@ -313,7 +337,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         if (!persist || name != null || unattended) return
         val request = messages.firstOrNull { it.role == Role.User }?.let { it.shown ?: it.content } ?: return
         val answer = lastAnswer?.content?.take(600) ?: return
-        scope.launch {
+        naming = scope.launch {
             try {
                 val b = StringBuilder()
                 // The chat goes in as quoted material: given it as a conversation, the model judges the answer
@@ -414,7 +438,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         val from = title
         val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail }
         c.send(Msg(Role.User, "[Going on from the chat “$from”. The brief written there:]\n$brief", shown = "Going on from “$from”:\n\n$brief"))
-        Handoff.conversation = c
+        if (onScreen) Handoff.conversation = c else c.leave()
     }
 
     /** About how many tokens the chat takes, and the model's context: the last answer's count plus what came since, at ~3 characters a token. */
@@ -504,6 +528,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         mend()
         busy = true
         target = null
+        if (this !in Live.answering) Live.answering += this
         job = scope.launch {
             val me = coroutineContext[Job]
             var reply: Msg? = null
@@ -574,6 +599,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 Answering.ended()
                 // A newer answer may already be running: it owns `busy` now.
                 if (job === me || job == null) busy = false
+                if (!busy) Live.answering.remove(this@Conversation)
                 save()
                 if (job === me && reply?.error == null) nameIt()
                 next?.let(::continueIn)
@@ -592,6 +618,27 @@ private const val MAX_ROUNDS = 25
 
 /** The context size a server named when it refused a request, for servers that don't list it. */
 private var learnedContext = 0
+
+/**
+ * The answers being written, in every chat: on screen, left by the user mid-answer, a schedule's or the
+ * sheet's. Chats on one computer share it, so each answers slower meanwhile: the chat says so ([sharing]).
+ */
+object Live {
+    val answering = mutableStateListOf<Conversation>()
+
+    /** A chat still answering, kept apart from its file while it does. */
+    fun find(id: String): Conversation? = answering.firstOrNull { it.id == id }
+
+    /**
+     * How many other answers run on the server [c] answers on, slowing it: none for an agent (acp-chat's: each
+     * runs at its provider).
+     */
+    fun sharing(c: Conversation): Int {
+        val (server, model) = c.answeringOn ?: return 0
+        if (Models.list.any { it.id == model && (it.owner == "acp-chat" || it.agent.isNotEmpty()) }) return 0
+        return answering.count { it !== c && it.answeringOn?.first?.baseUrl == server.baseUrl }
+    }
+}
 
 /** Hands a conversation from the sheet to the chat screen ("Open in chat"). */
 object Handoff {

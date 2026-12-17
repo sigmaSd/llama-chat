@@ -11,6 +11,8 @@ import androidx.core.content.FileProvider
 import java.io.File
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Color
 import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
@@ -112,8 +114,9 @@ class ChatModel : ViewModel() {
     fun take(c: Conversation) {
         if (c === conversation) return
         changing = null
-        // A scheduled run's chat goes on when the user leaves it.
-        if (conversation !in Schedules.live.values) conversation.close()
+        // A scheduled run's chat goes on when the user leaves it, and so does any chat still answering.
+        if (conversation !in Schedules.live.values) conversation.leave()
+        c.onScreen = true
         conversation = c
     }
 
@@ -127,22 +130,23 @@ class ChatModel : ViewModel() {
     }
 
     fun open(id: String) {
-        if (id != conversation.id) (Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
+        if (id != conversation.id) (Live.find(id) ?: Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
     }
 
     fun delete(id: String) {
+        Live.find(id)?.takeIf { it !== conversation }?.let { it.persist = false; it.stop(); it.close() }
         History.delete(id)
         if (conversation.id == id) startNew()
     }
 
     /** The user's name for a chat: the open one, one a schedule runs, or one read from its file and saved again. */
     fun rename(id: String, name: String) {
-        val live = conversation.takeIf { it.id == id } ?: Schedules.live.values.firstOrNull { it.id == id }
+        val live = conversation.takeIf { it.id == id } ?: Live.find(id) ?: Schedules.live.values.firstOrNull { it.id == id }
         if (live != null) live.rename(name) else History.load(id)?.let { it.rename(name); it.close() }
     }
 
     override fun onCleared() {
-        if (conversation !in Schedules.live.values) conversation.close()
+        if (conversation !in Schedules.live.values) conversation.leave()
     }
 }
 
@@ -297,7 +301,14 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
     ) {
         Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { scope.launch { drawer.open() } }) { Ic(R.drawable.ic_menu, "Chats") }
+                // A dot: another chat is still answering (the drawer shows which).
+                val elsewhere = Live.answering.any { it !== c && it.persist }
+                IconButton(onClick = { scope.launch { drawer.open() } }) {
+                    Box {
+                        Ic(R.drawable.ic_menu, if (elsewhere) "Chats, one still answering" else "Chats")
+                        if (elsewhere) Box(Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(colors.primary))
+                    }
+                }
                 Text(
                     if (c.messages.isEmpty()) "" else c.title,
                     Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -354,6 +365,17 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                         )
                     }
                 }
+            }
+            // Other chats answering on the same server: they share its computer, so this answer comes slower.
+            val others = Live.sharing(c)
+            if (others > 0) {
+                Text(
+                    if (others == 1) "Another chat is answering on this server too, so both are slower until one is done."
+                    else "$others other chats are answering on this server too, so each is slower until they're done.",
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.outline,
+                )
             }
             vm.changing?.let { a ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -458,44 +480,38 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
             }
             ChatList(found, current, onOpen, onDelete, onRename, Modifier.weight(1f))
             HorizontalDivider(color = colors.outlineVariant)
-            NavigationDrawerItem(
-                label = { Text("Reminders") },
-                icon = { Ic(R.drawable.ic_alarm, null) },
-                badge = { if (Schedules.reminders.isNotEmpty()) Text(Schedules.reminders.size.toString()) },
-                selected = false,
-                onClick = onReminders,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
-            )
-            NavigationDrawerItem(
-                label = { Text("Artifacts") },
-                icon = { Ic(R.drawable.ic_apps, null) },
-                badge = { if (Artifacts.list.isNotEmpty()) Text(Artifacts.list.size.toString()) },
-                selected = false,
-                onClick = onArtifacts,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-            NavigationDrawerItem(
-                label = { Text("Skills") },
-                icon = { Ic(R.drawable.ic_skill, null) },
-                selected = false,
-                onClick = onSkills,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-            NavigationDrawerItem(
-                label = { Text("Files") },
-                icon = { Ic(R.drawable.ic_note, null) },
-                selected = false,
-                onClick = onNotes,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-            NavigationDrawerItem(
-                label = { Text("Settings") },
-                icon = { Ic(R.drawable.ic_settings, null) },
-                selected = false,
-                onClick = onSettings,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            )
+            // The other screens, one row of icons: the chats keep the drawer's height.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+                DrawerLink("Reminders", R.drawable.ic_alarm, Schedules.reminders.size, onReminders)
+                DrawerLink("Artifacts", R.drawable.ic_apps, Artifacts.list.size, onArtifacts)
+                DrawerLink("Skills", R.drawable.ic_skill, 0, onSkills)
+                DrawerLink("Files", R.drawable.ic_note, 0, onNotes)
+                DrawerLink("Settings", R.drawable.ic_settings, 0, onSettings)
+            }
         }
+    }
+}
+
+/** One of the drawer's links: its icon over its name, and how many there are (none shown at 0). */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.DrawerLink(label: String, icon: Int, count: Int, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            Ic(icon, null)
+            if (count > 0) {
+                Text(
+                    if (count > 99) "99+" else count.toString(),
+                    Modifier.align(Alignment.TopEnd).offset(x = 14.dp, y = (-6).dp).clip(CircleShape).background(colors.primaryContainer).padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onPrimaryContainer,
+                )
+            }
+        }
+        Text(label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
     }
 }
 
@@ -616,6 +632,9 @@ private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(chat.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                        if (Live.find(chat.id)?.busy == true) {
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.padding(start = 8.dp).size(14.dp).semantics { contentDescription = "Answering" }, strokeWidth = 2.dp, color = colors.primary)
+                        }
                         if (chat.pinned && found != null) Ic(R.drawable.ic_pin, "Pinned", Modifier.padding(start = 8.dp).size(16.dp), colors.outline)
                     }
                     if (above) HorizontalDivider(Modifier.align(Alignment.TopCenter), thickness = 2.dp, color = colors.primary)
