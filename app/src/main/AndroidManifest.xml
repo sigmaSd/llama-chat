@@ -40,9 +40,12 @@
         </intent>
     </queries>
 
+    <!-- Nothing is backed up (allowBackup), but uninstalling asks whether to keep the data
+         (hasFragileUserData): artifacts, chats, files and skills come back with a reinstall. -->
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:hasFragileUserData="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
