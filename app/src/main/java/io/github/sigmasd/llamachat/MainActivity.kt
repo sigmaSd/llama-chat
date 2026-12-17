@@ -340,6 +340,10 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(top = 16.dp),
                     )
+                    // A new phone, or a reinstall: nothing here yet.
+                    if (History.chats.isEmpty() && Artifacts.list.isEmpty()) {
+                        RestoreButton("Restore from a backup", outlined = false)
+                    }
                 }
             } else {
                 val list = c.messages.filter { it.role != Role.Tool && !it.auto }
@@ -1006,6 +1010,10 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             HorizontalDivider()
             Text("Email", style = MaterialTheme.typography.titleMedium)
             MailSettings()
+
+            HorizontalDivider()
+            Text("Backup", style = MaterialTheme.typography.titleMedium)
+            BackupSettings()
 
             HorizontalDivider()
             Text("About", style = MaterialTheme.typography.titleMedium)

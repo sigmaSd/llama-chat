@@ -84,6 +84,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        // A backup the user chose to restore goes in place before anything reads the files.
+        val restored = Backup.applyPending(this)
         History.init(this)
         Tools.init(this)
         Browser.init(this)
@@ -91,6 +93,10 @@ class App : Application() {
         Answering.init(this)
         Files.init(this)
         Artifacts.init(this)
+        if (restored != null) {
+            Schedules.rearm()
+            android.widget.Toast.makeText(this, "Restored: ${restored.text()}", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 }
 
@@ -151,18 +157,41 @@ object Prefs {
 
     fun init(context: Context) {
         app = context.applicationContext
-        val blob = prefs().getString("blob", null) ?: return
+        val blob = prefs().getString("blob", null)
         try {
-            _state.value = settingsFrom(JSONObject(Crypt.decrypt(blob)))
+            _state.value = settingsFrom(JSONObject(Crypt.decrypt(blob ?: return)))
+            // Settings saved before the copy without secrets existed get one now.
+            if (prefs().getString("plain", null) == null) prefs().edit().putString("plain", Backup.withoutSecrets(_state.value.toJson()).toString()).apply()
         } catch (_: Exception) {
-            // The key is gone (app data restored elsewhere, keystore reset): start over.
+            // The key is gone: Android deletes it when the app is uninstalled, even with its data kept. The
+            // copy without secrets brings back the rest: servers, model, voice… (their keys are asked again).
+            prefs().getString("plain", null)?.let { p -> runCatching { _state.value = settingsFrom(JSONObject(p)) } }
         }
     }
 
     fun update(change: (Settings) -> Settings) {
         val s = change(_state.value)
         _state.value = s
-        prefs().edit().putString("blob", Crypt.encrypt(s.toJson().toString())).apply()
+        val j = s.toJson()
+        prefs().edit().putString("blob", Crypt.encrypt(j.toString())).putString("plain", Backup.withoutSecrets(j).toString()).apply()
+    }
+
+    /**
+     * A backup's settings ([Backup.applyPending]), which have no secrets: [replace] takes them, keeping the key of a
+     * server that's here too and the email password for the same address; else only the servers not here are added.
+     */
+    fun restore(j: JSONObject, replace: Boolean) {
+        val there = settingsFrom(j)
+        update { here ->
+            if (!replace) {
+                here.copy(servers = here.servers + there.servers.filter { t -> here.servers.none { it.baseUrl == t.baseUrl } })
+            } else {
+                there.copy(
+                    servers = there.servers.map { t -> here.servers.firstOrNull { it.baseUrl == t.baseUrl }?.let { t.copy(apiKey = it.apiKey) } ?: t },
+                    mailPassword = if (there.mailAddress == here.mailAddress) here.mailPassword else "",
+                )
+            }
+        }
     }
 
     /**
