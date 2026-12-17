@@ -574,6 +574,9 @@ object Tools {
 
     private val names: Set<String> by lazy { (0 until definitions.length()).map { definitions.getJSONObject(it).getJSONObject("function").getString("name") }.toSet() }
 
+    /** What an agent says it's doing, for people: one of these tools by its [title] ("write_page" → "Write page"), else as it says. */
+    fun activity(status: String) = if (status in names) title(status) else status
+
     /** A tool's name for people: "set_alarm" → "Set alarm". */
     fun title(name: String) = name.replace('_', ' ').replaceFirstChar { it.uppercase() }
 

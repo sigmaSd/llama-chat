@@ -199,8 +199,14 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
             Column(Modifier.padding(top = if (msg.content.isNotEmpty()) 8.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 msg.toolCalls.forEach { ToolCard(it) }
             }
-        } else if (msg.content.isEmpty() && busy && msg.reasoning.isEmpty() && msg.error == null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        } else if (busy && msg.error == null && (msg.status != null || msg.reasoning.isEmpty() || msg.content.isNotEmpty())) {
+            // Still coming: a spinner under the answer, with what the model is doing when the server says (an
+            // agent writing a long tool call says nothing else for minutes). Not under "Thinking…", which says it.
+            Row(
+                Modifier.padding(top = if (msg.content.isNotEmpty()) 6.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 CircularProgressIndicator(Modifier.padding(vertical = 6.dp).size(18.dp), strokeWidth = 2.dp, color = colors.primary)
                 msg.status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.outline) }
             }

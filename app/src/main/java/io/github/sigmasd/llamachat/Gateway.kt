@@ -60,6 +60,8 @@ sealed interface Event {
     data class Text(val reasoning: String?, val content: String?) : Event
     /** A piece of a tool call: its name and id come first, its arguments (JSON text) in pieces. */
     data class ToolDelta(val index: Int, val id: String?, val name: String?, val arguments: String?) : Event
+    /** What the agent is doing meanwhile (acp-chat's gateway: the tool it's using, "" once done). */
+    data class Status(val text: String) : Event
     /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
     data class Stats(val perSecond: Double, val cached: Int, val prompt: Int, val predicted: Int) : Event {
         /** Tokens in the context after this answer. */
@@ -288,6 +290,7 @@ object Gateway {
                         val reasoning = delta.optStringOrNull("reasoning_content")
                         val content = delta.optStringOrNull("content")
                         if (reasoning != null || content != null) emit(Event.Text(reasoning, content))
+                        delta.optStringOrNull("status")?.let { emit(Event.Status(it)) }
                         delta.optJSONArray("tool_calls")?.let { calls ->
                             for (k in 0 until calls.length()) {
                                 val t = calls.getJSONObject(k)

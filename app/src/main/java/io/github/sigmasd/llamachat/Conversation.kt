@@ -343,9 +343,12 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         val watch = launch { watchStart(r, round) }
         try {
             val to = target ?: Gateway.target().also { target = it }
+            var starting = true
             Gateway.stream(task.prompt, history, tools = if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id, to = to).collect { e ->
                 watch.cancel()
-                r.status = null
+                // the start's own words ("Reading the chat…") go with the first event; the agent's stay until it says otherwise
+                if (starting) r.status = null
+                starting = false
                 take(r, round, e)
             }
         } finally {
@@ -393,6 +396,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 e.arguments?.let { call.arguments += it }
             }
             is Event.Stats -> r.stats = e
+            is Event.Status -> r.status = e.text.takeIf { it.isNotBlank() }?.let { Tools.activity(it) + "…" }
         }
     }
 
