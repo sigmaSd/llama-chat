@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Llama Chat Dev: the speech bubble hollow, its dots white. The release one is a filled bubble, so the two
+         differ by shape, not only by colour: a launcher that themes icons draws only their outline
+         (the monochrome layer), and then the orange background of debug builds is gone. -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="5"
+        android:strokeLineJoin="round"
+        android:pathData="M30,34h48a8,8 0 0 1 8,8v22a8,8 0 0 1 -8,8h-30l-12,10v-10h-6a8,8 0 0 1 -8,-8v-22a8,8 0 0 1 8,-8z"/>
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M43,53m-4,0a4,4 0 1 0 8,0a4,4 0 1 0 -8,0M54,53m-4,0a4,4 0 1 0 8,0a4,4 0 1 0 -8,0M65,53m-4,0a4,4 0 1 0 8,0a4,4 0 1 0 -8,0"/>
+</vector>
