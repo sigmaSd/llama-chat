@@ -2,10 +2,6 @@
 
 Everything planned for 0.2.0 is in. What's left came up while building it:
 
-- Try on the phone, then release as 0.4.6 (committed 2026-12-17, 19ac88d, not tried: the phone's wireless
-  adb refused connections): a chat left mid-answer goes on, with a spinner by it in the drawer and a dot on
-  the menu button; the note above the box when other chats answer on the same server; the drawer's links as
-  one row of icons. Also try two Claude chats at once through the desktop gateway.
 - Test the PDF text reader (Android 14 and older) on such a phone, with real-world PDFs; the unit tests
   cover Chromium, LaTeX and LibreOffice output.
 - Scheduled tasks can't get a fresh location in the background (that needs the background location
