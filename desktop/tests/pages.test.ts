@@ -1,4 +1,5 @@
 import { scratch } from "./_env.ts";
+import { artifactsTool } from "../src/tools.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -48,4 +49,25 @@ test("pages: a path stays inside its folder; a folder serves its index; the shim
   const page = withShim("<!doctype html><html><head><title>t</title></head></html>");
   expect(page.startsWith("<!doctype html><script>")).toBe(true);
   expect(page).toContain("window.llamachat=");
+});
+
+test("artifacts tool: lists them, and puts the one named back in its folder to be saved as its next version", () => {
+  const dir = scratch("artifacts-tool");
+  const files = new Files(join(dir, "files"));
+  const art = new Artifacts(join(dir, "artifacts"), files, () => {});
+  expect(artifactsTool(art, "list", "")).toMatch(/no artifacts yet/);
+  files.write("prayer/index.html", "<p>1</p>");
+  files.write("prayer/data.json", "{}");
+  const { artifact } = art.save("prayer/index.html", "Prayer times", "🕌");
+  expect(artifactsTool(art, "list", "")).toContain("“Prayer times” 🕌");
+  // the folder gone since (or changed): change brings the saved version back, its page named
+  files.delete("prayer");
+  expect(artifactsTool(art, "change", "prayer")).toContain("page prayer/index.html");
+  expect(files.text("prayer/index.html")).toBe("<p>1</p>");
+  expect(() => artifactsTool(art, "change", "tasbih")).toThrow(/“Prayer times”/);
+  files.write("prayer/index.html", "<p>2</p>");
+  expect(art.save("prayer/index.html", "Prayer times", "🕌").artifact).toMatchObject({
+    id: artifact.id,
+    version: 2,
+  });
 });

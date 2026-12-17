@@ -210,6 +210,15 @@ export const DEFINITIONS = [
     },
     ["page", "name", "icon"],
   ),
+  fn(
+    "artifacts",
+    "The artifacts the user kept (their small apps). list: each one's name, icon, version and page. change: puts the files of the one named back in its folder, as the user has it now, so you can change them (read_file, edit_file), check the page with open_page, and save it again with save_artifact from the same page: a new version of it, never a second artifact. Use it when the user asks to change, fix or improve one of their apps.",
+    {
+      action: { type: "string", enum: ["list", "change"], description: "list, or change" },
+      name: p("string", "For change: the artifact's name (or id), as list gives it"),
+    },
+    ["action"],
+  ),
 ];
 
 /** The tools that read or change the user's own data: kept from cloud models unless the user allows them. */
@@ -221,6 +230,7 @@ export const PRIVATE = new Set([
   "install_skill",
   "open_page",
   "save_artifact",
+  "artifacts",
   "list_scheduled_tasks",
   "delete_scheduled_task",
   "delete_reminders",
@@ -369,6 +379,11 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
         result = `${isNew ? `Saved “${artifact.name}” as an artifact.` : `Saved version ${artifact.version} of the artifact “${artifact.name}”.`} The user opens it from the Library (Pages).`;
         break;
       }
+      case "artifacts": {
+        if (!env.artifacts) throw new Error("artifacts can't be kept here");
+        result = artifactsTool(env.artifacts, s("action"), s("name"));
+        break;
+      }
       case "schedule_task": {
         const sc = needSchedules(env);
         const old = s("id") ? sc.list.find((x) => x.id === s("id")) : undefined;
@@ -439,4 +454,28 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
     call.state = "Failed";
     return `Failed: ${e instanceof Error ? e.message : String(e)}`;
   }
+}
+
+/** The artifacts tool: the list, or one's files put back in its folder for a change. */
+export function artifactsTool(artifacts: Artifacts, action: string, name: string): string {
+  const page = (a: { source: string; entry: string }) =>
+    a.source === a.entry ? a.source : `${a.source}/${a.entry}`;
+  if (action !== "change") {
+    if (artifacts.list.length === 0)
+      return "The user has no artifacts yet: save_artifact keeps a page you made as one.";
+    return `The user's artifacts:\n${artifacts.list
+      .map(
+        (a) =>
+          `- “${a.name}” ${a.icon} (id ${a.id}): version ${a.version}${a.version === a.latest ? "" : ` of ${a.latest}`}, saved ${new Date(a.updated).toISOString().slice(0, 10)}, page ${page(a)}`,
+      )
+      .join("\n")}\nTo change one: artifacts with action change and its name.`;
+  }
+  if (!name.trim()) throw new Error("give the artifact's name, as list gives it");
+  const a = artifacts.find(name);
+  if (!a)
+    throw new Error(
+      `no single artifact is called “${name.trim()}”: the user's are ${artifacts.list.map((x) => `“${x.name}”`).join(", ") || "none"}`,
+    );
+  artifacts.prepareChange(a);
+  return `The files of “${a.name}” (version ${a.version}) are in ${a.source}, its page ${page(a)}. Change them (read_file, edit_file), check the page with open_page, then save_artifact with page ${page(a)}, name “${a.name}” and icon ${a.icon} for version ${a.latest + 1}.`;
 }

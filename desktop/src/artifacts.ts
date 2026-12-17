@@ -6,6 +6,7 @@
 
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -159,6 +160,33 @@ export class Artifacts {
     this.list = [artifact, ...this.list.filter((a) => a.id !== id)];
     this.#store();
     return { artifact, isNew: !old };
+  }
+
+  /**
+   * Puts the version in use back in its folder in the model's files, to be changed there and saved again (the
+   * next version): copied over the folder, not replacing it, so data the app wrote there since stays. Nothing
+   * to do when the folder is there and the newest version is in use.
+   */
+  prepareChange(a: Artifact) {
+    const to = this.#files.local(a.source);
+    if (existsSync(to) && a.version === a.latest) return;
+    const from = this.dir(a.id, a.version);
+    if (a.source === a.entry) this.#files.write(a.source, readFileSync(join(from, a.entry), "utf8"));
+    else cpSync(from, to, { recursive: true });
+  }
+
+  /** The one the model names: by id, by name, or the only one whose name has it in. */
+  find(name: string): Artifact | undefined {
+    const n = name.trim().toLowerCase();
+    if (!n) return undefined;
+    const near = this.list.filter(
+      (a) => a.name.toLowerCase().includes(n) || n.includes(a.name.toLowerCase()),
+    );
+    return (
+      this.list.find((a) => a.id === name.trim()) ??
+      this.list.find((a) => a.name.toLowerCase() === n) ??
+      (near.length === 1 ? near[0] : undefined)
+    );
   }
 
   /** Goes back (or forward) to a version kept. */

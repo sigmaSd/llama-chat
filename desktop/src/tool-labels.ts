@@ -51,6 +51,8 @@ export function label(call: ToolCallRecord): string {
       return `Open ${s("page")}`;
     case "save_artifact":
       return `Save artifact “${s("name") || s("page")}”`;
+    case "artifacts":
+      return s("action") === "change" ? `Open artifact “${s("name")}” to change it` : "List artifacts";
     case "schedule_task":
       return `Schedule ${s("time")}: “${s("prompt").slice(0, 60)}”`;
     case "list_scheduled_tasks":

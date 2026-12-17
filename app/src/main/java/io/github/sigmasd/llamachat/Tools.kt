@@ -377,6 +377,17 @@ object Tools {
         )
         put(
             fn(
+                "artifacts",
+                "The artifacts the user kept (their small apps). list: each one's name, icon, version and page. change: puts the files of the one named back in its folder, " +
+                    "as the user has it now, so you can change them (read_file, edit_file), check the page with open_page, and save it again with save_artifact from the same page: a new version of it, never a second artifact. " +
+                    "Use it when the user asks to change, fix or improve one of their apps.",
+                JSONObject().put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("list", "change"))).put("description", "list, or change"))
+                    .put("name", p("string", "For change: the artifact's name (or id), as list gives it")),
+                listOf("action"),
+            ),
+        )
+        put(
+            fn(
                 "open_page",
                 "Open a page in the app's browser and read its text back like browse (scripts run, links numbered; for your own pages, with any script errors and files that didn't load). " +
                     "A site comes up on the user's screen. An HTML file you wrote opens out of their sight, for you to check (the step's card lets them open it), unless you set show: " +
@@ -527,6 +538,7 @@ object Tools {
             "install_skill" -> "Add the skill " + a.optString("path").trimEnd('/').substringAfterLast('/').removeSuffix(".zip").removeSuffix(".md")
             "open_page" -> target(a).let { u -> "Open " + (Files.pathOf(u) ?: short(u)) }
             "save_artifact" -> "Save artifact “${a.optString("name").ifBlank { a.optString("page") }}”"
+            "artifacts" -> if (a.optString("action") == "change") "Open artifact “${a.optString("name")}” to change it" else "List artifacts"
             else -> call.name
         }
     }
@@ -557,7 +569,7 @@ object Tools {
     }
 
     /** Tools that belong to a chat: a page's `llamachat.tool` can't use them. */
-    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
+    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "artifacts", "open_page", "browser_screenshot", "search_email", "read_email")
 
     /** The tools that read email, which anyone can have written to steer the model. */
     val mailReading = setOf("search_email", "read_email")
@@ -944,6 +956,7 @@ object Tools {
                 (if (new) "Saved “${art.name}” as an artifact." else "Saved version ${art.version} of the artifact “${art.name}”.") +
                     " The user opens it from this step's card or from Artifacts in the menu, where they can also put it on their home screen."
             }
+            "artifacts" -> withContext(Dispatchers.Main) { artifacts(a.optString("action"), a.optString("name")) }
             "open_page" -> {
                 val url = target(a).ifEmpty { throw IllegalStateException("give the page: a web address or your file's path") }
                 Files.pathOf(url)?.let { path ->
@@ -1013,6 +1026,28 @@ object Tools {
     }
 
     /** A schedule_task call's schedule, or null when its time doesn't parse. */
+    /** The artifacts tool: the list, or one's files put back in its folder for a change. */
+    private fun artifacts(action: String, name: String): String {
+        val all = Artifacts.list
+        val page = { x: Artifact -> if (x.source == x.entry) x.source else "${x.source}/${x.entry}" }
+        if (action != "change") {
+            if (all.isEmpty()) return "The user has no artifacts yet: save_artifact keeps a page you made as one."
+            val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+            return "The user's artifacts:\n" + all.joinToString("\n") { x ->
+                "- “${x.name}” ${x.icon} (id ${x.id}): version ${x.version}" + (if (x.version != x.latest) " of ${x.latest}" else "") +
+                    ", saved ${f.format(java.util.Date(x.updated))}, page ${page(x)}"
+            } + "\nTo change one: artifacts with action change and its name."
+        }
+        val wanted = name.trim()
+        if (wanted.isEmpty()) throw IllegalStateException("give the artifact's name, as list gives it")
+        val x = all.firstOrNull { it.id == wanted } ?: all.firstOrNull { it.name.equals(wanted, true) }
+            ?: all.filter { it.name.contains(wanted, true) || wanted.contains(it.name, true) }.singleOrNull()
+            ?: throw IllegalStateException("no single artifact is called “$wanted”: the user's are " + all.joinToString { "“${it.name}”" }.ifEmpty { "none" })
+        Artifacts.prepareChange(x)
+        return "The files of “${x.name}” (version ${x.version}) are in ${x.source}, its page ${page(x)}. Change them (read_file, edit_file), check the page with open_page, " +
+            "then save_artifact with page ${page(x)}, name “${x.name}” and icon ${x.icon} for version ${x.latest + 1}."
+    }
+
     private fun setUp() = Schedules.list.size.let { t ->
         val r = Schedules.reminders.size
         if (t + r == 0) "" else "\n\nAlso set up: $t scheduled task${if (t == 1) "" else "s"}, $r reminder${if (r == 1) "" else "s"} (list_scheduled_tasks)."
