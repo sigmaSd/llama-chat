@@ -347,13 +347,16 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 }
             } else {
                 val list = c.messages.filter { it.role != Role.Tool && !it.auto }
+                val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                FollowsYou(listState, list.size, list.count { it.role == Role.User }, c)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth().dropsKeyboard(),
-                    reverseLayout = true,
+                    Modifier.fillMaxSize().dropsKeyboard(),
+                    state = listState,
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    items(list.asReversed()) { m ->
+                    items(list) { m ->
                         val last = m === list.last()
                         MessageView(
                             m, c.busy && last,
@@ -368,6 +371,8 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                             } else null,
                         )
                     }
+                }
+                ToEnd(listState, list.size)
                 }
             }
             // Other chats answering on the same server: they share its computer, so this answer comes slower.

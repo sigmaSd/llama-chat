@@ -497,6 +497,41 @@ fun CopyButton(text: String) {
 }
 
 /**
+ * A chat follows only you: sending shows the end once (your message), then the answer grows below without
+ * moving what you read, and this ↓ shows while there's more below; tapping it goes to the end.
+ */
+@Composable
+fun FollowsYou(state: androidx.compose.foundation.lazy.LazyListState, count: Int, sent: Int, key: Any?) {
+    // a chat opened, or a message sent: its end
+    LaunchedEffect(key, sent) { if (count > 0) state.scrollToItem(count - 1, Int.MAX_VALUE) }
+}
+
+/** The ↓ over a chat's bottom while there's more below what's on screen. */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.ToEnd(state: androidx.compose.foundation.lazy.LazyListState, count: Int) {
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    androidx.compose.animation.AnimatedVisibility(
+        state.canScrollForward && count > 0,
+        Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+        enter = androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.fadeOut(),
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(colors.surfaceContainerHighest)
+                .border(1.dp, colors.outlineVariant, CircleShape)
+                .clickable { scope.launch { state.animateScrollToItem(count - 1, Int.MAX_VALUE) } },
+            contentAlignment = Alignment.Center,
+        ) {
+            Ic(R.drawable.ic_arrow_up, "To the end", Modifier.size(20.dp).rotate(180f), colors.onSurface)
+        }
+    }
+}
+
+/**
  * A chat that a finger drags puts the keyboard away, and the box lets go of focus: you scroll back to read.
  * Only a drag counts: the chat following an answer as it's written leaves the keyboard open.
  */

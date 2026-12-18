@@ -412,11 +412,10 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                 val shown = if (vm.task in listOf(Task.Rewrite, Task.Translate, Task.Explain)) list.drop(1) else list
                 if (shown.isNotEmpty()) {
                     val listState = rememberLazyListState()
-                    LaunchedEffect(list.size, list.lastOrNull()?.content?.length, list.lastOrNull()?.reasoning?.length) {
-                        listState.scrollToItem(maxOf(0, shown.size - 1), Int.MAX_VALUE)
-                    }
+                    FollowsYou(listState, shown.size, list.count { it.role == Role.User }, c)
+                    Box(Modifier.weight(1f, fill = false)) {
                     LazyColumn(
-                        Modifier.weight(1f, fill = false).padding(horizontal = 4.dp).dropsKeyboard(),
+                        Modifier.padding(horizontal = 4.dp).dropsKeyboard(),
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -431,6 +430,8 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                                 onRetry = if (last && m.role == Role.Assistant) c::retry else null,
                             )
                         }
+                    }
+                    ToEnd(listState, shown.size)
                     }
                 }
 
