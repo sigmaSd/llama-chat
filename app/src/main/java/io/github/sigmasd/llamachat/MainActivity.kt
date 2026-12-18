@@ -891,23 +891,25 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
+                // the one in use, opening the chat's own picker: the list of every server's models grows too long here
                 val picked = Models.picked(s)
-                Models.chat.forEach { m ->
-                    fun pick() = Prefs.update { it.copy(model = m.id, server = m.server) }
+                var picking by remember { mutableStateOf(false) }
+                Box {
                     Row(
-                        Modifier.fillMaxWidth().clickable { pick() },
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { picking = true; Models.load() }.padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = m == picked, onClick = { pick() })
-                        Column {
-                            Text("${m.id} · ${m.where}")
-                            Text(
-                                (if (m.ready) "running" else "not running") + if (m.context > 0) " · ${m.context / 1024}k context" else "",
+                        Column(Modifier.weight(1f)) {
+                            Text(picked?.let { "${it.id} · ${it.where}" } ?: "None picked")
+                            if (picked != null) Text(
+                                (if (picked.ready) "running" else "not running") + if (picked.context > 0) " · ${picked.context / 1024}k context" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,
                             )
                         }
+                        Ic(R.drawable.ic_expand, "Change model", tint = MaterialTheme.colorScheme.outline)
                     }
+                    ModelMenu(picking) { picking = false }
                 }
             }
 

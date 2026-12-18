@@ -801,52 +801,61 @@ fun RowScope.ModelChip() {
             )
             Ic(R.drawable.ic_expand, null, Modifier.size(18.dp), colors.outline)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
-            Models.error?.let {
-                DropdownMenuItem(text = { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }, onClick = { Models.load() })
+        ModelMenu(open) { open = false }
+    }
+    ThinkingChip(s, picked)
+}
+
+/** The models to pick from, by section and folder: the chat's model chip and Settings both open it. */
+@Composable
+fun ModelMenu(open: Boolean, close: () -> Unit) {
+    val s by Prefs.state.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    val picked = Models.picked(s)
+    DropdownMenu(expanded = open, onDismissRequest = close, modifier = Modifier.widthIn(max = 320.dp)) {
+        Models.error?.let {
+            DropdownMenuItem(text = { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }, onClick = { Models.load() })
+        }
+        if (Models.loading && Models.chat.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
+        // the folder open, by its section and title (the picked model's opens with the list)
+        var folder by remember(open) {
+            mutableStateOf(picked?.let { m -> Picker.sections(Models.chat).firstNotNullOfOrNull { sec -> sec.folders.firstOrNull { f -> f.rows.any { it.model == m } }?.let { sec.key to it.title } } })
+        }
+        @Composable
+        fun ModelRow(row: Picker.Row, indent: Boolean) {
+            DropdownMenuItem(
+                text = {
+                    Column(Modifier.padding(start = if (indent) 12.dp else 0.dp)) {
+                        Text(row.name, style = MaterialTheme.typography.bodyMedium)
+                        val under = listOfNotNull(row.description.ifBlank { null }, "loaded".takeIf { row.loaded }).joinToString(" · ")
+                        if (under.isNotEmpty()) Text(under, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                trailingIcon = { if (row.model == picked) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
+                onClick = {
+                    Prefs.update { it.copy(model = row.model.id, server = row.model.server) }
+                    close()
+                },
+            )
+        }
+        Picker.sections(Models.chat).forEachIndexed { i, sec ->
+            if (i > 0) HorizontalDivider()
+            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
+                Text(sec.title, style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                if (sec.note.isNotBlank()) Text("  ${sec.note}", style = MaterialTheme.typography.labelSmall, color = colors.outline)
             }
-            if (Models.loading && Models.chat.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
-            // the folder open, by its section and title (the picked model's opens with the list)
-            var folder by remember(open) {
-                mutableStateOf(picked?.let { m -> Picker.sections(Models.chat).firstNotNullOfOrNull { sec -> sec.folders.firstOrNull { f -> f.rows.any { it.model == m } }?.let { sec.key to it.title } } })
-            }
-            @Composable
-            fun ModelRow(row: Picker.Row, indent: Boolean) {
+            sec.rows.forEach { ModelRow(it, indent = false) }
+            sec.folders.forEach { f ->
+                val opened = folder == sec.key to f.title
                 DropdownMenuItem(
-                    text = {
-                        Column(Modifier.padding(start = if (indent) 12.dp else 0.dp)) {
-                            Text(row.name, style = MaterialTheme.typography.bodyMedium)
-                            val under = listOfNotNull(row.description.ifBlank { null }, "loaded".takeIf { row.loaded }).joinToString(" · ")
-                            if (under.isNotEmpty()) Text(under, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    },
-                    trailingIcon = { if (row.model == picked) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
-                    onClick = {
-                        Prefs.update { it.copy(model = row.model.id, server = row.model.server) }
-                        open = false
-                    },
+                    text = { Text(f.title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) },
+                    trailingIcon = { Ic(R.drawable.ic_expand, if (opened) "Close" else "Open", Modifier.rotate(if (opened) 180f else 0f), colors.outline) },
+                    onClick = { folder = if (opened) null else sec.key to f.title },
                 )
-            }
-            Picker.sections(Models.chat).forEachIndexed { i, sec ->
-                if (i > 0) HorizontalDivider()
-                Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
-                    Text(sec.title, style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                    if (sec.note.isNotBlank()) Text("  ${sec.note}", style = MaterialTheme.typography.labelSmall, color = colors.outline)
-                }
-                sec.rows.forEach { ModelRow(it, indent = false) }
-                sec.folders.forEach { f ->
-                    val opened = folder == sec.key to f.title
-                    DropdownMenuItem(
-                        text = { Text(f.title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) },
-                        trailingIcon = { Ic(R.drawable.ic_expand, if (opened) "Close" else "Open", Modifier.rotate(if (opened) 180f else 0f), colors.outline) },
-                        onClick = { folder = if (opened) null else sec.key to f.title },
-                    )
-                    if (opened) f.rows.forEach { ModelRow(it, indent = true) }
-                }
+                if (opened) f.rows.forEach { ModelRow(it, indent = true) }
             }
         }
     }
-    ThinkingChip(s, picked)
 }
 
 /**
