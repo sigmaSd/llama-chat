@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.11
+
+- The chat holds still while an answer is written: sending goes down to your message once, and the answer grows
+  below it without moving what you read. A ↓ over the bottom of the chat shows while there's more below, and
+  takes you to the end. In the assistant too.
+- The keyboard gets out of the way: sending puts it away, and so does dragging the chat with a finger.
+
 ## 0.4.10
 
 - Settings shows the model in use as one row; tapping it opens the same picker as the chat, grouped by server.
