@@ -416,7 +416,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                         listState.scrollToItem(maxOf(0, shown.size - 1), Int.MAX_VALUE)
                     }
                     LazyColumn(
-                        Modifier.weight(1f, fill = false).padding(horizontal = 4.dp),
+                        Modifier.weight(1f, fill = false).padding(horizontal = 4.dp).dropsKeyboard(),
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {

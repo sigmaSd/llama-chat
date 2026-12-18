@@ -348,7 +348,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
             } else {
                 val list = c.messages.filter { it.role != Role.Tool && !it.auto }
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
+                    Modifier.weight(1f).fillMaxWidth().dropsKeyboard(),
                     reverseLayout = true,
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),

@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -326,6 +327,7 @@ fun Composer(
     // The box lets go of focus when the keyboard closes (back, leaving the app): Compose shows the keyboard
     // again for a focused field whenever the window comes back, so it popped up on return and moved the screen.
     val focusManager = LocalFocusManager.current
+    val keyboardCtl = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     @OptIn(ExperimentalLayoutApi::class) val keyboard = WindowInsets.isImeVisible
     var hadKeyboard by remember { mutableStateOf(false) }
     LaunchedEffect(keyboard) {
@@ -432,7 +434,8 @@ fun Composer(
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(if (enabled) colors.onBackground else colors.surfaceContainerHighest)
-                    .clickable(enabled = enabled, onClick = if (stops) onStop else onSend),
+                    // sending puts the keyboard away, so the answer has the screen (the box lets go of focus with it)
+                    .clickable(enabled = enabled, onClick = if (stops) onStop else ({ onSend(); keyboardCtl?.hide(); Unit })),
                 contentAlignment = Alignment.Center,
             ) {
                 Ic(
@@ -491,6 +494,28 @@ fun CopyButton(text: String) {
             if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         )
     }
+}
+
+/**
+ * A chat that a finger drags puts the keyboard away, and the box lets go of focus: you scroll back to read.
+ * Only a drag counts: the chat following an answer as it's written leaves the keyboard open.
+ */
+@Composable
+fun Modifier.dropsKeyboard(): Modifier {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val drags = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y != 0f) {
+                    keyboard?.hide()
+                    focus.clearFocus()
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    return nestedScroll(drags)
 }
 
 /** A rounded button: filled (dark on light, light on dark) for the main action, outlined for the rest. */
