@@ -1,0 +1,1 @@
+Settings shows the model in use as one row, opening the same picker as the chat, instead of a long list of every model.

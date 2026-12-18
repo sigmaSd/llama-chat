@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.10
+
+- Settings shows the model in use as one row; tapping it opens the same picker as the chat, grouped by server.
+  The list of every server's models grew too long there.
+
 ## 0.4.9
 
 - Backup and restore, in Settings → Backup. Back up now saves everything you made in one .zip, wherever you
