@@ -335,7 +335,9 @@ function messageView(m: Message, last: boolean): HTMLElement {
     }
     const change = el("button", "ghost edit", `${icon("edit")}Edit`);
     change.title = "Change it and send it again: what came after it goes";
-    change.onclick = () => startEditing(m);
+    // by its place in the chat: the chat is read again after each answer, as new objects
+    const at = chat?.messages.indexOf(m) ?? -1;
+    change.onclick = () => startEditing(at);
     meta.append(change);
     row.append(bubble, meta);
     return row;
@@ -549,10 +551,10 @@ let attached: Attached = nothing();
 let changing: number | null = null;
 
 /** Edit on one of the user's requests: back in the box, with what went with it. */
-function startEditing(m: Message) {
+function startEditing(at: number) {
   if (!chat || chat.running) return;
-  const at = chat.messages.indexOf(m);
-  if (at < 0) return;
+  const m = chat.messages[at];
+  if (!m || m.role !== "User" || m.auto) return toast("That message is gone");
   const back = takeBack(m);
   changing = at;
   const input = $<HTMLTextAreaElement>("input");
@@ -643,6 +645,8 @@ async function submit() {
     const from = changing ?? undefined;
     const { id } = await post<{ id: string }>("send", { chat: openId, text, attached, from });
     stopEditing(false);
+    // the chat is drawn again whole: the message edited isn't the last one, which alone is redrawn as it streams
+    if (from !== undefined) delete $("messages").dataset.chat;
     input.value = "";
     attached = nothing();
     renderAttached();
