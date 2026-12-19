@@ -1,6 +1,6 @@
 import { scratch } from "./_env.ts";
 import { expect, test } from "vite-plus/test";
-import type { Browser, BrowserPage } from "../src/browser.ts";
+import { address, type Browser, type BrowserPage } from "../src/browser.ts";
 import { Core } from "../src/core.ts";
 import { fakeServer } from "./_server.ts";
 import type { ToolCallRecord } from "../src/history.ts";
@@ -19,6 +19,7 @@ const call = (name: string, a: Record<string, unknown> = {}): ToolCallRecord => 
 /** A browser that gives the pages it's told, and keeps what it was asked. */
 function fakeBrowser(pages: Record<string, BrowserPage>) {
   const did: string[] = [];
+  const followed = { times: 0 };
   const at = (url: string) => pages[url] ?? { url, title: "", text: "", check: false };
   const b: Browser = {
     open: async (url) => (did.push(`open ${url}`), at(url)),
@@ -26,8 +27,9 @@ function fakeBrowser(pages: Record<string, BrowserPage>) {
     type: async (n, text, submit) => (did.push(`type ${n} ${text} ${submit}`), at(`type ${n}`)),
     screenshot: async () => (did.push("screenshot"), "data:image/jpeg;base64,AAAA"),
     show: (url) => void did.push(`show ${url ?? ""}`),
+    follow: () => void followed.times++,
   };
-  return { b, did };
+  return { b, did, followed };
 }
 
 const env = (browser: Browser, more: Partial<ToolEnv> = {}): ToolEnv => ({
@@ -72,7 +74,9 @@ test("browser: never this computer or the local network", async () => {
 test("browser: a check that doesn't pass comes up on the user's screen; with no one there, it's left", async () => {
   const wall = { url: "https://walled.example/", title: "Just a moment...", text: "", check: true };
   const { b, did } = fakeBrowser({ "https://walled.example/": wall });
-  expect(await run(call("browse", { url: wall.url }), env(b))).toMatch(/pass the check in that window/);
+  expect(await run(call("browse", { url: wall.url }), env(b))).toMatch(
+    /beside the chat now: tell the user to pass the check there/,
+  );
   expect(did).toEqual(["open https://walled.example/", "show "]);
   did.length = 0;
   expect(await run(call("browse", { url: wall.url }), env(b, { unattended: true }))).toMatch(
@@ -166,4 +170,21 @@ test("browser: read_page hands a page built by scripts to the browser", async ()
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("browser: the panel comes up beside the chat while the model browses, not for a scheduled task", async () => {
+  const { b, followed } = fakeBrowser({});
+  await run(call("browse", { url: "https://a.example/" }), env(b));
+  expect(followed.times).toBe(1);
+  await run(call("browse", { url: "https://a.example/" }), env(b, { unattended: true }));
+  expect(followed.times).toBe(1);
+});
+
+test("browser: the panel's address bar opens addresses and searches the rest", () => {
+  expect(address("https://a.example/x")).toBe("https://a.example/x");
+  expect(address(" reddit.com/r/LocalLLaMA ")).toBe("https://reddit.com/r/LocalLLaMA");
+  expect(address("example.org:8080/a")).toBe("https://example.org:8080/a");
+  expect(address("llama.cpp server")).toBe("https://duckduckgo.com/?q=llama.cpp%20server");
+  expect(address("llama.cpp")).toBe("https://llama.cpp");
+  expect(address("   ")).toBeNull();
 });

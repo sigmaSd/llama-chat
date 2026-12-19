@@ -33,7 +33,7 @@ import {
   message as skillMessage,
   prompt as skillsPrompt,
 } from "./skills.ts";
-import type { Browser } from "./browser.ts";
+import type { Browser, BrowserPlace } from "./browser.ts";
 import { definitions, run as runTool, TOOL_NOTE } from "./tools.ts";
 
 /** What the shell does for the core (absent in tests and the browser mode). */
@@ -87,7 +87,9 @@ export type Change =
   | { what: "library" }
   | { what: "chat"; id: string }
   /** show this chat (a notification was clicked) */
-  | { what: "open"; id: string };
+  | { what: "open"; id: string }
+  /** the browser panel's state (GET /api/browser) */
+  | { what: "browser" };
 
 const SYSTEM = `You are a helpful assistant the user talks to from their computer. Answer directly and
 concisely; give detail when asked for it. Use Markdown only where it helps (lists, code).`;
@@ -373,13 +375,40 @@ export class Core {
     return this.artifacts.list.map((a) => ({ ...a, versions: this.artifacts.versions(a) }));
   }
 
-  /** Opens an artifact, or a page of the files, in a window of its own. */
-  /** A browser step's View page: the browser's window on the user's screen, at that step's page. */
+  /** A browser step's View page: the browser panel on the user's screen, at that step's page. */
   showBrowser(url?: string) {
-    if (!this.shell.browser) throw new Error("there's no browser here");
-    this.shell.browser.show(url);
+    this.#browser().show(url);
   }
 
+  /** The browser panel as the window draws it; null where there's no browser (the browser mode). */
+  browserState() {
+    return this.shell.browser?.state?.() ?? null;
+  }
+
+  /** The browser panel's buttons and address bar, and where the window has room for its page. */
+  browserDo(what: "close" | "back" | "forward" | "reload" | "external") {
+    this.#browser()[what]?.();
+  }
+
+  browserGo(input: string) {
+    this.#browser().go?.(input);
+  }
+
+  browserPlace(at: BrowserPlace) {
+    this.#browser().place?.(at);
+  }
+
+  /** The shell's browser moved, loaded or closed: the window redraws its panel. */
+  browserChanged() {
+    this.#notify({ what: "browser" });
+  }
+
+  #browser(): Browser {
+    if (!this.shell.browser) throw new UserError("There's no browser here");
+    return this.shell.browser;
+  }
+
+  /** Opens an artifact, or a page of the files, in a window of its own. */
   openPage(target: { path: string } | { artifact: string }) {
     if (!this.shell.pages) throw new UserError("Pages open only in the desktop app");
     this.shell.pages.open(target);
@@ -669,6 +698,7 @@ export class Core {
       ? this.#open(id)
       : { id: crypto.randomUUID(), task: "Chat", name: null, mailed: false, messages: [] };
     if (this.#running.has(chat.id)) throw new UserError("Wait for the answer, or stop it");
+    this.shell.browser?.turn?.();
     this.#chats.set(chat.id, chat);
     // the chat shows what was typed; the model also reads when (stamp) and the files' text
     const m = withAttached(text, attached);

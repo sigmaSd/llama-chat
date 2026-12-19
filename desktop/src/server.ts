@@ -11,6 +11,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createServer as createNetServer } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { readAttached } from "./attach.ts";
+import type { BrowserPlace } from "./browser.ts";
 import { type Core, UserError } from "./core.ts";
 import { CSP, guard, newSecret } from "./guard.ts";
 
@@ -50,6 +51,14 @@ function readBody(req: IncomingMessage, limit = 32 << 20): Promise<Buffer> {
 /** What the window may ask, by name: POST /api/<name> with a JSON body. */
 function actions(core: Core): Record<string, (b: Record<string, unknown>) => unknown> {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
+  /** Where the browser panel's page goes, in the window's CSS pixels; null while something covers it. */
+  const place = (v: unknown): BrowserPlace => {
+    const o = v as Record<string, unknown> | null;
+    const n = (k: string) => (typeof o?.[k] === "number" && Number.isFinite(o[k]) ? Math.max(0, o[k]) : 0);
+    return o && typeof o === "object"
+      ? { x: n("x"), y: n("y"), width: n("width"), height: n("height") }
+      : null;
+  };
   return {
     settings: (b) => core.setSettings(b),
     models: () => core.refreshModels(),
@@ -72,6 +81,13 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     schedules: () => core.schedulesState(),
     artifacts: () => core.artifactsState(),
     "browser-show": (b) => core.showBrowser(b.url ? str(b.url) : undefined),
+    "browser-place": (b) => core.browserPlace(place(b.at)),
+    "browser-go": (b) => core.browserGo(str(b.input)),
+    "browser-close": () => core.browserDo("close"),
+    "browser-back": () => core.browserDo("back"),
+    "browser-forward": () => core.browserDo("forward"),
+    "browser-reload": () => core.browserDo("reload"),
+    "browser-external": () => core.browserDo("external"),
     "page-open": (b) => core.openPage(b.artifact ? { artifact: str(b.artifact) } : { path: str(b.path) }),
     "artifact-delete": (b) => core.artifacts.delete(str(b.id)),
     "artifact-use": (b) => core.artifacts.use(str(b.id), Number(b.version)),
@@ -142,6 +158,7 @@ export async function serve(core: Core, uiDir: string, wantPort = 0): Promise<Se
         if (req.method === "GET") {
           if (name === "state") return send(res, 200, core.state());
           if (name === "chat") return send(res, 200, core.chat(url.searchParams.get("id") ?? ""));
+          if (name === "browser") return send(res, 200, core.browserState());
           if (name === "events") {
             res.writeHead(200, {
               "content-type": "text/event-stream",

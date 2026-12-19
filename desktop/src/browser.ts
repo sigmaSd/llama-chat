@@ -12,7 +12,21 @@ export interface BrowserPage {
   check: boolean;
 }
 
-/** What the shell's browser does for the tools (absent in tests and the browser mode). */
+/** The browser panel, as the window draws it: beside the chat, on the right. */
+export interface BrowserState {
+  /** The panel is open. */
+  open: boolean;
+  url: string;
+  title: string;
+  back: boolean;
+  forward: boolean;
+  loading: boolean;
+}
+
+/** Where the window has room for the page, in its CSS pixels; null while something covers it (a menu, a sheet). */
+export type BrowserPlace = { x: number; y: number; width: number; height: number } | null;
+
+/** What the shell's browser does for the tools and the window (absent in tests and the browser mode). */
 export interface Browser {
   /** Opens a page and reads it once it settles; `show` brings the window up on the user's screen. */
   open: (url: string, show?: boolean) => Promise<BrowserPage>;
@@ -22,8 +36,31 @@ export interface Browser {
   type: (n: number, text: string, submit: boolean) => Promise<BrowserPage>;
   /** The visible part of the page, as a JPEG data URL. */
   screenshot: () => Promise<string>;
-  /** The window on the user's screen: [url] in it when given (a step's card), else the page it has. */
+  /** The panel opened by the user (a step's card, a site's check): [url] in it when given, else the page it has. */
   show: (url?: string) => void;
+  /** The panel comes up beside the chat while the model uses the browser, unless the user just closed it. */
+  follow?: () => void;
+  /** The user sent a message: the panel may come up by itself again. */
+  turn?: () => void;
+  /** For the window's panel: its state, where the page goes, and its buttons. */
+  state?: () => BrowserState;
+  place?: (at: BrowserPlace) => void;
+  close?: () => void;
+  go?: (input: string) => void;
+  back?: () => void;
+  forward?: () => void;
+  reload?: () => void;
+  /** The page the panel shows, in the user's own browser. */
+  external?: () => void;
+}
+
+/** What the user typed in the panel's address bar: an address opens, anything else is searched. */
+export function address(input: string): string | null {
+  const t = input.trim();
+  if (!t) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return t;
+  if (!t.includes(" ") && /^[^/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(t)) return `https://${t}`;
+  return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
 }
 
 /** A site's check for a human, by the title it shows meanwhile. */
@@ -32,7 +69,7 @@ export const CHECK =
 
 /** The model's reading of a check that didn't pass by itself: the window is up for the user to pass it. */
 export const CHECK_NOTE =
-  "The site shows a check for a human that didn't pass by itself. It's open on the user's screen now: tell them to pass the check in that window, then ask you again.";
+  "The site shows a check for a human that didn't pass by itself. It's open in the browser beside the chat now: tell the user to pass the check there, then ask you again.";
 
 /** As unattended (a scheduled task): no one is there to pass it. */
 export const CHECK_NOTE_UNATTENDED =

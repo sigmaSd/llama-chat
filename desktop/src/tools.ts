@@ -319,6 +319,8 @@ function needBrowser(env: ToolEnv): Browser {
 function browsed(call: ToolCallRecord, env: ToolEnv, page: BrowserPage): BrowserPage | null {
   call.browser = true;
   call.page = page.url;
+  // the user sees what the model does, in the panel beside the chat
+  if (!env.unattended) env.browser?.follow?.();
   if (page.check) {
     if (!env.unattended) env.browser?.show();
     return null;

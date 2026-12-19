@@ -134,7 +134,12 @@ async function main() {
     installUpdate: installNow,
   };
   core.shell.pages = pages(core, ICON);
-  core.shell.browser = browser(ICON, () => !NO_WINDOW && !mainWindow && !othersOpen());
+  core.shell.browser = browser(
+    ICON,
+    () => mainWindow,
+    () => !NO_WINDOW && !mainWindow && !othersOpen(),
+    () => core.browserChanged(),
+  );
   await core.init();
 
   // the same port every launch: the page's own storage belongs to its origin (src/server.ts)

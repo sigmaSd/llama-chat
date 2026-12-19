@@ -16,6 +16,7 @@ import { ChatList } from "./chat-list.ts";
 import { type Efforts, EffortMenu } from "./effort.ts";
 import { Library } from "./library.ts";
 import { Recorder } from "./voice.ts";
+import { browserPanel } from "./browser-panel.ts";
 
 interface Model {
   id: string;
@@ -117,6 +118,11 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  forward: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  reload: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
+  external:
+    '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   cloud: '<path d="M17.5 19H7a5 5 0 1 1 .9-9.9A6 6 0 0 1 19.4 11 4 4 0 0 1 17.5 19z"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
@@ -893,13 +899,18 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+const panel = browserPanel({ get, post, icon, fail });
+void panel.refresh().catch(fail);
+
 const events = new EventSource("/api/events");
 events.onmessage = (e) => {
   const c = JSON.parse(String(e.data)) as
     | { what: "state" }
     | { what: "library" }
+    | { what: "browser" }
     | { what: "chat" | "open"; id: string };
   if (c.what === "state") loadState().catch(fail);
+  else if (c.what === "browser") panel.refresh().catch(fail);
   else if (c.what === "library") void library.refresh();
   else if (c.what === "open") {
     // a notification was clicked: its chat, over whatever sheet was open

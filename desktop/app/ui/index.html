@@ -48,6 +48,42 @@
           </div>
         </form>
       </main>
+      <section id="browser" hidden>
+        <div id="browser-resize" title="Drag to resize"></div>
+        <form id="browser-go" class="browser-bar">
+          <button type="button" class="icon-button" id="browser-back" title="Back" aria-label="Back"></button>
+          <button
+            type="button"
+            class="icon-button"
+            id="browser-forward"
+            title="Forward"
+            aria-label="Forward"
+          ></button>
+          <button
+            type="button"
+            class="icon-button"
+            id="browser-reload"
+            title="Reload"
+            aria-label="Reload"
+          ></button>
+          <input id="browser-address" spellcheck="false" placeholder="Address, or words to search" />
+          <button
+            type="button"
+            class="icon-button"
+            id="browser-external"
+            title="Open in your browser"
+            aria-label="Open in your browser"
+          ></button>
+          <button
+            type="button"
+            class="icon-button"
+            id="browser-close"
+            title="Close the browser"
+            aria-label="Close the browser"
+          ></button>
+        </form>
+        <div id="browser-page"></div>
+      </section>
     </div>
     <div id="settings" class="sheet" hidden></div>
     <div id="library" class="sheet" hidden></div>
