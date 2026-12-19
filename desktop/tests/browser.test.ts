@@ -1,6 +1,6 @@
 import { scratch } from "./_env.ts";
 import { expect, test } from "vite-plus/test";
-import { address, type Browser, type BrowserPage } from "../src/browser.ts";
+import { address, type Browser, type BrowserPage, Numbers } from "../src/browser.ts";
 import { Core } from "../src/core.ts";
 import { fakeServer } from "./_server.ts";
 import type { ToolCallRecord } from "../src/history.ts";
@@ -187,4 +187,18 @@ test("browser: the panel's address bar opens addresses and searches the rest", (
   expect(address("llama.cpp server")).toBe("https://duckduckgo.com/?q=llama.cpp%20server");
   expect(address("llama.cpp")).toBe("https://llama.cpp");
   expect(address("   ")).toBeNull();
+});
+
+test("browser: numbers count on from page to page, and a link's number keeps where it goes", () => {
+  const n = new Numbers();
+  const el = (k: number, h = "") => ({ n: k, k: h ? "link" : "button", l: "", h });
+  n.take({ last: 12, els: [el(1, "https://r.example/feed"), el(9, "https://r.example/post/2"), el(10)] });
+  expect(n.next).toBe(12);
+  // the next page counts on from 12; a page read again keeps its numbers (the last given stays as it was)
+  n.take({ last: 30, els: [el(13, "https://r.example/post/1/comments")] });
+  n.take({ last: 12, els: [] });
+  expect(n.next).toBe(30);
+  expect(n.link(9)).toBe("https://r.example/post/2");
+  expect(n.link(10)).toBeUndefined();
+  expect(n.link(99)).toBeUndefined();
 });

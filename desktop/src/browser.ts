@@ -77,6 +77,36 @@ export const CHECK_NOTE_UNATTENDED =
 
 const PART = 12_000;
 
+/** What the page script gives besides the page: the last number used, and each numbered element. */
+export interface Numbered {
+  last: number;
+  els: { n: number; k: string; l: string; h: string }[];
+}
+
+/**
+ * The [numbers] of every page the browser read, counted on from one page to the next, and where each link
+ * goes: browser_click opens a link's number from a page it has left (the feed's posts, from a post).
+ */
+export class Numbers {
+  next = 0;
+  #links = new Map<number, string>();
+
+  take(read: Numbered) {
+    this.next = Math.max(this.next, read.last);
+    for (const e of read.els) {
+      if (!e.h) continue;
+      this.#links.delete(e.n);
+      this.#links.set(e.n, e.h);
+    }
+    while (this.#links.size > 5000) this.#links.delete(this.#links.keys().next().value!);
+  }
+
+  /** Where the link numbered n goes, on whichever page it was. */
+  link(n: number): string | undefined {
+    return this.#links.get(n);
+  }
+}
+
 /** Pages read in the browser, by address: read_page reads on from them rather than fetching them again. */
 const pages = new Map<string, BrowserPage>();
 
@@ -139,17 +169,18 @@ return true})()`;
  * `<article>`: a feed's first article is one post), else the page
  * without its menus, header, footer and blocks that are nearly all links. Links, buttons and fields get
  * [numbers]; in the left-out parts only the fields do (a shop's search box sits in its header). Android's.
+ * The numbers count on from [base], through every page read: an element keeps its number when the page is
+ * read again, and a link's number still opens it once the browser has left its page (Numbers).
  */
-export const EXTRACT = `(function(){
+export const extract = (base: number) => `(function(){
 var SKIP='script,style,noscript,svg,template,iframe,canvas';
 var CHROME='nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=menu],[role=menubar],[aria-hidden=true],dialog:not([open])';
-document.querySelectorAll('[data-llama]').forEach(function(e){e.removeAttribute('data-llama')});
-var n=0,out=[],els=[];
+var n=${base},out=[],els=[];
 function vis(e){var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>0||r.height>0||s.display==='contents'}
 function dense(e){if(e.querySelector('main,[role=main]'))return false;var t=(e.innerText||'').length;if(t<300)return false;var a=e.querySelectorAll('a'),l=0;if(a.length<15)return false;a.forEach(function(x){l+=(x.innerText||'').length});return l/t>0.75}
 function label(e){return((e.innerText||e.value||e.getAttribute('aria-label')||e.title||e.placeholder||e.alt||'')+'').replace(/\\s+/g,' ').trim().slice(0,80)}
 function where(h){try{var u=new URL(h),p=decodeURIComponent(u.pathname+u.search);if(p.length>70)p=p.slice(0,40)+'…'+p.slice(-28);return(u.host===location.host?'':u.host)+p}catch(e){return h.slice(0,70)}}
-function number(c,kind){n++;c.setAttribute('data-llama',n);els.push({n:n,k:kind,l:label(c),h:c.tagName==='A'?c.href:''});return n}
+function number(c,kind){var k=+c.getAttribute('data-llama');if(!k){k=++n;c.setAttribute('data-llama',k)}els.push({n:k,k:kind,l:label(c),h:c.tagName==='A'?c.href:''});return k}
 function field(c){var t=c.tagName==='SELECT'?'choice':c.tagName==='TEXTAREA'?'text box':(c.type||'text')+' field';
  if(c.type==='submit'||c.type==='button'){out.push(' ['+number(c,'button')+': '+label(c)+'] ');return}
  var k=number(c,'field');var d=c.placeholder||c.getAttribute('aria-label')||c.name||'';
@@ -187,5 +218,5 @@ if(root!==document.body){
 }
 walk(root,false);
 var text=out.join('').replace(/[ \\t\\u00a0]+/g,' ').replace(/ *\\n */g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim();
-return {url:location.href,title:document.title,text:text,check:${CHECK}.test(document.title)};
+return {url:location.href,title:document.title,text:text,check:${CHECK}.test(document.title),last:n,els:els};
 })()`;

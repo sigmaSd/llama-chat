@@ -82,7 +82,7 @@ export const DEFINITIONS = [
   ),
   fn(
     "browser_click",
-    "Click a numbered link or button on the browser's page, and read the page that follows.",
+    "Click a numbered link or button on the browser's page, and read the page that follows. A link's number from a page read before opens it too.",
     { number: p("integer", "The [number] from the page") },
     ["number"],
   ),

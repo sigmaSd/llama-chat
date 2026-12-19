@@ -13,7 +13,9 @@ import {
   type BrowserPlace,
   type BrowserState,
   clickScript,
-  EXTRACT,
+  extract,
+  type Numbered,
+  Numbers,
   STATE,
   typeScript,
 } from "../../src/browser.ts";
@@ -235,7 +237,12 @@ export function browser(
     }
   };
 
-  const read = () => js<BrowserPage>(EXTRACT);
+  const numbers = new Numbers();
+  const read = async (): Promise<BrowserPage> => {
+    const r = await js<BrowserPage & Numbered>(extract(numbers.next));
+    numbers.take(r);
+    return { url: r.url, title: r.title, text: r.text, check: r.check };
+  };
   const opened = () => {
     if (!view || view.webContents.isDestroyed()) throw new Error("no page is open: browse to one first");
     return view.webContents;
@@ -274,8 +281,14 @@ export function browser(
     async click(n) {
       opened();
       const before = loads;
-      if (!(await js<boolean>(clickScript(n))))
-        throw new Error(`there is no [${n}] on the page any more: read it again`);
+      if (!(await js<boolean>(clickScript(n)))) {
+        // a link from a page left behind: opened from where it goes
+        const to = numbers.link(n);
+        if (!to || !web(to)) throw new Error(`there is no [${n}] on the page any more: read it again`);
+        load(to);
+        await settle(before);
+        return read();
+      }
       await settle(before, false);
       return read();
     },
