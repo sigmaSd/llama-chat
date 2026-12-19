@@ -1,0 +1,153 @@
+// The model's own browser, as the Android app has it (Browser.kt): one window out of sight that runs the pages'
+// scripts, so it reads what plain fetching can't (pages built by scripts, sites behind a browser check). Its
+// links, buttons and fields get [numbers] in the text it gives, for browser_click and browser_type. The window
+// itself is the shell's (shell/electron/browser.ts); what's here has no Electron in it: the script that reads a
+// page, and the page as the model reads it.
+
+/** A page read in the browser. `check`: a site's check for a human is still up. */
+export interface BrowserPage {
+  url: string;
+  title: string;
+  text: string;
+  check: boolean;
+}
+
+/** What the shell's browser does for the tools (absent in tests and the browser mode). */
+export interface Browser {
+  /** Opens a page and reads it once it settles; `show` brings the window up on the user's screen. */
+  open: (url: string, show?: boolean) => Promise<BrowserPage>;
+  /** Clicks a numbered link or button, and reads what follows. */
+  click: (n: number) => Promise<BrowserPage>;
+  /** Types into a numbered field (Enter after it with submit), and reads what follows. */
+  type: (n: number, text: string, submit: boolean) => Promise<BrowserPage>;
+  /** The visible part of the page, as a JPEG data URL. */
+  screenshot: () => Promise<string>;
+  /** The window on the user's screen: [url] in it when given (a step's card), else the page it has. */
+  show: (url?: string) => void;
+}
+
+/** A site's check for a human, by the title it shows meanwhile. */
+export const CHECK =
+  /just a moment|attention required|verify you are human|checking your browser|un instant/i;
+
+/** The model's reading of a check that didn't pass by itself: the window is up for the user to pass it. */
+export const CHECK_NOTE =
+  "The site shows a check for a human that didn't pass by itself. It's open on the user's screen now: tell them to pass the check in that window, then ask you again.";
+
+/** As unattended (a scheduled task): no one is there to pass it. */
+export const CHECK_NOTE_UNATTENDED =
+  "The site shows a check for a human that didn't pass by itself, and no one is here to pass it: use another source.";
+
+const PART = 12_000;
+
+/** Pages read in the browser, by address: read_page reads on from them rather than fetching them again. */
+const pages = new Map<string, BrowserPage>();
+
+export function remember(page: BrowserPage) {
+  pages.delete(page.url);
+  pages.set(page.url, page);
+  while (pages.size > 20) pages.delete(pages.keys().next().value!);
+}
+
+export function remembered(url: string): BrowserPage | undefined {
+  return pages.get(url);
+}
+
+/** One part of a page for the model, ending at a line break when one is near, with how to read on. */
+export function part(page: BrowserPage, offset: number): string {
+  const text = page.text;
+  const from = Math.max(0, Math.min(offset, text.length));
+  let to = Math.min(from + PART, text.length);
+  if (to < text.length) {
+    const nl = text.lastIndexOf("\n", to);
+    if (nl > from + (PART * 2) / 3) to = nl;
+  }
+  const more =
+    to < text.length
+      ? `\n\n[Characters ${from}-${to} of ${text.length}. To read on: read_page with offset ${to}.]`
+      : from > 0
+        ? "\n\n[End of the page.]"
+        : "";
+  return (
+    `Title: ${page.title}\nAddress: ${page.url}\n(In the browser: browser_click and browser_type take the [numbers].)\n\n` +
+    (text.slice(from, to) || "(The page shows no text.)") +
+    more
+  );
+}
+
+/** The page's state while it settles: loaded, how much text, a check up. */
+export const STATE = `JSON.stringify({r:document.readyState,n:(document.body&&document.body.innerText||'').length,c:${CHECK}.test(document.title)})`;
+
+/** Clicks the element numbered n: false when it's gone. */
+export const clickScript = (n: number) =>
+  `(function(){var e=document.querySelector('[data-llama="${n}"]');if(!e)return false;e.scrollIntoView({block:'center'});e.click();return true})()`;
+
+/** Types into the field numbered n, as a person would (the frameworks see input and change), then Enter. */
+export const typeScript = (n: number, text: string, submit: boolean) => `(function(){
+var e=document.querySelector('[data-llama="${n}"]');if(!e)return false;
+if(!/^(INPUT|TEXTAREA)$/.test(e.tagName))return 'not a field';
+e.focus();
+var proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+var set=Object.getOwnPropertyDescriptor(proto,'value');if(set&&set.set)set.set.call(e,${JSON.stringify(text)});else e.value=${JSON.stringify(text)};
+e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));
+if(${submit}){
+var k={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true};
+e.dispatchEvent(new KeyboardEvent('keydown',k));e.dispatchEvent(new KeyboardEvent('keypress',k));e.dispatchEvent(new KeyboardEvent('keyup',k));
+if(e.form){if(e.form.requestSubmit)e.form.requestSubmit();else e.form.submit();}
+}
+return true})()`;
+
+/**
+ * The page as text for the model: the main content (`<main>`, `<article>`) when it has some, else the page
+ * without its menus, header, footer and blocks that are nearly all links. Links, buttons and fields get
+ * [numbers]; in the left-out parts only the fields do (a shop's search box sits in its header). Android's.
+ */
+export const EXTRACT = `(function(){
+var SKIP='script,style,noscript,svg,template,iframe,canvas';
+var CHROME='nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=menu],[role=menubar],[aria-hidden=true],dialog:not([open])';
+document.querySelectorAll('[data-llama]').forEach(function(e){e.removeAttribute('data-llama')});
+var n=0,out=[],els=[];
+function vis(e){var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>0||r.height>0||s.display==='contents'}
+function dense(e){var t=(e.innerText||'').length;if(t<300)return false;var a=e.querySelectorAll('a'),l=0;if(a.length<15)return false;a.forEach(function(x){l+=(x.innerText||'').length});return l/t>0.75}
+function label(e){return((e.innerText||e.value||e.getAttribute('aria-label')||e.title||e.placeholder||e.alt||'')+'').replace(/\\s+/g,' ').trim().slice(0,80)}
+function where(h){try{var u=new URL(h),p=decodeURIComponent(u.pathname+u.search);if(p.length>70)p=p.slice(0,40)+'…'+p.slice(-28);return(u.host===location.host?'':u.host)+p}catch(e){return h.slice(0,70)}}
+function number(c,kind){n++;c.setAttribute('data-llama',n);els.push({n:n,k:kind,l:label(c),h:c.tagName==='A'?c.href:''});return n}
+function field(c){var t=c.tagName==='SELECT'?'choice':c.tagName==='TEXTAREA'?'text box':(c.type||'text')+' field';
+ if(c.type==='submit'||c.type==='button'){out.push(' ['+number(c,'button')+': '+label(c)+'] ');return}
+ var k=number(c,'field');var d=c.placeholder||c.getAttribute('aria-label')||c.name||'';
+ var v=c.tagName==='SELECT'?(c.options[c.selectedIndex]||{}).text:(c.type==='checkbox'||c.type==='radio')?(c.checked?'ticked':'not ticked'):c.value;
+ out.push(' ['+k+': '+t+(d?' “'+d+'”':'')+(v?' = '+v:'')+'] ')}
+var main=document.querySelector('main,[role=main],article');
+var root=main&&(main.innerText||'').trim().length>400?main:document.body;
+function walk(e,chrome){
+ for(var c=e.firstChild;c;c=c.nextSibling){
+  if(c.nodeType===3){if(!chrome){var t=c.textContent.replace(/\\s+/g,' ');if(t.trim())out.push(t)}continue}
+  if(c.nodeType!==1||c.matches(SKIP)||!vis(c))continue;
+  var tag=c.tagName;
+  if(/^(INPUT|SELECT|TEXTAREA)$/.test(tag)){if(c.type!=='hidden')field(c);continue}
+  var ch=chrome||(root===document.body&&(c.matches(CHROME)||dense(c)));
+  if(ch){walk(c,true);continue}
+  var block=/^(P|DIV|LI|H[1-6]|TR|SECTION|ARTICLE|UL|OL|TABLE|BR|DD|DT|FORM|FIGURE|BLOCKQUOTE|PRE)$/.test(tag);
+  if(block)out.push('\\n');
+  if(/^H[1-6]$/.test(tag))out.push('#'.repeat(+tag[1])+' ');
+  if(tag==='IMG'&&c.alt)out.push('[image: '+c.alt.trim()+'] ');
+  if(tag==='A'&&c.href&&/^https?:/.test(c.href)){var k=number(c,'link');out.push('['+k+((c.innerText||'').trim()?'':': '+(c.getAttribute('aria-label')||where(c.href)))+'] ')}
+  else if(tag==='BUTTON'||c.getAttribute('role')==='button'){
+   if(!(c.innerText||'').trim()){var l=label(c);if(l)out.push(' ['+number(c,'button')+': '+l+'] ');continue}
+   out.push('['+number(c,'button')+': ');walk(c,false);out.push('] ');continue}
+  walk(c,false);
+  if(block)out.push('\\n');
+  if(tag==='TD'||tag==='TH')out.push(' | ');
+ }
+}
+if(root!==document.body){
+ document.querySelectorAll('input,select,textarea').forEach(function(c){
+  if(root.contains(c)||c.type==='hidden'||c.type==='submit'||c.type==='button'||!vis(c))return;
+  field(c);out.push('\\n');
+ });
+ out.push('\\n');
+}
+walk(root,false);
+var text=out.join('').replace(/[ \\t\\u00a0]+/g,' ').replace(/ *\\n */g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim();
+return {url:location.href,title:document.title,text:text,check:${CHECK}.test(document.title)};
+})()`;

@@ -33,6 +33,7 @@ import {
   message as skillMessage,
   prompt as skillsPrompt,
 } from "./skills.ts";
+import type { Browser } from "./browser.ts";
 import { definitions, run as runTool, TOOL_NOTE } from "./tools.ts";
 
 /** What the shell does for the core (absent in tests and the browser mode). */
@@ -44,6 +45,8 @@ export interface Shell {
   openExternal?: (url: string) => void;
   /** The agents' gateway (src/agents.ts), where the shell can run it. */
   agents?: AgentsHost;
+  /** The model's browser, a window out of sight (src/browser.ts, shell/electron/browser.ts). */
+  browser?: Browser;
   /** Windows for the model's pages and the user's artifacts (shell/electron/pages.ts). */
   pages?: {
     open: (target: { path: string } | { artifact: string }) => void;
@@ -371,6 +374,12 @@ export class Core {
   }
 
   /** Opens an artifact, or a page of the files, in a window of its own. */
+  /** A browser step's View page: the browser's window on the user's screen, at that step's page. */
+  showBrowser(url?: string) {
+    if (!this.shell.browser) throw new Error("there's no browser here");
+    this.shell.browser.show(url);
+  }
+
   openPage(target: { path: string } | { artifact: string }) {
     if (!this.shell.pages) throw new UserError("Pages open only in the desktop app");
     this.shell.pages.open(target);
@@ -860,6 +869,7 @@ export class Core {
         }
         for (const c of answer.toolCalls) c.state = "Waiting"; // they run one after another
         this.#notify({ what: "chat", id: chat.id });
+        const shots: string[] = [];
         for (const call of answer.toolCalls) {
           if (stop.signal.aborted) break; // the rest get "Stopped by the user." from mend()
           call.state = "Running";
@@ -876,9 +886,20 @@ export class Core {
             artifacts: this.artifacts,
             pages: this.shell.pages,
             unattended: this.#unattended.has(chat.id),
+            browser: this.shell.browser,
+            image: (shot) => shots.push(shot),
           });
           chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
           this.#notify({ what: "chat", id: chat.id });
+        }
+        // Tool results carry text only: a screenshot follows as a message of its own, and only the latest is
+        // kept (each is thousands of tokens).
+        if (shots.length) {
+          for (let i = chat.messages.length - 1; i >= 0; i--)
+            if (chat.messages[i].auto && chat.messages[i].images.length) chat.messages.splice(i, 1);
+          chat.messages.push(
+            message("User", "[The screenshot you asked for.]", { images: shots.slice(-1), auto: true }),
+          );
         }
         // how full the context is now, after the round's last result (the model stops browsing in time)
         const note = budget(chat.messages, size);

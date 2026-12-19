@@ -1,5 +1,5 @@
 // The model's tools on the desktop: a subset of the Android app's (Tools.kt) that makes sense on a computer —
-// the web (search, read a page), a calculator, the clipboard, opening a link in the browser, and the model's
+// the web (search, read a page, a browser the model drives), a calculator, the clipboard, opening a link in the browser, and the model's
 // files (notes, data, pages) and skills. The same names, descriptions and arguments as on Android, so a chat
 // moves between the two apps with its calls. What reaches outside the app on its own (opening a link) or can't
 // be undone (deleting a file) waits for the user's OK in the chat. The tools that read the user's own data
@@ -12,7 +12,16 @@ import type { ToolCallRecord } from "./history.ts";
 import { DAY_NAMES, fromArguments, localTime, type Schedules, shortTime, whenText } from "./schedules.ts";
 import { install } from "./skills.ts";
 import { args } from "./tool-labels.ts";
-import { checkUrl, readPage, search } from "./web.ts";
+import {
+  type Browser,
+  CHECK_NOTE,
+  CHECK_NOTE_UNATTENDED,
+  type BrowserPage,
+  part,
+  remember,
+  remembered,
+} from "./browser.ts";
+import { checkUrl, NeedsBrowser, readPage, search } from "./web.ts";
 
 /** What the tools need from around them: the shell's clipboard and browser, the user's settings. */
 export interface ToolEnv {
@@ -31,6 +40,10 @@ export interface ToolEnv {
   pages?: { open: (target: { path: string }) => void; check: (path: string) => Promise<string> };
   /** No one is there (a scheduled task): a page isn't brought up on screen. */
   unattended?: boolean;
+  /** The model's browser (src/browser.ts), a window out of sight. */
+  browser?: Browser;
+  /** An image for the model to see after the results (a screenshot of the browser's page). */
+  image?: (dataUrl: string) => void;
 }
 
 const p = (type: string, description: string) => ({ type, description });
@@ -49,7 +62,7 @@ export const DEFINITIONS = [
   ),
   fn(
     "read_page",
-    "Read a web page's main text (menus left out), or an API's JSON as it is, in parts of 12000 characters: to read on, call again with the offset it gives. For a big JSON answer, name the keys you need in keep.",
+    "Read a web page's main text (menus left out), or an API's JSON as it is, in parts of 12000 characters: to read on, call again with the offset it gives. For a big JSON answer, name the keys you need in keep. Pages that need a browser open in the browser by themselves.",
     {
       url: p("string", "The page's address"),
       offset: p("integer", "Where to start reading (default 0)"),
@@ -61,6 +74,29 @@ export const DEFINITIONS = [
     },
     ["url"],
   ),
+  fn(
+    "browse",
+    "Open a page in the app's browser, which runs its scripts: for shops and sites that build pages with JavaScript, block plain reading, or need clicking through (search boxes, filters, next pages). Its links, buttons and fields come numbered, as [12]: to follow a link, click its number rather than typing an address you guess.",
+    { url: p("string", "The page's address") },
+    ["url"],
+  ),
+  fn(
+    "browser_click",
+    "Click a numbered link or button on the browser's page, and read the page that follows.",
+    { number: p("integer", "The [number] from the page") },
+    ["number"],
+  ),
+  fn(
+    "browser_type",
+    "Type into a numbered field on the browser's page (a search box), press Enter, and read the page that follows.",
+    {
+      number: p("integer", "The field's [number]"),
+      text: p("string", "What to type"),
+      submit: p("boolean", "Press Enter after (default true)"),
+    },
+    ["number", "text"],
+  ),
+  fn("browser_screenshot", "See the browser's page as an image (for pictures, charts, layouts).", {}, []),
   fn(
     "calculate",
     "Run JavaScript for exact arithmetic, dates, unit conversions and the like: the value of the last expression comes back, with anything console.log printed. No web, no files.",
@@ -271,6 +307,28 @@ function needSchedules(env: ToolEnv): Schedules {
   return env.schedules;
 }
 
+function needBrowser(env: ToolEnv): Browser {
+  if (!env.browser) throw new Error("there's no browser here");
+  return env.browser;
+}
+
+/**
+ * A page the browser read: remembered for reading on, and marked on the call (its card's View page). Null while
+ * a site's check is still up: the window comes up for the user to pass it, unless no one is there.
+ */
+function browsed(call: ToolCallRecord, env: ToolEnv, page: BrowserPage): BrowserPage | null {
+  call.browser = true;
+  call.page = page.url;
+  if (page.check) {
+    if (!env.unattended) env.browser?.show();
+    return null;
+  }
+  remember(page);
+  return page;
+}
+
+const checkNote = (env: ToolEnv) => (env.unattended ? CHECK_NOTE_UNATTENDED : CHECK_NOTE);
+
 function need(env: ToolEnv): Files {
   if (!env.files) throw new Error("the files can't be reached here");
   return env.files;
@@ -291,15 +349,65 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
         call.state = "Running";
         result = await search(s("query"), env.searxng, env.signal);
         break;
-      case "read_page":
+      case "read_page": {
         call.state = "Running";
-        result = await readPage(
-          s("url"),
-          typeof a.offset === "number" ? a.offset : 0,
-          Array.isArray(a.keep) ? a.keep.map(String) : [],
-          env.signal,
-        );
+        const offset = typeof a.offset === "number" ? a.offset : 0;
+        // a page the browser read is read on from there
+        const known = remembered(s("url"));
+        if (known) {
+          call.browser = true;
+          call.page = known.url;
+          result = part(known, offset);
+          break;
+        }
+        try {
+          result = await readPage(
+            s("url"),
+            offset,
+            Array.isArray(a.keep) ? a.keep.map(String) : [],
+            env.signal,
+            !!env.browser,
+          );
+        } catch (e) {
+          if (!(e instanceof NeedsBrowser)) throw e;
+          const page = browsed(call, env, await needBrowser(env).open(e.message));
+          result = page ? part(page, offset) : checkNote(env);
+        }
         break;
+      }
+      case "browse": {
+        call.state = "Running";
+        const url = checkUrl(s("url")).href;
+        const page = browsed(call, env, await needBrowser(env).open(url));
+        result = page ? part(page, 0) : checkNote(env);
+        break;
+      }
+      case "browser_click": {
+        call.state = "Running";
+        const page = browsed(call, env, await needBrowser(env).click(Number(a.number)));
+        result = page ? part(page, 0) : checkNote(env);
+        break;
+      }
+      case "browser_type": {
+        call.state = "Running";
+        const page = browsed(
+          call,
+          env,
+          await needBrowser(env).type(Number(a.number), s("text"), a.submit !== false),
+        );
+        result = page ? part(page, 0) : checkNote(env);
+        break;
+      }
+      case "browser_screenshot": {
+        call.state = "Running";
+        const shot = await needBrowser(env).screenshot();
+        call.browser = true;
+        env.image?.(shot);
+        result = env.image
+          ? "The screenshot follows. The user sees the page with View page on this step."
+          : "Taken, but it can't be shown to you here.";
+        break;
+      }
       case "calculate":
         call.state = "Running";
         result = await calculate(s("code"));

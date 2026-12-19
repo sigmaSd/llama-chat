@@ -71,6 +71,7 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     transcribe: async (b) => ({ text: await core.transcribe(Buffer.from(str(b.audio), "base64")) }),
     schedules: () => core.schedulesState(),
     artifacts: () => core.artifactsState(),
+    "browser-show": (b) => core.showBrowser(b.url ? str(b.url) : undefined),
     "page-open": (b) => core.openPage(b.artifact ? { artifact: str(b.artifact) } : { path: str(b.path) }),
     "artifact-delete": (b) => core.artifacts.delete(str(b.id)),
     "artifact-use": (b) => core.artifacts.use(str(b.id), Number(b.version)),

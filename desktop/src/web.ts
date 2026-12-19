@@ -196,17 +196,26 @@ export function keepKeys(json: unknown, keep: string[]): string {
   return out.join("\n") || `none of ${keep.join(", ")} in it`;
 }
 
-/** A page's text (or an API's JSON) from [offset], with where to read on when there's more. */
+/** A page plain fetching can't read (built by scripts, or behind a check): the browser can (src/browser.ts). */
+export class NeedsBrowser extends Error {}
+
+/**
+ * A page's text (or an API's JSON) from [offset], with where to read on when there's more. With [browser]
+ * there's one to fall back on: a page that needs it throws NeedsBrowser rather than saying it can't be read.
+ */
 export async function readPage(
   raw: string,
   offset = 0,
   keep: string[] = [],
   signal?: AbortSignal,
+  browser = false,
 ): Promise<string> {
   const u = checkUrl(raw);
   const r = await get(u.href, signal);
   const type = r.headers.get("content-type") ?? "";
   const body = await r.text();
+  // a site that turns plain fetching away (a check for a human, a bot wall) often lets a browser in
+  if (browser && [403, 429, 503].includes(r.status) && /html/.test(type)) throw new NeedsBrowser(u.href);
   if (!r.ok)
     throw new Error(`the site answered ${r.status}${body ? `: ${htmlToText(body).slice(0, 200)}` : ""}`);
   let text: string;
@@ -221,6 +230,7 @@ export async function readPage(
   } else if (/html|xml/.test(type) || /<html|<body|<!doctype/i.test(body.slice(0, 2000))) {
     title = htmlToText(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1] ?? "");
     text = htmlToText(mainPart(body));
+    if (text.length < 200 && /<script/i.test(body) && browser) throw new NeedsBrowser(u.href);
     if (text.length < 200 && /<script/i.test(body))
       text +=
         "\n\n(The page is built by scripts, which aren't run here: little of it can be read. Try another source.)";

@@ -95,6 +95,9 @@ interface ToolCall {
   arguments: string;
   state: "Streaming" | "Waiting" | "Running" | "Confirm" | "Done" | "Declined" | "Failed";
   result: string;
+  /** It used the model's browser, at this page. */
+  browser?: boolean;
+  page?: string | null;
 }
 interface Chat {
   id: string;
@@ -386,6 +389,14 @@ function toolView(c: ToolCall): HTMLElement {
     allow.onclick = () => decide(true);
     decline.onclick = () => decide(false);
     row.append(allow, decline);
+    card.append(row);
+  }
+  // a step in the model's browser: its page, on screen (to pass a site's check, or to see what it saw)
+  if (c.browser && c.state !== "Running") {
+    const row = el("div", "buttons");
+    const view = el("button", "", "View page");
+    view.onclick = () => post("browser-show", { url: c.page ?? "" }).catch(fail);
+    row.append(view);
     card.append(row);
   }
   if (c.result) {

@@ -8,7 +8,7 @@
 
 import {
   app,
-  type BrowserWindow,
+  BrowserWindow,
   clipboard,
   dialog,
   Menu,
@@ -27,6 +27,7 @@ import { keptPort, serve } from "../../src/server.ts";
 import type { Theme } from "../../src/settings.ts";
 import { agentsHost } from "./agents.ts";
 import { appMenu } from "./menu.ts";
+import { browser } from "./browser.ts";
 import { pages, registerPageScheme } from "./pages.ts";
 import { installNow, watchUpdates } from "./updates.ts";
 import { openWindow } from "./windows.ts";
@@ -43,6 +44,12 @@ registerPageScheme();
 if (app.isPackaged) app.commandLine.appendSwitch("log-level", "3");
 
 let mainWindow: BrowserWindow | null = null;
+
+/** A window of the user's besides the main one (an artifact's, or the browser on screen), minimized or not. */
+const othersOpen = () =>
+  BrowserWindow.getAllWindows().some(
+    (w) => w !== mainWindow && !w.isDestroyed() && (w.isVisible() || w.isMinimized()),
+  );
 
 /**
  * The main process's output, kept for when something goes wrong (userData/journal.log, restarted past 5 MB):
@@ -127,6 +134,7 @@ async function main() {
     installUpdate: installNow,
   };
   core.shell.pages = pages(core, ICON);
+  core.shell.browser = browser(ICON, () => !NO_WINDOW && !mainWindow && !othersOpen());
   await core.init();
 
   // the same port every launch: the page's own storage belongs to its origin (src/server.ts)
@@ -155,7 +163,11 @@ async function main() {
 
   const createWindow = () => {
     const win = openWindow(served.origin, ICON);
-    win.on("closed", () => (mainWindow = null));
+    win.on("closed", () => {
+      mainWindow = null;
+      // the model's browser stays out of sight, a window still: it doesn't keep the app running
+      if (!NO_WINDOW && !othersOpen()) app.quit();
+    });
     return win;
   };
   app.on("second-instance", (_e, _argv, _cwd, data) => {

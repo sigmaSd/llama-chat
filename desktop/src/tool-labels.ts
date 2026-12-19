@@ -37,6 +37,14 @@ export function label(call: ToolCallRecord): string {
       return `Copy “${s("text").slice(0, 60)}”`;
     case "open_url":
       return `Open ${short(s("url"))}`;
+    case "browse":
+      return `Browse ${short(s("url"))}`;
+    case "browser_click":
+      return `Click [${String(a.number ?? "")}]`;
+    case "browser_type":
+      return `Type “${s("text").slice(0, 60)}” into [${String(a.number ?? "")}]`;
+    case "browser_screenshot":
+      return "Look at the page";
     case "read_file":
       return s("path")
         ? `Read ${s("path")}${s("find") ? ` (lines with “${s("find")}”)` : ""}`
