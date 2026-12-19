@@ -5,7 +5,7 @@
 
 import "./desktop.ts";
 import MarkdownIt from "markdown-it";
-import { type Attached, isEmpty, nothing } from "../../src/attach.ts";
+import { type Attached, isEmpty, nothing, takeBack } from "../../src/attach.ts";
 import { add, entries } from "./attach.ts";
 import { label as toolLabel } from "../../src/tool-labels.ts";
 import { AGENTS_SERVER } from "../../src/agents.ts";
@@ -118,6 +118,7 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   forward: '<path d="M5 12h14M12 5l7 7-7 7"/>',
   reload: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
@@ -181,6 +182,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", html = ""):
 }
 
 function setOpen(id: string | null) {
+  stopEditing();
   openId = id;
   if (id) localStorage.setItem("open", id);
   else localStorage.removeItem("open");
@@ -323,7 +325,18 @@ function messageView(m: Message, last: boolean): HTMLElement {
       bubble.append(pics);
     }
     bubble.append(m.shown ?? m.content);
-    row.append(bubble);
+    const text = m.shown ?? m.content;
+    const meta = el("div", "meta");
+    if (text) {
+      const copy = el("button", "ghost", `${icon("copy")}Copy`);
+      copy.onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied"), fail);
+      meta.append(copy);
+    }
+    const change = el("button", "ghost edit", `${icon("edit")}Edit`);
+    change.title = "Change it and send it again: what came after it goes";
+    change.onclick = () => startEditing(m);
+    meta.append(change);
+    row.append(bubble, meta);
     return row;
   }
   const box = el("div", "msg answer");
@@ -421,6 +434,8 @@ function renderMessages() {
     box.replaceChildren(el("div", "empty", `<h1>What can I help with?</h1><p>${answeredBy()}</p>`));
     return;
   }
+  // no Edit while an answer is coming
+  box.classList.toggle("running", Boolean(chat?.running));
   // while an answer streams in, only its own view is redrawn: the rest of the chat stays as it is
   const views = box.querySelectorAll(":scope > .msg");
   if (views.length === shown.length && box.dataset.chat === chat?.id) {
@@ -529,6 +544,53 @@ function grow() {
 
 /** What goes with the next message. */
 let attached: Attached = nothing();
+/** One of the user's requests being changed (its index in the chat): sending replaces it and what came after. */
+let changing: number | null = null;
+
+/** Edit on one of the user's requests: back in the box, with what went with it. */
+function startEditing(m: Message) {
+  if (!chat || chat.running) return;
+  const at = chat.messages.indexOf(m);
+  if (at < 0) return;
+  const back = takeBack(m);
+  changing = at;
+  const input = $<HTMLTextAreaElement>("input");
+  input.value = back.text;
+  attached = back.attached;
+  renderAttached();
+  renderEditing();
+  grow();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+/** Cancel: the box as it was before, empty. */
+function stopEditing(clear = true) {
+  if (changing === null) return;
+  changing = null;
+  if (clear) {
+    $<HTMLTextAreaElement>("input").value = "";
+    attached = nothing();
+    renderAttached();
+    grow();
+  }
+  renderEditing();
+}
+
+function renderEditing() {
+  const bar = $("editing");
+  const after = changing === null || !chat ? 0 : chat.messages.length - changing - 1;
+  bar.hidden = changing === null;
+  if (changing === null) return;
+  bar.replaceChildren(
+    el("span", "", `Editing your message${after > 0 ? ": sending it drops what came after it." : "."}`),
+  );
+  const cancel = el("button", "ghost", "Cancel");
+  cancel.type = "button";
+  cancel.title = "Cancel (Esc)";
+  cancel.onclick = () => stopEditing();
+  bar.append(cancel);
+}
 /** Files being read (a PDF takes a moment): sending waits for them. */
 let reading: Promise<unknown> = Promise.resolve();
 
@@ -577,7 +639,9 @@ async function submit() {
   const text = input.value;
   if (!text.trim() && isEmpty(attached)) return;
   try {
-    const { id } = await post<{ id: string }>("send", { chat: openId, text, attached });
+    const from = changing ?? undefined;
+    const { id } = await post<{ id: string }>("send", { chat: openId, text, attached, from });
+    stopEditing(false);
     input.value = "";
     attached = nothing();
     renderAttached();
@@ -875,6 +939,7 @@ input.onkeydown = (e) => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("settings").hidden) $("settings").hidden = true;
+  else if (e.key === "Escape" && changing !== null && !library.isOpen) stopEditing();
   if (e.key === "Escape" && library.isOpen) library.close();
   // Ctrl+L: the library (files and skills)
   if (e.ctrlKey && e.key.toLowerCase() === "l") {

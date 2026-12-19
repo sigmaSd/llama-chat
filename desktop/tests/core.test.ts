@@ -113,6 +113,27 @@ test("core: retry writes the last answer again", async () => {
   expect(c.chat(id).messages.map((m) => m.role)).toEqual(["User", "Assistant"]);
 });
 
+test("core: an edited request takes its place, and what came after it goes", async () => {
+  const c = await core("edit");
+  const { id } = c.send(null, "First");
+  await until(() => !c.chat(id).running);
+  c.send(id, "Second");
+  await until(() => !c.chat(id).running);
+  expect(
+    c
+      .chat(id)
+      .messages.filter((m) => m.role === "User")
+      .map((m) => m.shown),
+  ).toEqual(["First", "Second"]);
+  // only one of the user's requests can be edited
+  expect(() => c.send(id, "x", undefined, 1)).toThrow(/gone/);
+  c.send(id, "First, changed", undefined, 0);
+  await until(() => !c.chat(id).running);
+  const m = c.chat(id).messages;
+  expect(m.map((x) => x.role)).toEqual(["User", "Assistant"]);
+  expect(m[0].shown).toBe("First, changed");
+});
+
 test("core: an unreachable server leaves the error on the answer", async () => {
   const c = new Core(scratch("down"));
   await c.init();

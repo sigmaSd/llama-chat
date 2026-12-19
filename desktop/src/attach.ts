@@ -74,3 +74,22 @@ export function request(text: string, a: Attached): Pick<Message, "content" | "s
     images: [...a.images, ...a.docs.flatMap((d) => d.pages)].slice(0, MAX_IMAGES),
   };
 }
+
+/**
+ * One of the user's requests taken back into the box (Edit): what they typed, and what went with it (its
+ * pictures, and the files' text, each as the file it came from). A PDF read as pictures comes back as them.
+ */
+export function takeBack(m: Pick<Message, "content" | "shown" | "images">): {
+  text: string;
+  attached: Attached;
+} {
+  const files: Attached["files"] = [];
+  for (const b of m.content.matchAll(/<(file|document) name="([^"]*)"[^>]*>\n([\s\S]*?)\n<\/\1>/g)) {
+    if (b[1] === "document" && /^\(its first \d+ pages are attached as images\)$/.test(b[3]!)) continue;
+    files.push({ name: b[2]!, text: b[3]! });
+  }
+  // the time stamp in front of what the model reads is the app's, not the user's
+  let text = m.shown ?? m.content.replace(/^\[[^\]\n]*\]\n/, "");
+  if (/<(file|document) name="/.test(m.content)) text = text.replace(/(\n📎 [^\n]*)+$/, "");
+  return { text, attached: { images: [...m.images], files, docs: [] } };
+}

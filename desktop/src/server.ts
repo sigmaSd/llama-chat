@@ -65,7 +65,13 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     "server-save": (b) => core.saveServer(b),
     "server-remove": (b) => core.removeServer(str(b.baseUrl)),
     effort: (b) => core.setEffort(str(b.model), str(b.effort)),
-    send: (b) => core.send(str(b.chat) || null, str(b.text), readAttached(b.attached)),
+    send: (b) =>
+      core.send(
+        str(b.chat) || null,
+        str(b.text),
+        readAttached(b.attached),
+        Number.isInteger(b.from) ? (b.from as number) : undefined,
+      ),
     stop: (b) => core.stop(str(b.chat)),
     "tool-decide": (b) => core.decide(str(b.chat), str(b.call), b.yes === true),
     retry: (b) => core.retry(str(b.chat)),

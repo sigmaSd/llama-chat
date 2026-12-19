@@ -1,6 +1,6 @@
 import "./_env.ts";
 import { expect, test } from "vite-plus/test";
-import { readAttached, request } from "../src/attach.ts";
+import { type Attached, readAttached, request, takeBack } from "../src/attach.ts";
 
 const png = "data:image/png;base64,AAAA";
 
@@ -40,4 +40,21 @@ test("attachments: anything malformed from the window is left out, names can't b
   });
   expect(a).toEqual({ images: [png], files: [{ name: "ab", text: "" }], docs: [] });
   expect(readAttached(undefined)).toEqual({ images: [], files: [], docs: [] });
+});
+
+test("attach: a request taken back for Edit gives what was typed, its pictures and its files", () => {
+  const a: Attached = {
+    images: ["data:image/jpeg;base64,AAAA"],
+    files: [{ name: "notes.txt", text: "line one\nline two" }],
+    docs: [],
+  };
+  const sent = request("What do they say?", a);
+  const back = takeBack({ ...sent, content: `[Fri 19 Dec 2026, 19:40]\n${sent.content}` });
+  expect(back.text).toBe("What do they say?");
+  expect(back.attached).toEqual(a);
+  // a plain one: what was shown, without the app's time stamp
+  expect(takeBack({ content: "[Fri 19 Dec 2026, 19:40]\nhello", shown: null, images: [] }).text).toBe(
+    "hello",
+  );
+  expect(takeBack({ content: "[x]\n# Skill…", shown: "/plan a trip", images: [] }).text).toBe("/plan a trip");
 });

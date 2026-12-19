@@ -779,7 +779,36 @@ main {
 }
 .msg.user {
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+}
+/* the user's Copy and Edit: under their message, shown when the pointer is on it */
+.msg.user .meta {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.msg.user:hover .meta,
+.msg.user .meta:focus-within {
+  opacity: 1;
+}
+#messages.running .msg.user .edit {
+  display: none;
+}
+/* Over the box while one of the user's messages is being changed (main.ts startEditing). */
+#editing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 max(20px, calc((100% - 780px) / 2)) 6px;
+  color: var(--accent);
+  font-size: 13px;
+}
+#editing span {
+  flex: 1;
+}
+#editing[hidden] {
+  display: none;
 }
 .msg.user .bubble {
   background: var(--bubble);

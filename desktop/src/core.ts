@@ -685,8 +685,11 @@ export class Core {
     return { model: m.id, server: this.#serverOf(m.id, m.server) };
   }
 
-  /** Sends a request: into the chat [id], or a new chat. Returns the chat's id; the answer streams in. */
-  send(id: string | null, text: string, attached: Attached = nothing()): { id: string } {
+  /**
+   * Sends a request: into the chat [id], or a new chat. Returns the chat's id; the answer streams in. [from]:
+   * the index of one of the user's requests, edited: it and all that came after it go, and this takes its place.
+   */
+  send(id: string | null, text: string, attached: Attached = nothing(), from?: number): { id: string } {
     if (!text.trim() && isEmpty(attached)) throw new UserError("Write something first");
     if (!this.#servers().length)
       throw new UserError(
@@ -698,6 +701,11 @@ export class Core {
       ? this.#open(id)
       : { id: crypto.randomUUID(), task: "Chat", name: null, mailed: false, messages: [] };
     if (this.#running.has(chat.id)) throw new UserError("Wait for the answer, or stop it");
+    if (from !== undefined) {
+      const old = chat.messages[from];
+      if (!old || old.role !== "User" || old.auto) throw new UserError("That message is gone");
+      chat.messages.splice(from);
+    }
     this.shell.browser?.turn?.();
     this.#chats.set(chat.id, chat);
     // the chat shows what was typed; the model also reads when (stamp) and the files' text
