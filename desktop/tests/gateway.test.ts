@@ -100,6 +100,25 @@ test("gateway: streams reasoning, text and timings, with thinking asked through 
   });
 });
 
+test("gateway: llama-server on its own: efforts listed as a map's keys (Muse Glimmer) are read from its template", async () => {
+  const fake = await fakeServer({
+    models: [{ id: "muse.gguf", owned_by: "llamacpp", meta: { n_ctx_train: 1048576 } }],
+    template:
+      "{%- set reasoning_effort_map = {'xhigh': 512, 'low': 8, 'medium': 32, 'high': 256} -%}" +
+      "{%- if not (reasoning_effort is string and reasoning_effort in reasoning_effort_map) -%}{%- endif -%}",
+  });
+  try {
+    const [m] = await new Gateway().models({ baseUrl: fake.url, apiKey: "" });
+    expect(m).toMatchObject({
+      id: "muse.gguf",
+      thinkingSwitch: false,
+      efforts: ["low", "medium", "high", "xhigh"],
+    });
+  } finally {
+    fake.close();
+  }
+});
+
 test("gateway: a model's efforts and owner are read; an effort goes as reasoning_effort and to the template", async () => {
   fake = await fakeServer({
     models: [

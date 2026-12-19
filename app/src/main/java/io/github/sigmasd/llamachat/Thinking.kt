@@ -91,9 +91,15 @@ object Thinking {
     fun sorted(efforts: List<String>) =
         efforts.filter { it.isNotEmpty() && it != "default" }.distinct().sortedBy { ORDER.indexOf(it).let { i -> if (i < 0) ORDER.size else i } }
 
-    /** The efforts a template accepts (`reasoning_effort not in ('xhigh', 'high', 'low', 'off')`), as llamatop reads them. */
-    fun templateEfforts(template: String): List<String> =
-        Regex("reasoning_effort\\s+(?:not\\s+)?in\\s*[(\\[]([^)\\]]*)[)\\]]").findAll(template)
+    /**
+     * The efforts a template accepts, as llamatop reads them: a list (`reasoning_effort not in ('xhigh', 'high', 'low',
+     * 'off')`, Qwen4) or the keys of a map (`reasoning_effort_map = {'low': 8, 'high': 256}`, Muse Glimmer).
+     */
+    fun templateEfforts(template: String): List<String> {
+        val listed = Regex("reasoning_effort\\s+(?:not\\s+)?in\\s*[(\\[]([^)\\]]*)[)\\]]").findAll(template)
             .flatMap { m -> Regex("['\"]([\\w-]+)['\"]").findAll(m.groupValues[1]).map { it.groupValues[1] } }
-            .distinct().toList()
+        val mapped = Regex("reasoning_effort\\w*\\s*=\\s*\\{([^}]*)\\}").findAll(template)
+            .flatMap { m -> Regex("['\"]([\\w-]+)['\"]\\s*:").findAll(m.groupValues[1]).map { it.groupValues[1] } }
+        return (listed + mapped).distinct().toList()
+    }
 }

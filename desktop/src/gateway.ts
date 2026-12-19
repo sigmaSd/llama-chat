@@ -129,11 +129,14 @@ async function template(e: Endpoint, signal?: AbortSignal): Promise<string> {
   }
 }
 
-/** The efforts a template accepts (`reasoning_effort not in ('xhigh', 'high', 'low', 'off')`), as llamatop reads them. */
+/** The efforts a template accepts, as llamatop reads them: a list (`reasoning_effort not in ('xhigh', 'high', 'low',
+ * 'off')`, Qwen4) or the keys of a map (`reasoning_effort_map = {'low': 8, 'high': 256}`, Muse Glimmer). */
 function templateEfforts(t: string): string[] {
   const found = new Set<string>();
   for (const m of t.matchAll(/reasoning_effort\s+(?:not\s+)?in\s*[([]([^)\]]*)[)\]]/g))
     for (const q of m[1].matchAll(/['"]([\w-]+)['"]/g)) found.add(q[1]);
+  for (const m of t.matchAll(/reasoning_effort\w*\s*=\s*\{([^}]*)\}/g))
+    for (const q of m[1].matchAll(/['"]([\w-]+)['"]\s*:/g)) found.add(q[1]);
   return [...found];
 }
 

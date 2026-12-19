@@ -120,6 +120,10 @@ class ThinkingTest {
     fun aTemplatesEfforts() {
         val t = "{%- if reasoning_effort not in ('xhigh', 'high', 'low', 'off') %}{%- if enable_thinking %}"
         assertEquals(listOf("low", "high", "xhigh", "off"), Thinking.sorted(Thinking.templateEfforts(t)))
+        // Muse Glimmer: the keys of a map
+        val muse = "{%- set reasoning_effort_map = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}" +
+            "{%- if not (reasoning_effort is string and reasoning_effort in reasoning_effort_map) -%}{%- endif -%}"
+        assertEquals(listOf("low", "medium", "high", "xhigh"), Thinking.sorted(Thinking.templateEfforts(muse)))
     }
 
     @Test
