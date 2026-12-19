@@ -118,6 +118,7 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   forward: '<path d="M5 12h14M12 5l7 7-7 7"/>',
@@ -964,6 +965,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+$("browser-button").innerHTML = icon("globe");
 const panel = browserPanel({ get, post, icon, fail });
 void panel.refresh().catch(fail);
 

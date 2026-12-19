@@ -32,6 +32,8 @@ export function browserPanel(env: PanelEnv) {
     close: $("browser-close") as HTMLButtonElement,
   };
   const ours = navigator.userAgent.includes("Electron/");
+  const toggle = $("browser-button") as HTMLButtonElement;
+  toggle.onclick = () => void env.post(state?.open ? "browser-close" : "browser-show").catch(env.fail);
   let state: BrowserState | null = null;
 
   for (const [name, b] of Object.entries(buttons)) {
@@ -101,8 +103,14 @@ export function browserPanel(env: PanelEnv) {
 
   const render = () => {
     const open = ours && Boolean(state?.open);
-    if (open && panel.hidden) width(kept());
+    // only where the app has its browser (not the browser mode, nor a normal browser opening --dev's link)
+    toggle.hidden = !ours || !state;
+    toggle.classList.toggle("on", open);
+    const opening = open && panel.hidden;
+    if (opening) width(kept());
     panel.hidden = !open;
+    // nothing opened yet: straight to the address bar
+    if (opening && state && !state.url) setTimeout(() => input.focus(), 0);
     if (!open || !state) {
       sent = "";
       return;

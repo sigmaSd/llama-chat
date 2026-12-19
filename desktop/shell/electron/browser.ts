@@ -102,6 +102,27 @@ export function browser(
     return w;
   };
 
+  /**
+   * A link that opens a new tab opens here instead, as this one browser has no tabs; a site's own window (a
+   * "Sign in with…" popup) opens as one, beside it, its page talking to the one that opened it as it expects.
+   */
+  const popups = (wc: Electron.WebContents) => {
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (!web(url)) return { action: "deny" };
+      if (disposition === "new-window")
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: { width: 520, height: 720, icon, autoHideMenuBar: true },
+        };
+      void wc.loadURL(url);
+      return { action: "deny" };
+    });
+    wc.on("did-create-window", (w) => popups(w.webContents));
+    wc.on("will-navigate", (e, url) => {
+      if (!web(url)) e.preventDefault();
+    });
+  };
+
   const page = (): WebContentsView => {
     if (view && !view.webContents.isDestroyed()) return view;
     const v = new WebContentsView({
@@ -126,19 +147,16 @@ export function browser(
       "did-navigate",
       "did-navigate-in-page",
     ] as const)
-      wc.on(ev as "did-start-loading", changed);
+      wc.on(ev as "did-start-loading", () => {
+        // the first page: the panel's empty start gives way to it
+        bounds();
+        changed();
+      });
     wc.on("page-title-updated", (_e, title) => {
       if (host && !host.isDestroyed()) host.setTitle(title || "Llama Chat's browser");
       changed();
     });
-    // a link that opens a new window opens here instead, as one browser tab
-    wc.setWindowOpenHandler(({ url }) => {
-      if (web(url)) void wc.loadURL(url);
-      return { action: "deny" };
-    });
-    wc.on("will-navigate", (e, url) => {
-      if (!web(url)) e.preventDefault();
-    });
+    popups(wc);
     view = v;
     hostWindow().contentView.addChildView(v);
     fill();
@@ -147,7 +165,9 @@ export function browser(
 
   const bounds = () => {
     if (!view || !panel || panel.isDestroyed()) return;
-    if (!place) return view.setVisible(false);
+    // nothing opened yet: the window's own empty start shows, with its address bar
+    if (!place || (!view.webContents.getURL() && !view.webContents.isLoading()))
+      return view.setVisible(false);
     const z = panel.webContents.getZoomFactor();
     view.setBounds({
       x: Math.round(place.x * z),
