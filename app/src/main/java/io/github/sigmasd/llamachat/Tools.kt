@@ -50,13 +50,20 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var agent by mutableStateOf<Conversation?>(null)
     /** It went through the in-app browser: the card offers to show the page. */
     var browser by mutableStateOf(false)
+    /** A write_file whose content is left out of what the model is sent (an older version, or a full context). */
+    var cut by mutableStateOf(false)
     /** It waits for a tap only because the chat read email (see [Tools.outward]): its card says so. */
     var guarded by mutableStateOf(false)
     /** The browser's page when it was done, which its card's button opens (the browser may be elsewhere by then). */
     var page by mutableStateOf<String?>(null)
     private var decision = CompletableDeferred<Context?>()
 
-    val args: JSONObject get() = try { JSONObject(arguments.ifBlank { "{}" }) } catch (_: Exception) { JSONObject() }
+    /** Its arguments; while they're still coming, as much as has come (so a file's card shows its name and size). */
+    val args: JSONObject get() = try {
+        JSONObject(arguments.ifBlank { "{}" })
+    } catch (_: Exception) {
+        (if (state == State.Streaming) closeJson(arguments) else null) ?: JSONObject()
+    }
 
     /** The user said yes: run it with this (an activity, to open other apps from). */
     fun confirm(context: Context) {
@@ -143,7 +150,7 @@ object Tools {
                 listOf("url"),
             ),
         )
-        put(fn("browser_click", "Click a numbered link or button on the browser's page, and read the page that follows.", JSONObject().put("number", p("integer", "The [number] from the page")), listOf("number")))
+        put(fn("browser_click", "Click a numbered link or button on the browser's page, and read the page that follows. A link's number from a page read before opens it too.", JSONObject().put("number", p("integer", "The [number] from the page")), listOf("number")))
         put(
             fn(
                 "browser_type",
@@ -327,6 +334,7 @@ object Tools {
                     "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
                     "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
                     "the web's Notification doesn't exist here, and a page's timers stop when it's closed, so for later use the remind tool. " +
+                    "For a page's lock, await llamachat.unlock(reason) shows the phone's fingerprint (or screen lock) prompt: true once passed, false if cancelled (the web's passkeys don't work here). " +
                     "A saved artifact can also run by itself, hidden, to plan reminders whose times change (prayer times, a medicine course): " +
                     "llamachat.onWake(async () => {…}) is what runs then (return a short summary). await llamachat.wake.weekly('sun', '01:00') (or wake.daily('01:00')), called as the page opens, " +
                     "asks the user once to let it wake at that time, and is true while it's on. await llamachat.reminders.replace([{at: a Date or 'YYYY-MM-DDTHH:MM', text, ring}]) sets the page's own reminders, " +
@@ -431,17 +439,35 @@ object Tools {
     }
 
     /**
-     * A call's arguments as sent back to the model: a written file's content is left out (it's in the file,
-     * for read_file), so a page doesn't take the context twice.
+     * A call's arguments as sent back to the model. A written file's content stays, so the model changes the
+     * file from what it sees instead of reading it again; once [ToolCall.cut] (a newer version was written,
+     * or the context fills up), it's left out.
      */
     fun sent(call: ToolCall): String {
-        if (call.name != "write_file" || call.arguments.length < 1500) return call.arguments
+        if (call.name != "write_file" || !call.cut || call.arguments.length < 1500) return call.arguments
         return runCatching {
             val a = JSONObject(call.arguments)
             a.put("content", leftOut(a.optString("content").length)).toString()
         }.getOrDefault(call.arguments)
     }
 
+
+    /**
+     * read_file of a whole file the chat already shows as it is now (read, or written, and not changed since):
+     * a short answer saying so, instead of the same text again.
+     */
+    private fun unchanged(a: JSONObject, history: List<Msg>): String? {
+        if (history.isEmpty() || a.optString("find").isNotBlank() || a.optInt("offset") != 0) return null
+        val key = { p: String -> runCatching { Files.clean(p) }.getOrNull() }
+        val path = key(a.optString("path")) ?: return null
+        val text = Files.text(path) ?: return null
+        val reading = runCatching { Files.read(path, "", 0) }.getOrNull() ?: return null
+        return when (Rereads.seen(history, path, text, reading, key)) {
+            "wrote" -> "Unchanged since you wrote it: the content of your write_file above is $path as it is now."
+            "read" -> "Unchanged since you read it: your read_file of it above is $path as it is now."
+            else -> null
+        }
+    }
 
     /** The page a call wrote or opened, for its card's button. */
     fun page(call: ToolCall): String? = when (call.name) {
@@ -622,7 +648,7 @@ object Tools {
      * said yes (in an artifact), with this context to run it with. [mail]: the chat read email, so what
      * reaches the web asks first too ([outward]).
      */
-    suspend fun run(call: ToolCall, unattended: Boolean = false, confirmed: Context? = null, mail: Boolean = false): String {
+    suspend fun run(call: ToolCall, unattended: Boolean = false, confirmed: Context? = null, mail: Boolean = false, history: List<Msg> = emptyList()): String {
         val context: Context
         call.guarded = mail && call.name in outward && !needsConfirm(call)
         val ask = needsConfirm(call) || call.guarded
@@ -652,7 +678,7 @@ object Tools {
         }
         call.state = ToolCall.State.Running
         return try {
-            val result = if (call.name == "agent") agent(call, unattended, mail) else execute(context, call, unattended)
+            val result = if (call.name == "agent") agent(call, unattended, mail) else execute(context, call, unattended, history)
             call.state = ToolCall.State.Done
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -680,7 +706,7 @@ object Tools {
         }
     }
 
-    private suspend fun execute(context: Context, call: ToolCall, unattended: Boolean): String {
+    private suspend fun execute(context: Context, call: ToolCall, unattended: Boolean, history: List<Msg> = emptyList()): String {
         val a = call.args
         fun start(intent: Intent) {
             if (context === app) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -942,10 +968,13 @@ object Tools {
                     if (f.page) " Open it with open_page." else " The user sees it on the Files screen."
             }
             "edit_file" -> withContext(Dispatchers.IO) {
+                val at = Files.text(a.optString("path"))?.indexOf(a.optString("find")) ?: -1
                 val f = Files.edit(a.optString("path"), a.optString("find"), a.optString("replace"))
-                "Changed ${f.path} (${Files.size(f.size)})." + if (f.page) " Open it again with open_page to see the change." else ""
+                // the lines as they are now, so there's no need to read the file to check
+                val now = Files.text(f.path)?.takeIf { at >= 0 }?.let { "\n" + Rereads.around(it, at, at + a.optString("replace").length) } ?: ""
+                "Changed ${f.path} (${Files.size(f.size)})." + (if (f.page) " Open it again with open_page to see the change." else "") + now
             }
-            "read_file" -> withContext(Dispatchers.IO) { Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) } +
+            "read_file" -> withContext(Dispatchers.IO) { unchanged(a, history) ?: Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) } +
                 // Listing everything: point at the rest of what the user set up.
                 if (a.optString("path").replace(Regex("[./\\s]"), "").isEmpty()) withContext(Dispatchers.Main) { setUp() } else ""
             "delete_file" -> withContext(Dispatchers.IO) { if (Files.delete(a.optString("path"))) "Deleted." else "There was no file “${a.optString("path")}”." }

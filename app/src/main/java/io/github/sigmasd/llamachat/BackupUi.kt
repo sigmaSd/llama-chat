@@ -9,7 +9,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -33,7 +38,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Settings → Backup: back up now, every week into a folder, and restore. */
+/** Settings → Backup: back up now, every day into a folder, and restore. */
 @Composable
 fun BackupSettings() {
     val context = LocalContext.current
@@ -57,21 +62,10 @@ fun BackupSettings() {
             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         }
     }
-    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        runCatching { Backup.setWeekly(context, uri) }.onFailure {
-            Toast.makeText(context, "Couldn't use that folder: ${it.message}", Toast.LENGTH_LONG).show()
-            return@rememberLauncherForActivityResult
-        }
-        folder = uri
-        // The first one now, so it's there from today.
-        busy = true
-        scope.launch {
-            withContext(Dispatchers.IO) { Backup.weekly(context) }
-            last = Backup.last(context)
-            error = Backup.lastError(context)
-            busy = false
-        }
+    val pickFolder = backupFolderPicker(onStart = { folder = it; busy = true }) {
+        last = Backup.last(context)
+        error = Backup.lastError(context)
+        busy = false
     }
 
     Text(
@@ -89,10 +83,10 @@ fun BackupSettings() {
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Back up every week")
+            Text("Back up every day")
             Text(
                 when {
-                    folder == null -> "Into a folder you choose, keeping the last 4"
+                    folder == null -> "Into a folder you choose, keeping the last 7"
                     error != null -> "The last one failed: $error"
                     last > 0 -> "Into ${folderName(folder!!)} · last ${date.format(Date(last))}"
                     else -> "Into ${folderName(folder!!)}"
@@ -102,11 +96,66 @@ fun BackupSettings() {
             )
         }
         Switch(checked = folder != null, enabled = !busy, onCheckedChange = { on ->
-            if (on) pickFolder.launch(null) else {
-                Backup.setWeekly(context, null)
+            if (on) pickFolder() else {
+                Backup.setDaily(context, null)
                 folder = null
             }
         })
+    }
+}
+
+/**
+ * Picks the folder daily backups go to, and makes the first one now, so it's there from today: [onStart]
+ * once the folder is set, [onDone] once that first backup is written (or failed: see [Backup.lastError]).
+ */
+@Composable
+private fun backupFolderPicker(onStart: (Uri) -> Unit = {}, onDone: () -> Unit = {}): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching { Backup.setDaily(context, uri) }.onFailure {
+            Toast.makeText(context, "Couldn't use that folder: ${it.message}", Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        onStart(uri)
+        scope.launch {
+            withContext(Dispatchers.IO) { Backup.toFolder(context) }
+            Backup.lastError(context)?.let { Toast.makeText(context, "The first backup failed: $it", Toast.LENGTH_LONG).show() }
+            onDone()
+        }
+    }
+    return { pick.launch(null) }
+}
+
+/**
+ * Asked once, on a new chat, when there's something to lose and no backup yet: a folder for daily backups,
+ * so uninstalling, a reset or a new phone doesn't take the chats. "Not now" doesn't ask again (Settings still can).
+ */
+@Composable
+fun BackupAsk(chats: Int, artifacts: Int) {
+    val context = LocalContext.current
+    var shown by remember { mutableStateOf(Backup.shouldAsk(context, chats, artifacts)) }
+    if (!shown) return
+    val pick = backupFolderPicker(onStart = { shown = false }) {
+        if (Backup.lastError(context) == null) Toast.makeText(context, "Backed up: every day from now on", Toast.LENGTH_SHORT).show()
+    }
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.padding(top = 24.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Back up your chats?", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Uninstalling or a new phone loses them. Llama Chat can save a backup every day into a folder you choose, " +
+                "keeping the last 7: pick one that's synced (Drive, Syncthing) to have them off the phone too.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.outline,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            TextButton(onClick = { Backup.decline(context); shown = false }) { Text("Not now") }
+            Button(onClick = pick) { Text("Choose folder") }
+        }
     }
 }
 
@@ -129,7 +178,7 @@ fun RestoreButton(text: String = "Restore…", outlined: Boolean = true) {
             .onFailure { Toast.makeText(context, "Can't restore it: ${it.message}", Toast.LENGTH_LONG).show() }
     }
     val launch = { open.launch(arrayOf("application/zip", "application/octet-stream")) }
-    if (outlined) OutlinedButton(onClick = launch) { Text(text) } else TextButton(onClick = launch) { Text(text) }
+    if (outlined) OutlinedButton(onClick = launch) { Text(text) } else Button(onClick = launch) { Text(text) }
 
     picked?.let { (uri, info) ->
         val date = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()) }

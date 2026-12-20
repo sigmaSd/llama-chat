@@ -235,7 +235,7 @@ object Backup {
         return out
     }
 
-    /** The folder weekly backups go to, if the user chose one, and when the last was made. */
+    /** The folder daily backups go to, if the user chose one, and when the last was made. */
     private fun prefs(context: Context) = context.getSharedPreferences("backup", Context.MODE_PRIVATE)
 
     fun folder(context: Context): Uri? = prefs(context).getString("folder", null)?.let(Uri::parse)
@@ -243,10 +243,22 @@ object Backup {
     fun lastError(context: Context): String? = prefs(context).getString("error", null)
 
     private const val JOB = 1_811_000_001
-    private const val KEEP = 4
+    private const val KEEP = 7
+    private const val DAY = 24 * 3600_000L
 
-    /** Backs up into [folder] about once a week (null: no more). */
-    fun setWeekly(context: Context, folder: Uri?) {
+    /** The user said "Not now" to the card asking for a backup folder: it doesn't come back. */
+    fun declined(context: Context) = prefs(context).getBoolean("declined", false)
+    fun decline(context: Context) = prefs(context).edit().putBoolean("declined", true).apply()
+
+    /**
+     * Time to ask for a backup folder: there's something to lose (a few chats, or an artifact), no folder yet,
+     * and the user didn't say no.
+     */
+    fun shouldAsk(context: Context, chats: Int, artifacts: Int) =
+        folder(context) == null && !declined(context) && (chats >= 3 || artifacts > 0)
+
+    /** Backs up into [folder] about once a day (null: no more). */
+    fun setDaily(context: Context, folder: Uri?) {
         val js = context.getSystemService(JobScheduler::class.java)
         val old = folder(context)
         if (old != null && old != folder) {
@@ -256,32 +268,47 @@ object Backup {
         if (folder == null) return js.cancel(JOB)
         context.contentResolver.takePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         js.schedule(
-            JobInfo.Builder(JOB, ComponentName(context, WeeklyBackup::class.java))
-                .setPeriodic(7 * 24 * 3600_000L, 24 * 3600_000L)
+            JobInfo.Builder(JOB, ComponentName(context, DailyBackup::class.java))
+                .setPeriodic(DAY, 6 * 3600_000L)
+                .setRequiresBatteryNotLow(true)
                 .setPersisted(true)
                 .build(),
         )
     }
 
-    /** Writes a backup into the weekly folder and keeps the last [KEEP] there. */
-    fun weekly(context: Context) {
+    /** At start: a folder chosen when backups were weekly gets the daily job. */
+    fun keepDaily(context: Context) {
+        val folder = folder(context) ?: return
+        val job = context.getSystemService(JobScheduler::class.java).getPendingJob(JOB)
+        if (job == null || job.intervalMillis != DAY) runCatching { setDaily(context, folder) }
+    }
+
+    /** Writes a backup into the daily folder and keeps the last [KEEP] there. */
+    fun toFolder(context: Context) {
         val tree = folder(context) ?: return
         try {
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            val name = "llama-chat-" + SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date()) + ".zip"
-            val doc = DocumentsContract.createDocument(context.contentResolver, parent, "application/zip", name)
-                ?: throw IllegalStateException("the folder can't be written to")
-            context.contentResolver.openOutputStream(doc)?.use { write(context, it) } ?: throw IllegalStateException("the folder can't be written to")
-            // The oldest ones go (the names sort by date).
+            // the time too: a second one the same day (the folder just chosen) doesn't replace the first
+            val name = "llama-chat-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.ROOT).format(Date()) + ".zip"
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent))
-            val ours = mutableListOf<Pair<String, String>>()
-            context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
-                while (c.moveToNext()) {
-                    val n = c.getString(1) ?: continue
-                    if (n.startsWith("llama-chat-") && n.endsWith(".zip")) ours += c.getString(0) to n
+            fun ours() = mutableListOf<Pair<String, String>>().also { list ->
+                context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val n = c.getString(1) ?: continue
+                        if (n.startsWith("llama-chat-") && n.endsWith(".zip")) list += c.getString(0) to n
+                    }
                 }
             }
-            ours.sortedByDescending { it.second }.drop(KEEP).forEach { (id, _) ->
+            val doc = DocumentsContract.createDocument(context.contentResolver, parent, "application/zip", name)
+                ?: throw IllegalStateException("the folder can't be written to")
+            try {
+                context.contentResolver.openOutputStream(doc)?.use { write(context, it) } ?: throw IllegalStateException("the folder can't be written to")
+            } catch (e: Exception) {
+                // a half-written backup would look like a good one
+                runCatching { DocumentsContract.deleteDocument(context.contentResolver, doc) }
+                throw e
+            }
+            ours().sortedByDescending { it.second }.drop(KEEP).forEach { (id, _) ->
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, id)) }
             }
             prefs(context).edit().putLong("last", System.currentTimeMillis()).remove("error").apply()
@@ -302,13 +329,13 @@ fun mergeById(here: JSONArray, from: JSONArray): JSONArray {
     return out
 }
 
-/** The weekly backup, run by Android about once a week. */
-class WeeklyBackup : JobService() {
+/** The daily backup, run by Android about once a day. */
+class DailyBackup : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onStartJob(params: JobParameters): Boolean {
         scope.launch {
-            Backup.weekly(applicationContext)
+            Backup.toFolder(applicationContext)
             jobFinished(params, false)
         }
         return true

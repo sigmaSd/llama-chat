@@ -61,7 +61,7 @@ object History {
                             .put("auto", m.auto)
                             .put("toolCalls", JSONArray().apply {
                                 m.toolCalls.forEach {
-                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser).put("page", it.page))
+                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser).put("page", it.page).put("cut", it.cut))
                                 }
                             }),
                     )
@@ -104,6 +104,8 @@ object History {
                             toolCalls += ToolCall(t.getString("id"), t.getString("name"), t.optString("arguments")).apply {
                                 result = t.optString("result")
                                 browser = t.optBoolean("browser")
+                                // chats saved before it was kept: their written content was always left out
+                                cut = t.optBoolean("cut", true)
                                 page = t.optString("page").takeIf { it.isNotBlank() }
                                 // A call still waiting when the app closed was never done.
                                 state = runCatching { ToolCall.State.valueOf(t.getString("state")) }.getOrDefault(ToolCall.State.Done)

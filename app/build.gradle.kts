@@ -48,6 +48,8 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfigs.findByName("production")?.let { signingConfig = it }
+            // A build to try before a release (-PversionSuffix=-try.3) says so in Settings' About; releases have none.
+            providers.gradleProperty("versionSuffix").orNull?.let { versionNameSuffix = it }
         }
     }
     dependenciesInfo {

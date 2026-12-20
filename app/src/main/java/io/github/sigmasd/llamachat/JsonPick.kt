@@ -35,3 +35,43 @@ fun pickJson(text: String, keep: List<String>): String? {
     walk(root, "")
     return out.toString().trimEnd()
 }
+
+/**
+ * A JSON object still being written (a tool call's arguments as they stream), closed where it stops: the
+ * open string ended, the open objects and arrays closed. `{"path": "a.html", "content": "<p>Hi` reads as
+ * path a.html and content `<p>Hi`. Null when even that doesn't parse.
+ */
+fun closeJson(text: String): JSONObject? {
+    var inString = false
+    var escaped = false
+    val open = ArrayDeque<Char>()
+    for (c in text) {
+        if (inString) {
+            when {
+                escaped -> escaped = false
+                c == '\\' -> escaped = true
+                c == '"' -> inString = false
+            }
+        } else {
+            when (c) {
+                '"' -> inString = true
+                '{' -> open.addLast('}')
+                '[' -> open.addLast(']')
+                '}', ']' -> open.removeLastOrNull()
+            }
+        }
+    }
+    var s = text
+    if (inString) {
+        // an escape cut in two (a lone \, or \u and less than 4 digits) is left out
+        if (escaped) s = s.dropLast(1)
+        s = s.replace(Regex("\\\\u[0-9a-fA-F]{0,3}$"), "") + "\""
+    }
+    s = s.trimEnd().removeSuffix(",")
+    val close = open.reversed().joinToString("")
+    // cut after a key's colon, or after a key
+    for (candidate in listOf(s + close, s + "null" + close, s + ":null" + close)) {
+        runCatching { JSONObject(candidate) }.getOrNull()?.let { return it }
+    }
+    return null
+}

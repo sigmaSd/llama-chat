@@ -41,7 +41,12 @@ object Browser {
     private lateinit var app: Context
     private var wrapper: MutableContextWrapper? = null
     private var web: WebView? = null
-    private var elements = mapOf<Int, Element>()
+    /**
+     * Every numbered element of the pages read, by number: the numbers count on from one page to the next
+     * ([next] is the last given), so a link's number from a page left behind still opens it.
+     */
+    private val elements = LinkedHashMap<Int, Element>()
+    private var next = 0
     private var loads = 0
 
     /**
@@ -245,8 +250,13 @@ object Browser {
         val v = view()
         val before = loads
         val ok = js(v, "(function(){var e=document.querySelector('[data-llama=\"$n\"]');if(!e)return false;e.scrollIntoView({block:'center'});e.click();return true})()")
-        if (ok != "true") throw IllegalStateException("there is no [$n] on the page any more: read it again")
-        settle(before, navigation = false)
+        if (ok != "true") {
+            // a link from a page left behind: opened from where it goes
+            val to = elements[n]?.href?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ?: throw IllegalStateException("there is no [$n] on the page any more: read it again")
+            v.loadUrl(to)
+            settle(before)
+        } else settle(before, navigation = false)
         read()
     } }
 
@@ -368,12 +378,16 @@ return true})()"""
 
     private suspend fun read(): Page {
         val v = view()
-        val j = JSONObject(js(v, EXTRACT).unquote())
+        val j = JSONObject(js(v, extract(next)).unquote())
+        next = maxOf(next, j.optInt("last", next))
         val els = j.optJSONArray("els") ?: JSONArray()
-        elements = (0 until els.length()).associate { i ->
+        for (i in 0 until els.length()) {
             val e = els.getJSONObject(i)
-            e.getInt("n") to Element(e.optString("k"), e.optString("l"), e.optString("h").takeIf { it.isNotBlank() })
+            val n = e.getInt("n")
+            elements.remove(n)
+            elements[n] = Element(e.optString("k"), e.optString("l"), e.optString("h").takeIf { it.isNotBlank() })
         }
+        while (elements.size > 5000) elements.remove(elements.keys.first())
         url = j.optString("url")
         title = j.optString("title")
         val found = errors.toList().also { errors.clear() }
@@ -391,27 +405,28 @@ return true})()"""
     private const val CHECK = "/just a moment|attention required|verify you are human|checking your browser|un instant/i"
 
     /**
-     * The page as text for the model: the main content (`<main>`, `<article>`) when it has some, else the
-     * page without its menus, header, footer and blocks that are nearly all links. Links, buttons and
+     * The page as text for the model: the main content when it has some (the biggest `<main>`, else the
+     * biggest `<article>`: a feed's first article is one post), else the page without its menus, header, footer and blocks that are nearly all links. Links, buttons and
      * fields get [numbers]; in the left-out parts only the fields do (a shop's search box sits in its header).
+     * The numbers count on from [base], through every page read; an element keeps its number when the page is
+     * read again.
      */
-    private val EXTRACT = """(function(){
+    private fun extract(base: Int) = """(function(){
 var SKIP='script,style,noscript,svg,template,iframe,canvas';
 var CHROME='nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=menu],[role=menubar],[aria-hidden=true],dialog:not([open])';
-document.querySelectorAll('[data-llama]').forEach(function(e){e.removeAttribute('data-llama')});
-var n=0,out=[],els=[];
+var n=$base,out=[],els=[];
 function vis(e){var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>0||r.height>0||s.display==='contents'}
-function dense(e){var t=(e.innerText||'').length;if(t<300)return false;var a=e.querySelectorAll('a'),l=0;if(a.length<15)return false;a.forEach(function(x){l+=(x.innerText||'').length});return l/t>0.75}
+function dense(e){if(e.querySelector('main,[role=main]'))return false;var t=(e.innerText||'').length;if(t<300)return false;var a=e.querySelectorAll('a'),l=0;if(a.length<15)return false;a.forEach(function(x){l+=(x.innerText||'').length});return l/t>0.75}
 function label(e){return((e.innerText||e.value||e.getAttribute('aria-label')||e.title||e.placeholder||e.alt||'')+'').replace(/\s+/g,' ').trim().slice(0,80)}
 function where(h){try{var u=new URL(h),p=decodeURIComponent(u.pathname+u.search);if(p.length>70)p=p.slice(0,40)+'…'+p.slice(-28);return(u.host===location.host?'':u.host)+p}catch(e){return h.slice(0,70)}}
-function number(c,kind){n++;c.setAttribute('data-llama',n);els.push({n:n,k:kind,l:label(c),h:c.tagName==='A'?c.href:''});return n}
+function number(c,kind){var k=+c.getAttribute('data-llama');if(!k){k=++n;c.setAttribute('data-llama',k)}els.push({n:k,k:kind,l:label(c),h:c.tagName==='A'?c.href:''});return k}
 function field(c){var t=c.tagName==='SELECT'?'choice':c.tagName==='TEXTAREA'?'text box':(c.type||'text')+' field';
  if(c.type==='submit'||c.type==='button'){out.push(' ['+number(c,'button')+': '+label(c)+'] ');return}
  var k=number(c,'field');var d=c.placeholder||c.getAttribute('aria-label')||c.name||'';
  var v=c.tagName==='SELECT'?(c.options[c.selectedIndex]||{}).text:(c.type==='checkbox'||c.type==='radio')?(c.checked?'ticked':'not ticked'):c.value;
  out.push(' ['+k+': '+t+(d?' “'+d+'”':'')+(v?' = '+v:'')+'] ')}
-var main=document.querySelector('main,[role=main],article');
-var root=main&&(main.innerText||'').trim().length>400?main:document.body;
+function biggest(sel){var b=null,m=0;document.querySelectorAll(sel).forEach(function(e){var l=(e.innerText||'').trim().length;if(l>m){m=l;b=e}});return m>400?b:null}
+var root=biggest('main,[role=main]')||biggest('article')||document.body;
 function walk(e,chrome){
  for(var c=e.firstChild;c;c=c.nextSibling){
   if(c.nodeType===3){if(!chrome){var t=c.textContent.replace(/\s+/g,' ');if(t.trim())out.push(t)}continue}
@@ -445,7 +460,7 @@ if(root!==document.body){
 }
 walk(root,false);
 var text=out.join('').replace(/[ \t ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim();
-return JSON.stringify({url:location.href,title:document.title,text:text,els:els,check:$CHECK.test(document.title)});
+return JSON.stringify({url:location.href,title:document.title,text:text,els:els,last:n,check:$CHECK.test(document.title)});
 })()"""
 }
 

@@ -314,6 +314,7 @@ list:function(){return n.list()},remove:function(p){return n.remove(String(p))},
 ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.ask(id,String(prompt),String(o.system||''))})},
 tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.tool(id,String(name),JSON.stringify(args||{}))})},
 notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))},
+unlock:function(reason){return call(function(id){n.unlock(id,String(reason==null?'':reason))}).then(function(x){return x==='true'})},
 hidden:n.hidden(),onWake:function(f){wakeFn=f},
 wake:{daily:function(t){return wake('',t)},weekly:function(d,t){return wake(String(d),t)},status:function(){return json(n.wakeStatus(),null)}},
 reminders:{list:function(){return json(n.reminders(),[])},
@@ -453,6 +454,34 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
                 }
             }
             return true
+        }
+
+        /**
+         * Android's fingerprint (or screen lock) prompt, for a page's lock: true once passed, false if cancelled.
+         * Only with the user there: an artifact they opened, or the browser while they look at it.
+         */
+        @JavascriptInterface
+        fun unlock(id: String, reason: String) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            if (hidden) return answer(id, null, HIDDEN)
+            scope.launch {
+                try {
+                    val context = web?.context
+                    val title = page?.let(Artifacts::get)?.name ?: "Llama Chat"
+                    when {
+                        context == null -> answer(id, null, "no page")
+                        host == null && !Browser.shown -> {
+                            Browser.note("llamachat.unlock(): shows the fingerprint prompt once the user opens the page")
+                            answer(id, null, "The user isn't looking at the page")
+                        }
+                        else -> answer(id, Unlock.ask(context, title, reason).toString(), null)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    answer(id, null, e.message ?: e.toString())
+                }
+            }
         }
 
         private fun answer(id: String, text: String?, error: String?) {

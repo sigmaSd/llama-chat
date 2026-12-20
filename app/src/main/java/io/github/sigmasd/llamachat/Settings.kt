@@ -93,6 +93,7 @@ class App : Application() {
         Answering.init(this)
         Files.init(this)
         Artifacts.init(this)
+        Backup.keepDaily(this)
         if (restored != null) {
             Schedules.rearm()
             android.widget.Toast.makeText(this, "Restored: ${restored.text()}", android.widget.Toast.LENGTH_LONG).show()

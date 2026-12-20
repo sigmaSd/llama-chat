@@ -342,7 +342,14 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     )
                     // A new phone, or a reinstall: nothing here yet.
                     if (History.chats.isEmpty() && Artifacts.list.isEmpty()) {
+                        Text(
+                            "Had Llama Chat before?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 32.dp, bottom = 8.dp),
+                        )
                         RestoreButton("Restore from a backup", outlined = false)
+                    } else {
+                        BackupAsk(History.chats.size, Artifacts.list.size)
                     }
                 }
             } else {

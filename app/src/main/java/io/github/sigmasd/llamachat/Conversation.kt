@@ -370,6 +370,11 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
             var starting = true
             Gateway.stream(task.prompt, history, tools = if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id, to = to).collect { e ->
                 watch.cancel()
+                if (e is Event.Progress) {
+                    // it's up and reading: how far, until the first word
+                    r.status = reading(round) + " ${e.done * 100 / e.total}%"
+                    return@collect
+                }
                 // the start's own words ("Reading the chat…") go with the first event; the agent's stay until it says otherwise
                 if (starting) r.status = null
                 starting = false
@@ -403,8 +408,10 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
         // The chip's list says it's running now.
         if (started) Models.load()
-        r.status = if (round == 0) "Reading the chat…" else "Reading the results…"
+        r.status = reading(round)
     }
+
+    private fun reading(round: Int) = if (round == 0) "Reading the chat…" else "Reading the results…"
 
     private fun take(r: Msg, round: Int, e: Event) {
         when (e) {
@@ -421,6 +428,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
             }
             is Event.Stats -> r.stats = e
             is Event.Status -> r.status = e.text.takeIf { it.isNotBlank() }?.let { Tools.activity(it) + "…" }
+            is Event.Progress -> {}
         }
     }
 
@@ -464,11 +472,16 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
         val shots = messages.filter { it.auto && it.images.isNotEmpty() }
         messages.removeAll(shots.dropLast(1).toSet())
+        // a file's older versions: only its newest stays whole
+        val writes = messages.flatMap { it.toolCalls }.filter { it.name == "write_file" }
+        val newest = writes.associateBy { w -> w.args.optString("path").let { runCatching { Files.clean(it) }.getOrDefault(it) } }.values.toSet()
+        writes.filter { it !in newest }.forEach { it.cut = true }
     }
 
     /** Cuts every tool result to its start, and drops screenshots: what's left of a full context. */
     private fun cutResults() {
         messages.removeAll { it.auto && it.images.isNotEmpty() }
+        messages.flatMap { it.toolCalls }.filter { it.name == "write_file" }.forEach { it.cut = true }
         messages.filter { it.role == Role.Tool && it.content.length > 800 }.forEach {
             it.content = it.content.take(600).trimEnd() + "\n[…cut: the context was full]"
         }
@@ -565,7 +578,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     if (r.toolCalls.isEmpty()) break
                     r.toolCalls.forEach { it.state = ToolCall.State.Waiting } // they run one after another
                     for (call in r.toolCalls) {
-                        call.result = Tools.run(call, unattended, mail = readMail)
+                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList())
                         // An agent's report may carry what the mail it read said.
                         if (call.agent?.readMail == true) mailed = true
                         messages += Msg(Role.Tool, call.result, toolCallId = call.id)

@@ -62,6 +62,8 @@ sealed interface Event {
     data class ToolDelta(val index: Int, val id: String?, val name: String?, val arguments: String?) : Event
     /** What the agent is doing meanwhile (acp-chat's gateway: the tool it's using, "" once done). */
     data class Status(val text: String) : Event
+    /** How much of the prompt llama-server has read, before the first word (it reads a long chat in batches). */
+    data class Progress(val done: Int, val total: Int) : Event
     /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
     data class Stats(val perSecond: Double, val cached: Int, val prompt: Int, val predicted: Int) : Event {
         /** Tokens in the context after this answer. */
@@ -78,8 +80,10 @@ class GatewayError(message: String) : IOException(message)
 object Gateway {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        // Picking a run that isn't up starts it: the first bytes can take a while.
-        .readTimeout(180, TimeUnit.SECONDS)
+        // The first bytes can take a long while: picking a run that isn't up starts it, llamatop answers one
+        // request at a time (this one waits for the others), and a long chat is read again when its cache is
+        // gone. Stop cancels the call meanwhile, so this only catches a server that went quiet for good.
+        .readTimeout(15, TimeUnit.MINUTES)
         .build()
 
     private fun request(s: Server, path: String): Request.Builder {
@@ -248,6 +252,8 @@ object Gateway {
         val listed = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl } ?: Model(model, server = s.baseUrl)
         thinkingFields(body, if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
         if (tools != null) body.put("tools", tools)
+        // llama-server says how far it has read the prompt (others ignore it, or refuse it once: see below)
+        if (s.baseUrl !in noProgress) body.put("return_progress", true)
         stoppable {
             fun send() = call(
                 request(s, "/chat/completions")
@@ -258,8 +264,8 @@ object Gateway {
             )
             var r = friendly(s) { send().execute() }
             // a field the server refuses: asked again without it (each once)
-            repeat(2) {
-                if (r.code !in 400..422 || !(body.has("reasoning_effort") || body.has("chat_template_kwargs"))) return@repeat
+            repeat(3) {
+                if (r.code !in 400..422 || !(body.has("reasoning_effort") || body.has("chat_template_kwargs") || body.has("return_progress"))) return@repeat
                 val text = r.body?.string().orEmpty()
                 r.close()
                 when {
@@ -270,6 +276,10 @@ object Gateway {
                     body.has("chat_template_kwargs") && text.contains("chat_template_kwargs") -> {
                         noTemplateKwargs += s.baseUrl
                         body.remove("chat_template_kwargs")
+                    }
+                    body.has("return_progress") && text.contains("return_progress") -> {
+                        noProgress += s.baseUrl
+                        body.remove("return_progress")
                     }
                     else -> throw failure(r.code, text)
                 }
@@ -298,6 +308,12 @@ object Gateway {
                                 emit(Event.ToolDelta(t.optInt("index", k), t.optStringOrNull("id"), f?.optStringOrNull("name"), f?.optStringOrNull("arguments")))
                             }
                         }
+                    }
+                    // counted without what came from the cache, as llama-server's own page does
+                    j.optJSONObject("prompt_progress")?.let {
+                        val cache = it.optInt("cache")
+                        val total = it.optInt("total") - cache
+                        if (total > 0) emit(Event.Progress(it.optInt("processed") - cache, total))
                     }
                     j.optJSONObject("timings")?.let {
                         emit(
@@ -330,6 +346,9 @@ object Gateway {
 
     /** Servers that refused `chat_template_kwargs`, by address. */
     private val noTemplateKwargs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** Servers that refused `return_progress`, by address. */
+    private val noProgress = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /** Servers that refused `reasoning_effort`, by address. */
     private val noEffort = java.util.Collections.synchronizedSet(mutableSetOf<String>())
