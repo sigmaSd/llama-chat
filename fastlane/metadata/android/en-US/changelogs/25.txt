@@ -1,0 +1,1 @@
+Pages the model makes can lock with your fingerprint. Backups run every day, and a new chat offers to set one up. Reading a long chat shows its progress, and a file being written shows its size. The model rereads files less, and the browser's link numbers keep working from page to page.

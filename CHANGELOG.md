@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.12
+
+- Pages the model makes can lock with your fingerprint: `llamachat.unlock(reason)` shows Android's own prompt
+  (the fingerprint, or the phone's screen lock) and says whether you passed. It only checks it's you: it
+  doesn't encrypt anything. Llama Chat now asks for the USE_BIOMETRIC permission for it, which Android grants
+  at install.
+- Backups every day instead of every week, keeping the last 7. Once you have a few chats or an artifact, a new
+  chat asks once for a backup folder ("Not now" doesn't ask again). A fresh install shows "Had Llama Chat
+  before? Restore from a backup" more clearly.
+- While a long chat is read, the answer shows how far: "Reading the chat… 40%" (llama-server). The phone also
+  waits up to 15 minutes for the first word instead of 3, since llamatop answers one request at a time.
+- A file being written shows its name and size as it grows, instead of a bare "Write".
+- The model rereads files less: the newest version of a file it wrote stays in its view, reading a file it
+  already sees unchanged gets a short "Unchanged" answer, and an edit shows the lines it changed.
+- The browser's numbers keep counting from page to page, and a link's number from a page read before still
+  opens it, so the model clicks instead of guessing addresses. Reddit pages are read whole again.
+- A model template listing its efforts as a map (Muse Glimmer) shows them all in the Thinking menu.
+
 ## 0.4.11
 
 - The chat holds still while an answer is written: sending goes down to your message once, and the answer grows
