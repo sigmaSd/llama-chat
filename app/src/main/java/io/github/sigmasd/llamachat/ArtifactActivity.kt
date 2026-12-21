@@ -7,11 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.content.pm.PackageManager
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -64,8 +67,8 @@ class ArtifactActivity : ComponentActivity() {
     private class Asking(val call: ToolCall, val answer: CompletableDeferred<Boolean?>)
 
     private var asking by mutableStateOf<Asking?>(null)
-    /** The page asked for the microphone: the answer is no (null), once (false), or always (true). */
-    private var askingMic by mutableStateOf<CompletableDeferred<Boolean?>?>(null)
+    /** The page asked for these ([MICROPHONE], [CAMERA]): the answer is no (null), once (false), or always (true). */
+    private var askingFor by mutableStateOf<Pair<List<String>, CompletableDeferred<Boolean?>>?>(null)
     /** The page asked to wake on a schedule: when (as said), and the answer. */
     private var askingWake by mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null)
     private val oneAtATime = Mutex()
@@ -129,20 +132,68 @@ class ArtifactActivity : ComponentActivity() {
         }
     }
 
-    /** The user's OK for the page to record (getUserMedia), unless they said not to ask again; then Android's. */
-    private suspend fun microphone(): Boolean = oneAtATime.withLock {
-        val a = Artifacts.get(id) ?: return false
-        if (MICROPHONE !in a.allowed) {
+    /** The user's OK for the page to use the microphone or the camera (getUserMedia), unless they said not to ask again; then Android's. */
+    private suspend fun allowed(devices: List<String>): Boolean = oneAtATime.withLock {
+        val ask = devices.filter { it !in (Artifacts.get(id) ?: return false).allowed }
+        if (ask.isNotEmpty()) {
             val d = CompletableDeferred<Boolean?>()
-            askingMic = d
+            askingFor = ask to d
             val always = try {
                 d.await()
             } finally {
-                askingMic = null
+                askingFor = null
             } ?: return false
-            if (always) Artifacts.allow(a, MICROPHONE)
+            if (always) ask.forEach { Artifacts.get(id)?.let { a -> Artifacts.allow(a, it) } }
         }
-        checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED || permitted(android.Manifest.permission.RECORD_AUDIO)
+        devices.all { granted(if (it == CAMERA) android.Manifest.permission.CAMERA else android.Manifest.permission.RECORD_AUDIO, it) }
+    }
+
+    /** Android's own permission, asked for when missing; refused, it says where to change that (Android may not ask again). */
+    private suspend fun granted(permission: String, device: String): Boolean {
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED || permitted(permission)) return true
+        Toast.makeText(this, "Allow the $device for Llama Chat in the phone's settings", Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    /** Where the files the user picks for the page go (<input type="file">): WebView waits for an answer, null for none. */
+    private var picked: ValueCallback<Array<Uri>>? = null
+    private var photo: Uri? = null
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val clip = r.data?.clipData
+        give(
+            when {
+                r.resultCode != RESULT_OK -> null
+                clip != null -> (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.toTypedArray()
+                else -> r.data?.data?.let { arrayOf(it) }
+            },
+        )
+    }
+    private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok -> give(photo?.takeIf { ok }?.let { arrayOf(it) }) }
+
+    private fun give(files: Array<Uri>?) {
+        picked?.onReceiveValue(files)
+        picked = null
+    }
+
+    /** The page's file button: the phone's picker, or its camera app when the page asks for a photo (`capture`). */
+    private fun choose(params: WebChromeClient.FileChooserParams) {
+        scope.launch {
+            try {
+                if (params.isCaptureEnabled && params.acceptTypes.any { it.startsWith("image/") }) {
+                    // (Android wants the camera's permission for the camera app too, as this app declares it)
+                    if (!oneAtATime.withLock { granted(android.Manifest.permission.CAMERA, CAMERA) }) return@launch give(null)
+                    val dir = java.io.File(cacheDir, "photos").apply { mkdirs() }
+                    dir.listFiles { f -> f.name.startsWith("page-") }?.forEach { it.delete() }
+                    val uri = FileProvider.getUriForFile(this@ArtifactActivity, "$packageName.files", java.io.File(dir, "page-${System.currentTimeMillis()}.jpg"))
+                    photo = uri
+                    takePhoto.launch(uri)
+                } else {
+                    pickFiles.launch(params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE))
+                }
+            } catch (_: ActivityNotFoundException) {
+                give(null)
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -195,17 +246,25 @@ class ArtifactActivity : ComponentActivity() {
                 return true
             }
         }
-        // The user is looking: alerts, confirms and prompts show as usual. The microphone asks them first;
-        // the camera and the rest stay off.
+        // The user is looking: alerts, confirms and prompts show as usual. The microphone and the camera ask them
+        // first, for the artifact's own page only (not a site in a frame); the rest stays off.
         w.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
-                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE !in request.resources) return request.deny()
-                scope.launch { if (microphone()) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny() }
+                val wanted = request.resources.filter { it in DEVICES }
+                if (wanted.isEmpty() || request.origin.host != Artifacts.host(a)) return request.deny()
+                scope.launch { if (allowed(wanted.map(DEVICES::getValue))) request.grant(wanted.toTypedArray()) else request.deny() }
+            }
+
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                give(null) // one still waiting gets its answer first
+                picked = callback
+                choose(params)
+                return true
             }
         }
         frame.addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
-        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask(); AskMic(); AskWake() } } })
+        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask(); AskFor(); AskWake() } } })
         web = w
         if (savedInstanceState == null || w.restoreState(savedInstanceState) == null) w.loadUrl(Artifacts.url(a))
         onBackPressedDispatcher.addCallback(this) {
@@ -236,15 +295,15 @@ class ArtifactActivity : ComponentActivity() {
     }
 
     @androidx.compose.runtime.Composable
-    private fun AskMic() {
-        val d = askingMic ?: return
+    private fun AskFor() {
+        val (devices, d) = askingFor ?: return
         var always by remember(d) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { d.complete(null) },
             title = { Text(Artifacts.get(id)?.name.orEmpty()) },
             text = {
                 Column {
-                    Text("Use the microphone?")
+                    Text("Use the ${devices.joinToString(" and the ")}?")
                     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(always, { always = it })
                         Text("Don't ask again in this page")
@@ -348,5 +407,9 @@ fun wakeText(days: Set<Int>, hour: Int, minute: Int): String {
     }
 }
 
-/** What [Artifacts.allow] keeps for a page that may record without asking. */
+/** What [Artifacts.allow] keeps for a page that may record or see without asking (and what the dialog calls them). */
 private const val MICROPHONE = "microphone"
+private const val CAMERA = "camera"
+
+/** What a page can be given of the phone's devices, by WebView's name for each. */
+private val DEVICES = mapOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE to CAMERA, PermissionRequest.RESOURCE_AUDIO_CAPTURE to MICROPHONE)

@@ -7,8 +7,8 @@ It talks to models on your own PC over [Tailscale](https://tailscale.com): local
 [llamatop](https://github.com/sigmaSd/llamatop), or Claude Code, Codex and opencode on your own subscription
 through the Llama Chat desktop app.
 
-**New in 0.4.5:** ask in any chat to change one of your artifacts, and see what Claude, Codex or opencode is
-doing while it works. All changes: [CHANGELOG.md](CHANGELOG.md).
+**New in 0.4.13:** keep tools for local models only, and be warned before a local chat goes to a cloud model. All
+changes: [CHANGELOG.md](CHANGELOG.md).
 
 <p>
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-chat.png" width="200" alt="An answer with a table, from pages the model read">
@@ -53,15 +53,19 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 - **Web**: the model searches and reads pages, and drives a built-in browser for shops and script-built sites.
 - **Phone tools**: alarms, reminders, calendar, contacts, messages, maps, music, Do Not Disturb, notifications and your
   location. Actions that change something wait for you to tap.
+- **Local and cloud**: each model says where it runs. Turn any tool off, or keep it for local models only. A chat
+  that ran on a local model asks you before it goes to a cloud one.
 - **Files and pages**: the model keeps notes between chats and writes web pages (a chart, a checklist, a
   small app) that it opens on your screen.
 - **Artifacts**: a small app the model made can be kept. It opens full screen, can go on your home screen,
-  keeps its data, can ask your model things, and can use its tools (reminders, notifications, the calendar…).
+  keeps its data, can ask your model things (with pictures), and can use its tools (reminders, notifications, the
+  calendar…) and, once you allow it, the camera and the microphone.
   It can also wake by itself on a schedule to plan its own reminders, like prayer times for the week ahead,
   and be shared as a .zip that Llama Chat on another phone installs.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
-- **Backup**: everything you made in one file, now or every day, restored on a new phone.
+- **Backup**: everything you made in one file, now or every day, restored on a new phone. One chat can be exported
+  too, as text or as a file Llama Chat opens again.
 - **Skills**: ask the model to make something a skill, and it can do it again from one sentence, or when you
   type `/` and pick it. Export a skill as a .zip to move it to another phone or share it.
 

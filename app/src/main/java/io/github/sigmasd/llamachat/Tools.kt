@@ -95,12 +95,46 @@ object Tools {
 
     private fun p(type: String, description: String) = JSONObject().put("type", type).put("description", description)
 
-    /** The same every time, so llama-server's prompt cache keeps it. */
     /**
      * The tools for a conversation: with `agent` for the user's chats, without it for agents themselves;
-     * with `newChat` for a chat of the main screen, which can go on in a new one.
+     * with `newChat` for a chat of the main screen, which can go on in a new one. Those turned off in Settings are
+     * left out, and those for local models only unless [local]. The same every time while the settings are, so
+     * llama-server's prompt cache keeps it.
      */
-    fun definitions(agent: Boolean, newChat: Boolean = false): JSONArray = if (newChat) withNewChat else if (agent) withAgent else definitions
+    fun definitions(agent: Boolean, newChat: Boolean = false, local: Boolean): JSONArray {
+        val all = if (newChat) withNewChat else if (agent) withAgent else definitions
+        val without = withheld(Prefs.current, local)
+        if (without.isEmpty()) return all
+        return JSONArray().apply { for (i in 0 until all.length()) if (nameAt(all, i) !in without) put(all.get(i)) }
+    }
+
+    private fun nameAt(list: JSONArray, i: Int): String = list.getJSONObject(i).getJSONObject("function").getString("name")
+
+    /** The tools a model doesn't get: those turned off, and, unless it's [local], those for local models only. */
+    fun withheld(p: Settings, local: Boolean): Set<String> = if (local) p.toolsOff else p.toolsOff + p.toolsLocal
+
+    /** Every tool, by name, in the order the model gets them: Settings → Tools lists them. */
+    val all: List<String> by lazy { (0 until withNewChat.length()).map { nameAt(withNewChat, it) } }
+
+    /**
+     * What the system prompt ends with when tools are withheld, so the model says why it can't rather than
+     * looking for a way around; null when it has them all.
+     */
+    fun withheldNote(p: Settings, local: Boolean): String? {
+        val off = all.filter { it in p.toolsOff }
+        val kept = if (local) emptyList() else all.filter { it in p.toolsLocal && it !in p.toolsOff }
+        return listOfNotNull(
+            off.takeIf { it.isNotEmpty() }?.let { "The user turned these tools off, so you don't have them: ${it.joinToString(", ")}." },
+            kept.takeIf { it.isNotEmpty() }?.let { "The user keeps these tools for models running on their own computer, and you aren't one, so you don't have them: ${it.joinToString(", ")}." },
+        ).takeIf { it.isNotEmpty() }?.joinToString(" ", postfix = " When a request needs one, tell the user so instead of working around it.")
+    }
+
+    /** Why a call to [name] isn't run, or null: the model may name a tool it wasn't given. */
+    private fun refusal(name: String, local: Boolean): String? = when (name) {
+        in Prefs.current.toolsOff -> "Not done: the user turned $name off (Settings → Tools)."
+        in withheld(Prefs.current, local) -> "Not done: the user keeps $name for models running on their own computer (Settings → Tools), and what it gives would leave it here. Tell the user."
+        else -> null
+    }
 
     private val withNewChat: JSONArray by lazy {
         JSONArray().apply {
@@ -123,7 +157,8 @@ object Tools {
                 fn(
                     "agent",
                     "Hand a task to an agent with the same tools and a context of its own; it reports back when done. For research and other work that takes many pages or steps.",
-                    JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation.")),
+                    JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation."))
+                        .put("local", p("boolean", "true: only a model running on the user's own computer does it, when they ask for that (it fails when there is none). Default: the model you are")),
                     listOf("task"),
                 ),
             )
@@ -239,6 +274,7 @@ object Tools {
                     .put("time", p("string", "HH:MM, 24-hour"))
                     .put("days", JSONObject().put("type", "array").put("description", "Optional: only on these days").put("items", JSONObject().put("type", "string").put("enum", JSONArray(DAY_NAMES))))
                     .put("day_of_month", p("integer", "Optional: run once a month, on this day (1 to 28), instead of every day"))
+                    .put("local", p("boolean", "true: only a model running on the user's own computer runs it, whatever model they use by then: for a task that reads private things (notifications, calendar, email), or when they ask. Default false"))
                     .put("id", p("string", "Only to change a task that exists: its id, from list_scheduled_tasks. Leave it out for a new task")),
                 listOf("prompt", "time"),
             ),
@@ -330,10 +366,14 @@ object Tools {
                 "write_file",
                 "Write a file in the app's storage, which lasts between chats and scheduled runs: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS) to show with open_page. It replaces the file of that path. " +
                     "A page's relative links load its other files, and its scripts can use llamachat.read(path), llamachat.write(path, text), llamachat.list() and llamachat.remove(path) to keep data in the files, " +
-                    "and await llamachat.ask(prompt, {system}) to have you answer something for it (your reply's text); it can also fetch the web. " +
+                    "and await llamachat.ask(prompt, {system, images, local}) to have you answer something for it (your reply's text), with images a list of pictures you'll see (data URLs, URLs, Files or Blobs, canvases, <img> or <video> elements), " +
+                    "and local: true for private data, so that only a model on the user's own computer answers (it fails when there is none). " +
+                    "await llamachat.model({local}) gives the model an ask would go to now, to show in the page: {name, id, local} (local: true when it runs on the user's own computer), or null when there is none; " +
+                    "the user can switch models, so get it again before each ask. A page can also fetch the web. " +
                     "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
                     "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
                     "the web's Notification doesn't exist here, and a page's timers stop when it's closed, so for later use the remind tool. " +
+                    "The camera and the microphone (navigator.mediaDevices.getUserMedia) and <input type=file> work only once the page is saved as an artifact, where the user is asked. " +
                     "For a page's lock, await llamachat.unlock(reason) shows the phone's fingerprint (or screen lock) prompt: true once passed, false if cancelled (the web's passkeys don't work here). " +
                     "A saved artifact can also run by itself, hidden, to plan reminders whose times change (prayer times, a medicine course): " +
                     "llamachat.onWake(async () => {…}) is what runs then (return a short summary). await llamachat.wake.weekly('sun', '01:00') (or wake.daily('01:00')), called as the page opens, " +
@@ -495,7 +535,7 @@ object Tools {
     private fun line(call: ToolCall): String {
         val a = call.args
         return when (call.name) {
-            "agent" -> "Agent: " + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it }
+            "agent" -> (if (a.optBoolean("local")) "Local agent: " else "Agent: ") + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it }
             "web_search" -> "Search: ${a.optString("query")}"
             "read_page" -> "Read ${short(a.optString("url"))}" + (a.optJSONArray("keep")?.takeIf { it.length() > 0 }?.let { k -> " (" + (0 until k.length()).joinToString(", ") { k.optString(it) } + ")" } ?: "") +
                 (a.optInt("offset").takeIf { it > 0 }?.let { " from $it" } ?: "")
@@ -530,7 +570,7 @@ object Tools {
             "open_app" -> "Open ${a.optString("name")}"
             "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
-            "schedule_task" -> schedule(a)?.let { (if (Schedules.list.any { s -> s.id == it.id }) "Change to " else "") + "${it.whenText}: “${it.prompt}”" } ?: "Schedule “${a.optString("prompt")}”"
+            "schedule_task" -> schedule(a)?.let { (if (Schedules.list.any { s -> s.id == it.id }) "Change to " else "") + "${it.whenText}: “${it.prompt}”" + if (it.local) " · local models only" else "" } ?: "Schedule “${a.optString("prompt")}”"
             "remind" -> reminders(a).let { list ->
                 val ringing = list.count { it.alarm }
                 when {
@@ -612,7 +652,7 @@ object Tools {
     /** Tools that use the app's browser, where the model checks its own pages (a page there would go away). */
     private val browsing = setOf("browse", "browser_click", "browser_type", "read_page")
 
-    private val names: Set<String> by lazy { (0 until definitions.length()).map { definitions.getJSONObject(it).getJSONObject("function").getString("name") }.toSet() }
+    private val names: Set<String> by lazy { (0 until definitions.length()).map { nameAt(definitions, it) }.toSet() }
 
     /** What an agent says it's doing, for people: one of these tools by its [title] ("write_page" → "Write page"), else as it says. */
     fun activity(status: String) = if (status in names) title(status) else status
@@ -629,15 +669,19 @@ object Tools {
         val call = ToolCall("page", name, arguments)
         fun not(state: ToolCall.State, why: String) = call.also { it.state = state; it.result = why }
         if (name in chatOnly || name !in names) return not(ToolCall.State.Failed, "Pages can't use “$name”.")
+        // While the model checks the page it reads what the page shows; an artifact the user opened shows it to them
+        // (and what it asks the model after that goes to a local one: Files.Bridge.ask).
+        val local = ask != null || Local.only()
+        refusal(name, local)?.let { return not(ToolCall.State.Declined, it) }
         if (runCatching { JSONObject(arguments.ifBlank { "{}" }) }.isFailure) return not(ToolCall.State.Failed, "The arguments aren't a JSON object.")
         if (ask == null && (needsConfirm(call) || name in browsing)) {
             return not(ToolCall.State.Declined, "Not done while the page is checked in the chat: it runs when the user opens the artifact.")
         }
         call.result = if (needsConfirm(call)) {
             val context = ask!!(call) ?: return not(ToolCall.State.Declined, "The user said no.")
-            run(call, confirmed = context)
+            run(call, confirmed = context, local = local)
         } else {
-            run(call)
+            run(call, local = local)
         }
         return call
     }
@@ -646,9 +690,22 @@ object Tools {
      * Runs a call (asking first when [needsConfirm]) and returns what to tell the model. [unattended] (a
      * scheduled run): nobody can confirm, so whatever needs it isn't done. [confirmed]: the user already
      * said yes (in an artifact), with this context to run it with. [mail]: the chat read email, so what
-     * reaches the web asks first too ([outward]).
+     * reaches the web asks first too ([outward]). [local]: what it gives stays with local models ([refusal]);
+     * [on]: the server and model that called it, which an agent goes to as well.
      */
-    suspend fun run(call: ToolCall, unattended: Boolean = false, confirmed: Context? = null, mail: Boolean = false, history: List<Msg> = emptyList()): String {
+    suspend fun run(
+        call: ToolCall,
+        unattended: Boolean = false,
+        confirmed: Context? = null,
+        mail: Boolean = false,
+        history: List<Msg> = emptyList(),
+        local: Boolean,
+        on: Pair<Server, String>? = null,
+    ): String {
+        refusal(call.name, local)?.let {
+            call.state = ToolCall.State.Declined
+            return it
+        }
         val context: Context
         call.guarded = mail && call.name in outward && !needsConfirm(call)
         val ask = needsConfirm(call) || call.guarded
@@ -678,7 +735,7 @@ object Tools {
         }
         call.state = ToolCall.State.Running
         return try {
-            val result = if (call.name == "agent") agent(call, unattended, mail) else execute(context, call, unattended, history)
+            val result = if (call.name == "agent") agent(call, unattended, mail, local, on) else execute(context, call, unattended, history)
             call.state = ToolCall.State.Done
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -691,9 +748,12 @@ object Tools {
     }
 
     /** Runs an agent's conversation to its answer; stopping the answer that started it stops the agent too. */
-    private suspend fun agent(call: ToolCall, unattended: Boolean, mail: Boolean): String = withContext(Dispatchers.Main) {
-        // Its task may carry what a mail said: it keeps to the same rule.
-        val c = Conversation(Task.Agent).also { it.unattended = unattended; it.mailed = mail }
+    private suspend fun agent(call: ToolCall, unattended: Boolean, mail: Boolean, local: Boolean, on: Pair<Server, String>?): String = withContext(Dispatchers.Main) {
+        // The same model as the chat's, whatever is picked meanwhile; or a local one, when asked for.
+        val to = if (call.args.optBoolean("local")) Local.pick(on) else on
+        // Its task may carry what a mail said: it keeps to the same rule. Its report goes back to the chat's model:
+        // when that one is in the cloud, a local agent gets no local-only tools either.
+        val c = Conversation(Task.Agent).also { it.unattended = unattended; it.mailed = mail; it.pinned = to; it.reportsToCloud = !local }
         call.agent = c
         try {
             c.send(Msg(Role.User, call.args.optString("task")))
@@ -1080,7 +1140,7 @@ object Tools {
         if (t + r == 0) "" else "\n\nAlso set up: $t scheduled task${if (t == 1) "" else "s"}, $r reminder${if (r == 1) "" else "s"} (list_scheduled_tasks)."
     }
 
-    private fun taskList() = Schedules.list.filter { !it.isPage }.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
+    private fun taskList() = Schedules.list.filter { !it.isPage }.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + (if (it.local) " (local models only)" else "") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
 
     private fun schedule(a: JSONObject): Schedule? {
         val (h, m) = a.optString("time").split(':').mapNotNull { it.trim().toIntOrNull() }.takeIf { it.size >= 2 }?.let { it[0] to it[1] } ?: return null
@@ -1089,7 +1149,7 @@ object Tools {
         val days = if (d == null) emptySet() else (0 until d.length()).mapNotNull { DAY_NAMES.indexOf(d.getString(it).take(3).lowercase()).takeIf { i -> i >= 0 }?.plus(1) }.toSet()
         val month = a.optInt("day_of_month").takeIf { it in 1..31 }?.coerceAtMost(28) ?: 0
         val old = Schedules.list.firstOrNull { it.id == a.optString("id") }
-        return Schedule(old?.id ?: java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, if (month > 0) emptySet() else days, old?.enabled ?: true, monthDay = month)
+        return Schedule(old?.id ?: java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, if (month > 0) emptySet() else days, old?.enabled ?: true, monthDay = month, local = if (a.has("local")) a.optBoolean("local") else old?.local ?: false)
     }
 
     private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").removePrefix("www.").take(60)

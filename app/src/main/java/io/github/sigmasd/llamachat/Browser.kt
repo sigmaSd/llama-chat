@@ -130,6 +130,12 @@ object Browser {
             }
         }
         webChromeClient = object : WebChromeClient() {
+            // Refused here, where the model checks its pages: it's told so, else it takes the page for broken.
+            override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+                request.deny()
+                note("The page asked for the camera or the microphone, refused in this browser (NotAllowedError): once it's saved as an artifact, it asks the user there")
+            }
+
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                 if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                     val at = m.sourceId()?.takeIf { it.isNotBlank() }?.let { " (${where(it)} line ${m.lineNumber()})" }.orEmpty()

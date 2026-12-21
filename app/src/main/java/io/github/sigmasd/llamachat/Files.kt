@@ -307,11 +307,21 @@ window.__llamachatAnswer=function(id,text,error){var w=waiting[id];if(!w)return;
 var call=function(f){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];f(id)})};
 var wake=function(d,t){return call(function(id){n.wake(id,d,String(t))}).then(function(x){return x==='true'})};
 var json=function(s,d){try{return JSON.parse(s)}catch(_){return d}};
+var blob=function(b){return new Promise(function(ok,fail){var r=new FileReader();r.onload=function(){ok(r.result)};r.onerror=function(){fail(r.error)};r.readAsDataURL(b)})};
+var picture=function(x){if(x==null)return Promise.reject(new Error('llamachat.ask: an image is missing'));
+if(typeof x==='string'){if(/^data:/i.test(x))return Promise.resolve(x);var url=new URL(x,location.href).href;
+return fetch(url).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(blob,function(){return url})}
+if(x instanceof Blob)return blob(x);if(typeof x.toDataURL==='function')return Promise.resolve(x.toDataURL('image/jpeg',0.9));
+var w=x.naturalWidth||x.videoWidth||x.width,h=x.naturalHeight||x.videoHeight||x.height;
+if(w&&h){try{var c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(x,0,0,w,h);return Promise.resolve(c.toDataURL('image/jpeg',0.9))}
+catch(e){if(x.src)return picture(x.src);return Promise.reject(e)}}
+return Promise.reject(new Error('llamachat.ask: not an image (give a data URL, a URL, a Blob or File, a canvas, an <img> or a <video>)'))};
 window.__llamachatWake=function(){var tries=0;(function go(){if(!wakeFn){if(++tries<30)return setTimeout(go,100);return n.woke(false,'The page has no llamachat.onWake(…)')}
 Promise.resolve().then(function(){return wakeFn()}).then(function(r){n.woke(true,r==null?'':String(r))},function(e){n.woke(false,String(e&&e.message||e))})})()};
 window.llamachat={read:function(p){return n.read(String(p))},write:function(p,t){return n.write(String(p),String(t))},
 list:function(){return n.list()},remove:function(p){return n.remove(String(p))},
-ask:function(prompt,o){o=o||{};return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.ask(id,String(prompt),String(o.system||''))})},
+ask:function(prompt,o){o=o||{};var l=[].concat(o.images||[],o.image!=null?[o.image]:[]);return Promise.all(l.map(picture)).then(function(u){return call(function(id){n.ask(id,String(prompt),String(o.system||''),JSON.stringify(u),!!o.local)})})},
+model:function(o){return call(function(id){n.model(id,!!(o&&o.local))}).then(function(x){return json(x,null)})},
 tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.tool(id,String(name),JSON.stringify(args||{}))})},
 notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))},
 unlock:function(reason){return call(function(id){n.unlock(id,String(reason==null?'':reason))}).then(function(x){return x==='true'})},
@@ -375,6 +385,10 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
             var onPage = false
         }
 
+        /** The page got something from a tool kept for local models: only they answer it from then on. */
+        @Volatile
+        private var keptLocal = false
+
         /** Where answers to [ask] go. */
         var web: android.webkit.WebView? = null
         private val scope = kotlinx.coroutines.MainScope()
@@ -397,15 +411,24 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
         @JavascriptInterface
         fun remove(path: String): Boolean = guard { delete(path) } ?: false
 
-        /** Asks the model (without thinking, for speed); the answer goes to the page's Promise for [id]. */
+        /**
+         * Asks the model (without thinking, for speed); the answer goes to the page's Promise for [id]. [images] is a
+         * JSON list of data URLs (the shim reads Blobs, canvases and the like into them), or web addresses the page
+         * couldn't fetch itself; each is scaled down like an attached picture. [local]: only a local model answers
+         * ([Local.pick]), as always once the page got something from a tool kept for local models.
+         */
         @JavascriptInterface
-        fun ask(id: String, prompt: String, system: String) {
+        fun ask(id: String, prompt: String, system: String, images: String, local: Boolean) {
             if (!allowed()) return answer(id, null, "not allowed here")
             if (hidden) return answer(id, null, HIDDEN)
             scope.launch {
                 try {
+                    val list = JSONArray(images.ifBlank { "[]" })
+                    val pictures = (0 until list.length()).map { Attach.picture(list.getString(it)) }
+                    val to = answering(local)
+                    val note = if (Local.of(to)) "\n\n" + Local.PRIVATE else ""
                     val b = StringBuilder()
-                    Gateway.stream(system.ifBlank { ASK_SYSTEM }, listOf(Msg(Role.User, prompt)), quick = true, oneShot = true)
+                    Gateway.stream(system.ifBlank { ASK_SYSTEM } + note, listOf(Msg(Role.User, prompt, pictures)), quick = true, oneShot = true, to = to)
                         .collect { if (it is Event.Text) it.content?.let(b::append) }
                     answer(id, b.toString().trim(), null)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -413,6 +436,27 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
                 } catch (e: Exception) {
                     answer(id, null, e.message ?: e.toString())
                 }
+            }
+        }
+
+        /** The model a page's [ask] goes to now, and its server. */
+        private suspend fun answering(local: Boolean) = Local.forPages(only = local || keptLocal)
+
+        /**
+         * Which model [ask] would go to now, for the page to show: its name, its id and whether it's local, as JSON;
+         * "null" when there is none. Never its server: pages can reach the web.
+         */
+        @JavascriptInterface
+        fun model(id: String, local: Boolean) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            if (hidden) return answer(id, null, HIDDEN)
+            scope.launch {
+                val to = try {
+                    answering(local)
+                } catch (_: GatewayError) {
+                    null
+                }
+                answer(id, to?.let { JSONObject().put("name", Local.name(it)).put("id", it.second).put("local", Local.of(it)).toString() } ?: "null", null)
             }
         }
 
@@ -424,6 +468,7 @@ window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
             scope.launch {
                 try {
                     val call = Tools.fromPage(name, args, host?.let { h -> h::ask })
+                    if (call.state == ToolCall.State.Done && name in Prefs.current.toolsLocal) keptLocal = true
                     if (host == null && call.state == ToolCall.State.Declined) Browser.note("llamachat.tool(“$name”, $args): runs once the user opens the artifact (and confirms)")
                     if (call.state == ToolCall.State.Done) answer(id, call.result, null) else answer(id, null, call.result.removePrefix("Failed: "))
                 } catch (e: kotlinx.coroutines.CancellationException) {

@@ -843,6 +843,8 @@ fun RowScope.ModelChip() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ServerDot()
+            // where what's said goes: the user's own computer, or a provider
+            picked?.let { m -> Local.of(m).let { Ic(if (it) R.drawable.ic_home else R.drawable.ic_cloud, if (it) "Local model" else "Cloud model", Modifier.padding(end = 6.dp).size(14.dp), colors.outline) } }
             val label = if (picked != null && Picker.isAgent(picked)) {
                 Picker.label(picked, Models.list).let { (name, agent) -> "$name · $agent" }
             } else {
@@ -866,45 +868,113 @@ fun RowScope.ModelChip() {
     ThinkingChip(s, picked)
 }
 
-/** The models to pick from, by section and folder: the chat's model chip and Settings both open it. */
+private fun kind(local: Boolean) = if (local) "local" else "cloud"
+
+/**
+ * Over the message box, when the chat ran on a local model and the one picked now is in the cloud: that sending gives
+ * it the whole chat; and, once something was sent, the choice, with nothing sent until it's made ([Conversation.held]).
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ModelMenu(open: Boolean, close: () -> Unit) {
+fun CloudNotice(c: Conversation, modifier: Modifier = Modifier) {
     val s by Prefs.state.collectAsState()
     val colors = MaterialTheme.colorScheme
-    val picked = Models.picked(s)
+    if (c.busy) return
+    val picked = Local.picked(s) ?: return
+    val leaving = c.goesToCloud(s)
+    if (!leaving && !c.held) return
+    val name = Local.name(picked)
+    val read = Export.read(c)?.let { ", with what it read in $it" }.orEmpty()
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, if (leaving) colors.error else colors.outlineVariant, RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Ic(if (leaving) R.drawable.ic_cloud else R.drawable.ic_home, null, Modifier.size(20.dp), if (leaving) colors.error else colors.primary)
+            Text(
+                when {
+                    !leaving -> "Your message wasn't sent yet. $name is the model picked now."
+                    c.held -> "Not sent yet: this chat ran on a local model, and $name runs in the cloud. Sending gives it the whole chat$read."
+                    else -> "This chat ran on a local model, and $name runs in the cloud: it would get the whole chat$read."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        val home = if (leaving) Local.choose(Models.chat, s) else null
+        if (c.held || home != null) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                home?.let { to ->
+                    Pill("Use ${shortModel(to.second)} (local)", filled = true) {
+                        Local.listed(to)?.let { m -> Prefs.update { it.picking(m) } }
+                        if (c.held) c.answerNow()
+                    }
+                }
+                if (c.held) Pill(if (leaving) "Send to the cloud" else "Answer", filled = !leaving) { if (leaving) c.sendToCloud() else c.answerNow() }
+            }
+        }
+    }
+}
+
+/**
+ * The models to pick from, by section and folder: the chat's model chip and Settings both open it. For a use of its own
+ * (pages, local only): its [models], the one [picked], [none] as the first choice (null given to [pick]; [noneIs]: it's the one chosen).
+ */
+@Composable
+fun ModelMenu(
+    open: Boolean,
+    models: List<Model> = Models.chat,
+    picked: Model? = Models.picked(Prefs.state.collectAsState().value),
+    none: String? = null,
+    noneIs: Boolean = false,
+    pick: (Model?) -> Unit = { m -> if (m != null) Prefs.update { it.picking(m) } },
+    close: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     DropdownMenu(expanded = open, onDismissRequest = close, modifier = Modifier.widthIn(max = 320.dp)) {
         Models.error?.let {
             DropdownMenuItem(text = { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }, onClick = { Models.load() })
         }
-        if (Models.loading && Models.chat.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
+        if (Models.loading && models.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
+        if (none != null) {
+            DropdownMenuItem(
+                text = { Text(none, style = MaterialTheme.typography.bodyMedium) },
+                trailingIcon = { if (noneIs) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
+                onClick = { pick(null); close() },
+            )
+        }
         // the folder open, by its section and title (the picked model's opens with the list)
         var folder by remember(open) {
-            mutableStateOf(picked?.let { m -> Picker.sections(Models.chat).firstNotNullOfOrNull { sec -> sec.folders.firstOrNull { f -> f.rows.any { it.model == m } }?.let { sec.key to it.title } } })
+            mutableStateOf(picked?.let { m -> Picker.sections(models).firstNotNullOfOrNull { sec -> sec.folders.firstOrNull { f -> f.rows.any { it.model == m } }?.let { sec.key to it.title } } })
         }
         @Composable
-        fun ModelRow(row: Picker.Row, indent: Boolean) {
+        fun ModelRow(row: Picker.Row, indent: Boolean, tag: String?) {
             DropdownMenuItem(
                 text = {
                     Column(Modifier.padding(start = if (indent) 12.dp else 0.dp)) {
                         Text(row.name, style = MaterialTheme.typography.bodyMedium)
-                        val under = listOfNotNull(row.description.ifBlank { null }, "loaded".takeIf { row.loaded }).joinToString(" · ")
+                        val under = listOfNotNull(tag, row.description.ifBlank { null }, "loaded".takeIf { row.loaded }).joinToString(" · ")
                         if (under.isNotEmpty()) Text(under, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 trailingIcon = { if (row.model == picked) Ic(R.drawable.ic_check, "Selected", tint = colors.primary) },
                 onClick = {
-                    Prefs.update { it.copy(model = row.model.id, server = row.model.server) }
+                    pick(row.model)
                     close()
                 },
             )
         }
-        Picker.sections(Models.chat).forEachIndexed { i, sec ->
+        Picker.sections(models).forEachIndexed { i, sec ->
             if (i > 0) HorizontalDivider()
+            // the section's tag; a server with both kinds (Ollama's hosted models) has it on each row
+            val kinds = (sec.rows + sec.folders.flatMap { it.rows }).associate { it.model to Local.of(it.model) }
+            val one = kinds.values.distinct().singleOrNull()
             Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
                 Text(sec.title, style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                if (sec.note.isNotBlank()) Text("  ${sec.note}", style = MaterialTheme.typography.labelSmall, color = colors.outline)
+                val note = listOfNotNull(sec.note.ifBlank { null }, one?.let(::kind)).joinToString(" · ")
+                if (note.isNotEmpty()) Text("  $note", style = MaterialTheme.typography.labelSmall, color = colors.outline)
             }
-            sec.rows.forEach { ModelRow(it, indent = false) }
+            val tag = { row: Picker.Row -> if (one == null) kinds[row.model]?.let(::kind) else null }
+            sec.rows.forEach { ModelRow(it, indent = false, tag(it)) }
             sec.folders.forEach { f ->
                 val opened = folder == sec.key to f.title
                 DropdownMenuItem(
@@ -912,7 +982,7 @@ fun ModelMenu(open: Boolean, close: () -> Unit) {
                     trailingIcon = { Ic(R.drawable.ic_expand, if (opened) "Close" else "Open", Modifier.rotate(if (opened) 180f else 0f), colors.outline) },
                     onClick = { folder = if (opened) null else sec.key to f.title },
                 )
-                if (opened) f.rows.forEach { ModelRow(it, indent = true) }
+                if (opened) f.rows.forEach { ModelRow(it, indent = true, tag(it)) }
             }
         }
     }

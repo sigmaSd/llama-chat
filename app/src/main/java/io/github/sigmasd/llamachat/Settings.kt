@@ -26,6 +26,10 @@ data class Server(
     /** Its address, with its /v1. Tells servers apart. */
     val baseUrl: String,
     val apiKey: String = "",
+    /** Whether its models run on the user's own computer, when they said so in Settings; null: worked out ([Local]). */
+    val local: Boolean? = null,
+    /** Who it said it is when last listed (`owned_by`: "llamatop"…), so [Local] knows before it's listed again. */
+    val owner: String = "",
 )
 
 /** A server's name from its address: the host's first label ("my-pc.tailnet.ts.net" → "my-pc"), an IP whole. */
@@ -37,6 +41,9 @@ fun serverName(baseUrl: String): String {
         else -> host.substringBefore('.')
     }
 }
+
+/** A model picked for a use of its own: its server's address and its id. */
+data class ModelRef(val server: String, val model: String)
 
 data class Settings(
     /** The servers, each added by its QR codes or typed; their models are all in one list. */
@@ -69,6 +76,17 @@ data class Settings(
     /** The Gmail the model may read, and its app password (empty: none). */
     val mailAddress: String = "",
     val mailPassword: String = "",
+    /** The tools turned off in Settings → Tools, by name. */
+    val toolsOff: Set<String> = emptySet(),
+    /** The tools only local models get ([Local]), by name. */
+    val toolsLocal: Set<String> = emptySet(),
+    /** The local model last picked, and its server's address: what answers when only a local one may. */
+    val localModel: String = "",
+    val localServer: String = "",
+    /** What a page's plain `ask` goes to; null: the chat's model. */
+    val pageModel: ModelRef? = null,
+    /** What answers when only a local model may; null: worked out ([Local.pick]). */
+    val onlyLocal: ModelRef? = null,
 )
 
 /** Cohere Transcribe's languages. */
@@ -111,7 +129,7 @@ fun settingsFrom(j: JSONObject): Settings {
         ?: listOf(j).filter { it.optString("baseUrl").isNotBlank() }
     val servers = listed.mapNotNull { o ->
         val url = o.optString("baseUrl").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        Server(o.optString("name").trim().ifBlank { serverName(url) }, url, o.optString("apiKey"))
+        Server(o.optString("name").trim().ifBlank { serverName(url) }, url, o.optString("apiKey"), o.opt("local") as? Boolean, o.optString("owner"))
     }.distinctBy { it.baseUrl }
     val model = j.optString("model", d.model)
     return Settings(
@@ -130,11 +148,25 @@ fun settingsFrom(j: JSONObject): Settings {
         instructions = j.optString("instructions", d.instructions),
         mailAddress = j.optString("mailAddress", d.mailAddress),
         mailPassword = j.optString("mailPassword", d.mailPassword),
+        toolsOff = names(j, "toolsOff"),
+        toolsLocal = names(j, "toolsLocal"),
+        localModel = j.optString("localModel"),
+        localServer = j.optString("localServer"),
+        pageModel = ref(j, "pageModel"),
+        onlyLocal = ref(j, "onlyLocal"),
     )
 }
 
+private fun ref(j: JSONObject, key: String): ModelRef? =
+    j.optJSONObject(key)?.let { ModelRef(it.optString("server"), it.optString("model")) }?.takeIf { it.server.isNotBlank() && it.model.isNotBlank() }
+
+private fun ModelRef.toJson() = JSONObject().put("server", server).put("model", model)
+
+private fun names(j: JSONObject, key: String): Set<String> =
+    j.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.toSet() }.orEmpty()
+
 fun Settings.toJson(): JSONObject = JSONObject()
-    .put("servers", org.json.JSONArray(servers.map { JSONObject().put("name", it.name).put("baseUrl", it.baseUrl).put("apiKey", it.apiKey) }))
+    .put("servers", org.json.JSONArray(servers.map { JSONObject().put("name", it.name).put("baseUrl", it.baseUrl).put("apiKey", it.apiKey).put("local", it.local).put("owner", it.owner) }))
     .put("model", model)
     .put("server", server)
     .put("translateTo", translateTo)
@@ -148,6 +180,12 @@ fun Settings.toJson(): JSONObject = JSONObject()
     .put("instructions", instructions)
     .put("mailAddress", mailAddress)
     .put("mailPassword", mailPassword)
+    .put("toolsOff", org.json.JSONArray(toolsOff.sorted()))
+    .put("toolsLocal", org.json.JSONArray(toolsLocal.sorted()))
+    .put("localModel", localModel)
+    .put("localServer", localServer)
+    .put("pageModel", pageModel?.toJson())
+    .put("onlyLocal", onlyLocal?.toJson())
 
 /** The settings, kept as one JSON blob encrypted with a key that never leaves the Android Keystore. */
 object Prefs {
@@ -197,7 +235,8 @@ object Prefs {
 
     /**
      * Adds [server], or puts it in place of the one at [was] (its old address) or at the same address. A blank
-     * name keeps the old one, or is the host's. Returns why not, or null.
+     * name keeps the old one, or is the host's. What's known of the server (local or not) stays only while its
+     * address does: another address may be another computer. Returns why not, or null.
      */
     fun saveServer(server: Server, was: String? = null): String? {
         val at = was ?: server.baseUrl
@@ -205,18 +244,29 @@ object Prefs {
         val i = s.servers.indexOfFirst { it.baseUrl == at }
         if (s.servers.withIndex().any { (k, it) -> k != i && it.baseUrl == server.baseUrl }) return "That server is already in the list"
         val old = s.servers.getOrNull(i)
-        val named = server.copy(name = server.name.trim().ifBlank { old?.takeIf { it.baseUrl == server.baseUrl }?.name ?: serverName(server.baseUrl) })
+        val same = old?.takeIf { it.baseUrl == server.baseUrl }
+        val named = server.copy(name = server.name.trim().ifBlank { same?.name ?: serverName(server.baseUrl) }, local = same?.local, owner = same?.owner.orEmpty())
         val list = s.servers.toMutableList()
         if (i >= 0) list[i] = named else list += named
-        // the picked model stays on its server when the address changes
-        update { it.copy(servers = list, server = if (it.server == at) named.baseUrl else it.server) }
+        // the picked models stay on their server when the address changes
+        fun moved(r: ModelRef?) = if (r?.server == at) r.copy(server = named.baseUrl) else r
+        update {
+            it.copy(
+                servers = list, server = if (it.server == at) named.baseUrl else it.server, localServer = if (it.localServer == at) named.baseUrl else it.localServer,
+                pageModel = moved(it.pageModel), onlyLocal = moved(it.onlyLocal),
+            )
+        }
         return null
     }
 
-    /** Takes a server out of the list, and the model picked if it was on it. */
+    /** The user says whether the server at [baseUrl] runs its models on their own computer. */
+    fun setLocal(baseUrl: String, local: Boolean) = update { s -> s.copy(servers = s.servers.map { if (it.baseUrl == baseUrl) it.copy(local = local) else it }) }
+
+    /** Takes a server out of the list, and the models picked if they were on it. */
     fun removeServer(baseUrl: String) = update { s ->
         val gone = s.server == baseUrl
-        s.copy(servers = s.servers.filter { it.baseUrl != baseUrl }, model = if (gone) "" else s.model, server = if (gone) "" else s.server)
+        s.copy(servers = s.servers.filter { it.baseUrl != baseUrl }, model = if (gone) "" else s.model, server = if (gone) "" else s.server,
+            pageModel = s.pageModel?.takeIf { it.server != baseUrl }, onlyLocal = s.onlyLocal?.takeIf { it.server != baseUrl })
     }
 
     /** How [m] thinks: the choice picked for it, else the old switch's, else Default ([Thinking.choiceFor]). */

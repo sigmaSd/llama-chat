@@ -218,7 +218,7 @@ object Gateway {
                 continue
             }
             val m = list.firstOrNull { it.ready } ?: list.firstOrNull() ?: continue
-            Prefs.update { it.copy(model = m.id, server = server.baseUrl) }
+            Prefs.update { it.picking(m) }
             return server to m.id
         }
         throw GatewayError(failures.firstOrNull() ?: "The servers list no models")
@@ -581,12 +581,19 @@ object Models {
                 list = results.filter { it.first.baseUrl in kept }.flatMap { it.second.getOrNull().orEmpty() }
                 errors = results.filter { it.first.baseUrl in kept }.mapNotNull { (s, r) -> r.exceptionOrNull()?.let { s.baseUrl to (it.message ?: it.toString()) } }.toMap()
                 loaded = true
+                // who each server is, kept for when it isn't listed yet (Local); an empty list says nothing
+                val owners = list.groupBy { it.server }.mapValues { (_, m) -> m.map { it.owner }.distinct().singleOrNull().orEmpty() }
+                if (Prefs.current.servers.any { s -> owners[s.baseUrl]?.let { it != s.owner } == true }) {
+                    Prefs.update { p -> p.copy(servers = p.servers.map { s -> owners[s.baseUrl]?.let { s.copy(owner = it) } ?: s }) }
+                }
                 // None picked, or its server answered without it: the first running model. A server that can't be
                 // reached keeps its model picked (it's back when the PC is).
                 val p = Prefs.current
                 if (p.model.isBlank() || (p.server !in errors && picked(p) == null)) {
-                    (chat.firstOrNull { it.ready } ?: chat.firstOrNull())?.let { m -> Prefs.update { it.copy(model = m.id, server = m.server) } }
+                    (chat.firstOrNull { it.ready } ?: chat.firstOrNull())?.let { m -> Prefs.update { it.picking(m) } }
                 }
+                // a local model picked before this was remembered
+                picked()?.takeIf { m -> Prefs.current.localModel != m.id || Prefs.current.localServer != m.server }?.takeIf(Local::of)?.let { m -> Prefs.update { it.picking(m) } }
             } finally {
                 loading = false
                 if (again) {

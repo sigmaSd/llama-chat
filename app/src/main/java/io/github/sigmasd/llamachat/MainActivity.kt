@@ -139,9 +139,14 @@ class ChatModel : ViewModel() {
         if (conversation.id == id) startNew()
     }
 
+    private fun live(id: String) = conversation.takeIf { it.id == id } ?: Live.find(id) ?: Schedules.live.values.firstOrNull { it.id == id }
+
+    /** A chat to export: the one in memory, else as its file has it. */
+    fun find(id: String): Conversation? = live(id) ?: History.load(id)
+
     /** The user's name for a chat: the open one, one a schedule runs, or one read from its file and saved again. */
     fun rename(id: String, name: String) {
-        val live = conversation.takeIf { it.id == id } ?: Live.find(id) ?: Schedules.live.values.firstOrNull { it.id == id }
+        val live = live(id)
         if (live != null) live.rename(name) else History.load(id)?.let { it.rename(name); it.close() }
     }
 
@@ -200,9 +205,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Main(vm: ChatModel) {
-    // "chat", "settings", "reminders", "files", "skills" or "artifacts"
+    // "chat", "settings", "tools", "reminders", "files", "skills" or "artifacts"
     var screen by rememberSaveable { mutableStateOf(if (Prefs.current.servers.isEmpty()) "settings" else "chat") }
-    BackHandler(screen != "chat") { screen = "chat" }
+    BackHandler(screen != "chat") { screen = if (screen == "tools") "settings" else "chat" }
     // A chat that went on in a new one (new_chat) hands it over here.
     Handoff.conversation?.let { c ->
         LaunchedEffect(c) {
@@ -215,7 +220,8 @@ private fun Main(vm: ChatModel) {
     }
     Surface(color = MaterialTheme.colorScheme.background) {
         when (screen) {
-            "settings" -> SettingsScreen(vm) { screen = "chat" }
+            "settings" -> SettingsScreen(vm, openTools = { screen = "tools" }) { screen = "chat" }
+            "tools" -> ToolsScreen { screen = "settings" }
             "reminders" -> RemindersScreen { screen = "chat" }
             "files" -> FilesScreen { screen = "chat" }
             "skills" -> SkillsScreen(close = { screen = "chat" }) { s ->
@@ -274,6 +280,8 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
         text = ""
     }
     fun closeDrawer() = scope.launch { drawer.close() }
+    var exporting by remember { mutableStateOf<Conversation?>(null) }
+    exporting?.let { ExportDialog(it) { exporting = null } }
 
     /** Queued messages back in the box, before what's typed there (to edit, or after Stop). */
     fun takeBack(taken: List<Msg>) {
@@ -291,6 +299,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 onOpen = { vm.open(it); closeDrawer() },
                 onDelete = vm::delete,
                 onRename = vm::rename,
+                onExport = { id -> exporting = vm.find(id) },
                 onSettings = { closeDrawer(); openSettings() },
                 onReminders = { closeDrawer(); openReminders() },
                 onNotes = { closeDrawer(); openNotes() },
@@ -438,6 +447,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     }
                 }
             }
+            CloudNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             Composer(
                 text = text,
@@ -463,7 +473,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit, onSkills: () -> Unit) {
+private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, onExport: (String) -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onNotes: () -> Unit, onArtifacts: () -> Unit, onSkills: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ModalDrawerSheet(drawerContainerColor = colors.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -494,7 +504,7 @@ private fun HistoryDrawer(current: String, onNew: () -> Unit, onOpen: (String) -
                     trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Ic(R.drawable.ic_close, "Clear") } },
                 )
             }
-            ChatList(found, current, onOpen, onDelete, onRename, Modifier.weight(1f))
+            ChatList(found, current, onOpen, onDelete, onRename, onExport, Modifier.weight(1f))
             HorizontalDivider(color = colors.outlineVariant)
             // The other screens, one row of icons: the chats keep the drawer's height.
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
@@ -533,12 +543,12 @@ private fun androidx.compose.foundation.layout.RowScope.DrawerLink(label: String
 
 /**
  * The chats in the drawer: the pinned ones under "Pinned", then "Recents", in the user's order ([History]). A tap
- * opens one; a long-press opens its menu (Rename, Pin or Unpin, Delete), or, moved, drags it: dropped on another
+ * opens one; a long-press opens its menu (Rename, Pin or Unpin, Export, Delete), or, moved, drags it: dropped on another
  * place in its group, into Pinned (onto the Recents heading while none is pinned) or out of it. [found]: a search's
  * results, listed as they are (no dragging).
  */
 @Composable
-private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, modifier: Modifier) {
+private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -> Unit, onDelete: (String) -> Unit, onRename: (String, String) -> Unit, onExport: (String) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val all = History.chats.toList()
@@ -642,7 +652,7 @@ private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -
                             }
                             .semantics {
                                 onClick("Open") { onOpen(chat.id); true }
-                                onLongClick("Rename, pin or delete") { menu = true; true }
+                                onLongClick("Rename, pin, export or delete") { menu = true; true }
                             }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -668,6 +678,11 @@ private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -
                             onClick = { menu = false; History.move(chat.id, !chat.pinned, if (chat.pinned) History.chats.firstOrNull { !it.pinned }?.id else null) },
                         )
                         DropdownMenuItem(
+                            text = { Text("Export") },
+                            leadingIcon = { Ic(R.drawable.ic_share, null) },
+                            onClick = { menu = false; onExport(chat.id) },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Delete") },
                             leadingIcon = { Ic(R.drawable.ic_delete, null) },
                             onClick = { menu = false; onDelete(chat.id) },
@@ -678,6 +693,33 @@ private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -
         }
         // all pinned: Recents still takes a chat dropped out of Pinned
         if (shown.isNotEmpty() && pinnedCount == shown.size) recents()
+    }
+}
+
+/** A setting for the model of one use: [picked], or [none] (null). */
+@Composable
+private fun UseModel(title: String, about: String, picked: ModelRef?, none: String, models: List<Model>, pick: (ModelRef?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val listed = picked?.let { r -> models.firstOrNull { it.id == r.model && it.server == r.server } }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open = true; Models.load() }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when {
+                        picked == null -> none
+                        listed != null -> "${listed.id} · ${listed.where}"
+                        else -> "${picked.model} (not listed now)"
+                    },
+                )
+                Text(about, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            }
+            Ic(R.drawable.ic_expand, "Change it", tint = MaterialTheme.colorScheme.outline)
+        }
+        ModelMenu(open, models, listed, none, noneIs = picked == null, pick = { m -> pick(m?.let { ModelRef(it.server, it.id) }) }) { open = false }
     }
 }
 
@@ -708,7 +750,7 @@ private fun RenameDialog(old: String, close: () -> Unit, rename: (String) -> Uni
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
+private fun SettingsScreen(vm: ChatModel, openTools: () -> Unit, close: () -> Unit) {
     val s by Prefs.state.collectAsState()
     val context = LocalContext.current
     // The form under the servers: adds one, or changes the one at [editing] (its address).
@@ -855,6 +897,27 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     }) { Text("Change") }
                     TextButton(onClick = { removing = server }) { Text("Remove") }
                 }
+                // Whether its models run at home: worked out when nothing was said, and the user has the last word.
+                val listed = Models.list.firstOrNull { it.server == server.baseUrl && it.isChat }
+                val local = Local.of(server, listed?.id.orEmpty(), listed)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ic(if (local) R.drawable.ic_home else R.drawable.ic_cloud, null, Modifier.padding(end = 8.dp).size(18.dp), MaterialTheme.colorScheme.outline)
+                    Column(Modifier.weight(1f)) {
+                        Text("Local", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            when {
+                                server.local == true -> "You said its models run on your own computer."
+                                server.local == false -> "You said its models run in the cloud."
+                                local -> "Its models run on your own computer (it's ${listed?.owner?.ifBlank { null } ?: server.owner}, on your network)."
+                                (listed?.owner ?: server.owner) == "acp-chat" -> "acp-chat hands what you say to its agents' providers."
+                                else -> "Counted as cloud. Turn it on if its models run on your own computer."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    Switch(checked = local, onCheckedChange = { Prefs.setLocal(server.baseUrl, it) }, modifier = Modifier.semantics { contentDescription = "${server.name} is local" })
+                }
             }
             Text(
                 if (editing != null) "Change ${s.servers.firstOrNull { it.baseUrl == editing }?.name ?: "the server"}" else "Add a server",
@@ -923,6 +986,14 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
                     }
                     ModelMenu(picking) { picking = false }
                 }
+                UseModel(
+                    "Model for pages", "What your artifacts ask (llamachat.ask), when they don't ask for a local one.",
+                    s.pageModel, "Same as the chat", Models.chat,
+                ) { r -> Prefs.update { it.copy(pageModel = r) } }
+                UseModel(
+                    "Local model", "What answers when only a local model may: a page, an agent or a scheduled task set to it. Automatic: the chat's when it's local, else the one you used last.",
+                    s.onlyLocal, "Automatic", Models.chat.filter(Local::of),
+                ) { r -> Prefs.update { it.copy(onlyLocal = r) } }
             }
 
             HorizontalDivider()
@@ -937,14 +1008,22 @@ private fun SettingsScreen(vm: ChatModel, close: () -> Unit) {
             var showSystem by rememberSaveable { mutableStateOf(false) }
             OutlinedButton(onClick = { showSystem = !showSystem }) { Text(if (showSystem) "Hide the system prompt" else "Show the system prompt") }
             if (showSystem) {
-                val tools = remember { estimateTokens(Tools.definitions(agent = true, newChat = true).toString()) }
+                val tools = remember { estimateTokens(Tools.definitions(agent = true, newChat = true, local = true).toString()) }
                 OutlinedTextField(
                     // The source's line breaks joined, its paragraphs kept: the model gets the same text.
-                    Task.Chat.system.replace(Regex("(?<!\n)\n(?!\n)"), " "), {}, Modifier.fillMaxWidth(), readOnly = true,
+                    Task.Chat.system.replace(Regex("(?<!\n)\n(?!\n)"), " ") + if (Local.picked(s)?.let(Local::of) == true) "\n\n" + Local.PRIVATE + Local.OUTSIDE else "", {}, Modifier.fillMaxWidth(), readOnly = true,
                     label = { Text("System prompt (read only)") }, textStyle = MaterialTheme.typography.bodySmall,
                     supportingText = { Text("≈ ${estimateTokens(Task.Chat.system)} tokens, and ≈ $tools for the tools' descriptions sent with it") },
                 )
             }
+
+            HorizontalDivider()
+            Text("Tools", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "What the model can do on your phone: ${ToolList.summary(s)}. Turn tools off, or keep some for local models.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(onClick = { saveServer(); save(); openTools() }) { Text("Choose tools") }
 
             HorizontalDivider()
             Text("Text tasks", style = MaterialTheme.typography.titleMedium)

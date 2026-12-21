@@ -152,6 +152,13 @@ class Msg(
     var reasoning by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var stats by mutableStateOf<Event.Stats?>(null)
+    /** An answer's model and its server's name, and whether that ran on the user's own computer ([Local]); null: kept before this was. */
+    var model: String? = null
+    var where: String? = null
+    var local by mutableStateOf<Boolean?>(null)
+    /** When an answer was asked for, and how long it took, in milliseconds (0: not known). */
+    var at = 0L
+    var took = 0L
     /** What an answer waits for before its first word (the model starting, the chat being read): not kept. */
     var status by mutableStateOf<String?>(null)
 
@@ -184,6 +191,47 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     var unattended = false
     /** It goes on from a chat that read email (new_chat), or it's an agent of one, or one of its agents read email. */
     var mailed = false
+    /**
+     * What's to be answered was said to a local model: it goes on from such a chat (new_chat), or that answer was
+     * taken back (asked again, a message changed). Until a cloud model answers.
+     */
+    var fromLocal = false
+    /** Its answers all come from this server and model (an agent's: those of the chat that started it). */
+    var pinned: Pair<Server, String>? = null
+    /** Only a local model answers it (a scheduled task's setting). */
+    var localOnly = false
+    /** An agent of a chat in the cloud: its report goes there, so it gets no tools kept for local models. */
+    var reportsToCloud = false
+    /**
+     * The next answer would take what was said with a local model to the cloud: nothing is sent until the user
+     * says so ([sendToCloud]) or picks a local model ([answerNow]).
+     */
+    var held by mutableStateOf(false)
+        private set
+    /** The server the user let the chat go to ([sendToCloud]), until a local model answers again. */
+    private var allowed: String? = null
+    /** Its last answer came from a local model: a cloud one hasn't read what's here since. */
+    val lastLocal: Boolean
+        get() = fromLocal || messages.lastOrNull { it.local != null && (it.error == null || it.content.isNotEmpty() || it.toolCalls.isNotEmpty()) }?.local == true
+
+    /** Whether answering on [to] is what [held] waits for. */
+    private fun leavesHome(to: Pair<Server, String>) = lastLocal && !Local.of(to) && allowed != to.first.baseUrl
+
+    /** For the notice before anything is sent: the model picked now is in the cloud, and this chat ran on a local one. */
+    fun goesToCloud(p: Settings): Boolean = pinned == null && !localOnly && messages.isNotEmpty() && Local.picked(p)?.let(::leavesHome) == true
+
+    /** The user lets the chat go to the picked cloud model. */
+    fun sendToCloud() {
+        allowed = Local.picked()?.first?.baseUrl
+        answerNow()
+    }
+
+    /** Answers what [held] kept back, with the model picked now (asking again if that one is another cloud's). */
+    fun answerNow() {
+        if (busy || messages.lastOrNull()?.role != Role.User) return
+        answer()
+    }
+
     /** It read email: what a mail said may steer the model, so what reaches the web waits for a tap ([Tools.run]). */
     val readMail: Boolean
         get() = mailed || messages.any { m -> m.toolCalls.any { it.name in Tools.mailReading && it.state == ToolCall.State.Done } }
@@ -243,6 +291,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         val i = messages.indexOf(from)
         if (i < 0 || from.role != Role.User) return null
         stop()
+        fromLocal = lastLocal
         while (messages.size > i) messages.removeAt(messages.lastIndex)
         save()
         return from
@@ -280,11 +329,13 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     /** Asks again for the last answer. */
     fun retry() {
         stop()
+        fromLocal = lastLocal
         while (messages.isNotEmpty() && messages.last().role != Role.User) messages.removeAt(messages.lastIndex)
         if (messages.isNotEmpty()) answer()
     }
 
     fun stop() {
+        held = false
         job?.cancel()
         job = null
     }
@@ -292,6 +343,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     fun clear() {
         stop()
         messages.clear()
+        fromLocal = false
     }
 
     fun close() = scope.cancel()
@@ -366,9 +418,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
         val watch = launch { watchStart(r, round) }
         try {
-            val to = target ?: Gateway.target().also { target = it }
+            val to = target ?: (if (localOnly) Local.pick() else Gateway.target()).also { target = it }
+            val local = Local.of(to)
+            r.model = to.second
+            r.where = to.first.name
+            r.local = local
+            if (local) allowed = null else fromLocal = false
             var starting = true
-            Gateway.stream(task.prompt, history, tools = if (tools) Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended) else null, conversation = id, to = to).collect { e ->
+            Gateway.stream(system(local), history, tools = if (tools) tools(local) else null, conversation = id, to = to).collect { e ->
                 watch.cancel()
                 if (e is Event.Progress) {
                     // it's up and reading: how far, until the first word
@@ -386,14 +443,33 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 
+    /** Whether it gets the tools kept for local models, answering on [to]. */
+    private fun localTools(local: Boolean) = local && !reportsToCloud
+
+    private fun tools(local: Boolean) = Tools.definitions(agent = task != Task.Agent, newChat = task == Task.Chat && persist && !unattended, local = localTools(local))
+
+    /**
+     * The system prompt as sent to a local model or a cloud one: a local one is told that private things are fine
+     * (not an agent whose report goes to the cloud), and either is told the tools it doesn't get.
+     */
+    fun system(local: Boolean): String = task.prompt + if (task.tools) notes(local) else ""
+
+    /** What [system] adds to the task's prompt, for a task with tools. */
+    fun notes(local: Boolean): String = listOfNotNull(
+        (Local.PRIVATE + Local.OUTSIDE).takeIf { localTools(local) },
+        Tools.withheldNote(Prefs.current, localTools(local)),
+    ).joinToString("") { "\n\n$it" }
+
+    /** The names of the tools it gets on a local model or a cloud one. */
+    fun toolNames(local: Boolean): List<String> = if (!task.tools) emptyList() else tools(local).let { a -> (0 until a.length()).map { a.getJSONObject(it).getJSONObject("function").getString("name") } }
+
     /**
      * Until the first word, says what the answer waits for: the model starting (llamatop lists it as not
      * ready while it loads), then the server reading the chat. Quiet for answers that start at once.
      */
     private suspend fun watchStart(r: Msg, round: Int) {
         delay(800)
-        val id = Prefs.current.model
-        val server = Gateway.serverOf() ?: return
+        val (server, id) = target ?: Local.picked() ?: return
         var started = false
         while (true) {
             val m = try {
@@ -444,14 +520,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     /** Opens a new chat that starts from [brief], in place of this one (Main takes it from [Handoff]). */
     private fun continueIn(brief: String) {
         val from = title
-        val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail }
+        val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail; it.fromLocal = lastLocal }
         c.send(Msg(Role.User, "[Going on from the chat “$from”. The brief written there:]\n$brief", shown = "Going on from “$from”:\n\n$brief"))
         if (onScreen) Handoff.conversation = c else c.leave()
     }
 
     /** About how many tokens the chat takes, and the model's context: the last answer's count plus what came since, at ~3 characters a token. */
     private fun usage(): Pair<Int, Int>? {
-        val size = Models.picked()?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
+        val size = (target?.let(Local::listed) ?: Models.picked())?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
         val last = messages.lastOrNull { it.stats != null } ?: return null
         val used = last.stats!!.total + messages.takeLastWhile { it !== last }.sumOf { it.content.length + it.images.size * 3000 } / 3
         return used to size
@@ -540,7 +616,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private fun answer() {
         mend()
         busy = true
-        target = null
+        held = false
+        target = pinned
         if (this !in Live.answering) Live.answering += this
         job = scope.launch {
             val me = coroutineContext[Job]
@@ -552,6 +629,19 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 // Set when the context filled up: older results were cut, and the next round answers without tools.
                 var cut = false
                 var round = 0
+                // Chosen here, so what's checked is what's used; without one, the first round says why.
+                if (target == null && !localOnly) {
+                    val to = try {
+                        Gateway.target()
+                    } catch (_: java.io.IOException) {
+                        null
+                    }
+                    if (to != null && leavesHome(to)) {
+                        held = true
+                        return@launch
+                    }
+                    target = to
+                }
                 while (round < MAX_ROUNDS) {
                     if (!cut) clearOld()
                     // The last round has no tools, so a long search still ends in an answer.
@@ -561,6 +651,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     val r = Msg(Role.Assistant)
                     reply = r
                     messages += r
+                    r.at = System.currentTimeMillis()
                     try {
                         stream(r, round, history, tools = task.tools && !last)
                     } catch (e: GatewayError) {
@@ -571,6 +662,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                         messages += Msg(Role.User, "[Your context filled up, so earlier results were cut to their start. Use no more tools: answer now with what you found, and say what you couldn't check.]", auto = true)
                         cut = true
                         continue
+                    } finally {
+                        r.took = System.currentTimeMillis() - r.at
                     }
                     round++
                     // Qwen answers start with a blank line after thinking: drop it.
@@ -578,7 +671,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     if (r.toolCalls.isEmpty()) break
                     r.toolCalls.forEach { it.state = ToolCall.State.Waiting } // they run one after another
                     for (call in r.toolCalls) {
-                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList())
+                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList(), local = localTools(r.local == true), on = target)
                         // An agent's report may carry what the mail it read said.
                         if (call.agent?.readMail == true) mailed = true
                         messages += Msg(Role.Tool, call.result, toolCallId = call.id)
@@ -614,10 +707,10 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 if (job === me || job == null) busy = false
                 if (!busy) Live.answering.remove(this@Conversation)
                 save()
-                if (job === me && reply?.error == null) nameIt()
+                if (job === me && !held && reply?.error == null) nameIt()
                 next?.let(::continueIn)
                 // Sent after the last step: it goes as the next message (stopped or failed, it waits in the queue).
-                if (job === me && reply?.error == null && next == null) takeQueued()?.let { m -> scope.launch { send(m) } }
+                if (job === me && !held && reply?.error == null && next == null) takeQueued()?.let { m -> scope.launch { send(m) } }
             }
         }
     }

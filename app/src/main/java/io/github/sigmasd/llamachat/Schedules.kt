@@ -44,6 +44,8 @@ data class Schedule(
     val monthDay: Int = 0,
     /** An artifact's id: its page runs hidden ([PageRuns]) instead of a prompt; empty for a prompt. */
     val artifact: String = "",
+    /** Only a local model runs it ([Local.pick]), whatever is picked by then. */
+    val local: Boolean = false,
 ) {
     val isPage get() = artifact.isNotEmpty()
 
@@ -133,7 +135,7 @@ object Schedules {
                 for (i in 0 until a.length()) {
                     val s = a.getJSONObject(i)
                     val d = s.optJSONArray("days") ?: JSONArray()
-                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()), s.optInt("monthDay"), s.optString("artifact"))
+                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()), s.optInt("monthDay"), s.optString("artifact"), s.optBoolean("local"))
                 }
             }
             j.optJSONArray("reminders")?.let { a ->
@@ -166,7 +168,7 @@ object Schedules {
         val j = JSONObject()
             .put("schedules", JSONArray().apply {
                 list.forEach { s ->
-                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay).put("artifact", s.artifact))
+                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay).put("artifact", s.artifact).put("local", s.local))
                 }
             })
             .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm).put("group", it.group).put("page", it.page)) } })
@@ -208,6 +210,7 @@ object Schedules {
         val c = Conversation(Task.Chat).apply {
             persist = true
             unattended = true
+            localOnly = s.local
             name = "⏰ " + s.title
         }
         live[s.id] = c

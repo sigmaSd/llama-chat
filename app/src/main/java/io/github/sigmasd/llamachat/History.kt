@@ -38,36 +38,39 @@ object History {
         }
     }
 
+    /** A chat as its file has it (as the desktop app's). */
+    fun json(c: Conversation): JSONObject = JSONObject()
+        .put("id", c.id)
+        .put("task", c.task.name)
+        .put("name", c.name)
+        .apply { if (c.named) put("named", true) }
+        .put("mailed", c.mailed)
+        .apply { if (c.fromLocal) put("fromLocal", true) }
+        .put("messages", JSONArray().apply { c.messages.forEach { put(json(it)) } })
+
+    private fun json(m: Msg): JSONObject = JSONObject()
+        .put("role", m.role.name)
+        .put("content", m.content)
+        .put("reasoning", m.reasoning)
+        .put("shown", m.shown)
+        .put("error", m.error)
+        .put("stats", m.stats?.let { JSONArray(listOf(it.perSecond, it.cached, it.prompt, it.predicted)) })
+        .put("model", m.model)
+        .put("where", m.where)
+        .put("local", m.local)
+        .apply { if (m.at > 0) put("at", m.at).put("took", m.took) }
+        .put("images", JSONArray(m.images))
+        .put("toolCallId", m.toolCallId)
+        .put("auto", m.auto)
+        .put("toolCalls", JSONArray().apply {
+            m.toolCalls.forEach {
+                put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser).put("page", it.page).put("cut", it.cut))
+            }
+        })
+
     fun save(c: Conversation) {
         if (c.messages.none { it.role == Role.User }) return
-        val json = JSONObject()
-            .put("id", c.id)
-            .put("task", c.task.name)
-            .put("name", c.name)
-            .apply { if (c.named) put("named", true) }
-            .put("mailed", c.mailed)
-            .put("messages", JSONArray().apply {
-                c.messages.forEach { m ->
-                    put(
-                        JSONObject()
-                            .put("role", m.role.name)
-                            .put("content", m.content)
-                            .put("reasoning", m.reasoning)
-                            .put("shown", m.shown)
-                            .put("error", m.error)
-                            .put("stats", m.stats?.let { JSONArray(listOf(it.perSecond, it.cached, it.prompt, it.predicted)) })
-                            .put("images", JSONArray(m.images))
-                            .put("toolCallId", m.toolCallId)
-                            .put("auto", m.auto)
-                            .put("toolCalls", JSONArray().apply {
-                                m.toolCalls.forEach {
-                                    put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser).put("page", it.page).put("cut", it.cut))
-                                }
-                            }),
-                    )
-                }
-            })
-            .toString()
+        val json = json(c).toString()
         set(ChatOrder.placed(chats, ChatInfo(c.id, c.title, System.currentTimeMillis())))
         val index = ChatOrder.indexJson(chats)
         io.launch {
@@ -79,13 +82,20 @@ object History {
     }
 
     fun load(id: String): Conversation? = try {
-        val j = JSONObject(File(dir, "$id.json").readText())
+        from(JSONObject(File(dir, "$id.json").readText()), id)
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The chat in [j] (as [json] writes it), as [id]. */
+    fun from(j: JSONObject, id: String): Conversation {
         val task = runCatching { Task.valueOf(j.getString("task")) }.getOrDefault(Task.Chat)
-        Conversation(task, id).apply {
+        return Conversation(task, id).apply {
             persist = true
             name = j.optString("name").takeIf { j.has("name") && !j.isNull("name") && it.isNotBlank() }
             named = j.optBoolean("named") && name != null
             mailed = j.optBoolean("mailed")
+            fromLocal = j.optBoolean("fromLocal")
             val a = j.getJSONArray("messages")
             for (i in 0 until a.length()) {
                 val m = a.getJSONObject(i)
@@ -116,6 +126,11 @@ object History {
                     reasoning = m.optString("reasoning")
                     error = m.optString("error").takeIf { m.has("error") && !m.isNull("error") }
                     stats = m.optJSONArray("stats")?.let { a -> Event.Stats(a.optDouble(0), a.optInt(1), a.optInt(2), a.optInt(3)) }
+                    model = m.opt("model") as? String
+                    where = m.opt("where") as? String
+                    local = m.opt("local") as? Boolean
+                    at = m.optLong("at")
+                    took = m.optLong("took")
                 }
             }
             // A screenshot is kept in the message that took it to the model: back on its step's card.
@@ -125,8 +140,6 @@ object History {
                 }
             }
         }
-    } catch (_: Exception) {
-        null
     }
 
     /** The chats whose title or messages contain [query] (case ignored), in the list's order. */

@@ -90,6 +90,9 @@ class Shared {
     /** Files kept in the chat's own folder (any type): the name, and what the model is told about it. */
     val stored = mutableListOf<Pair<String, String>>()
 
+    /** A chat exported from Llama Chat ([Export.chatIn]), to open here. */
+    var chat by mutableStateOf<org.json.JSONObject?>(null)
+
     val label: String
         get() = buildList {
             subject?.let { add(it) } ?: page?.first?.takeIf { it.isNotBlank() }?.let { add(it) } ?: url?.let { add(it) }
@@ -194,6 +197,8 @@ class QuickModel : ViewModel() {
                                 }
                                 out.toByteArray()
                             } ?: return@withContext
+                            // (what comes with it can hide its type: a chat's file says what it is itself)
+                            if (!Files.isZip(bytes)) Export.chatIn(bytes.decodeToString())?.let { shared.chat = it }
                             if (type.startsWith("text/")) shared.files += name to bytes.decodeToString().take(MAX_DOC)
                             shared.stored += name to Files.saveShared(conversation.id, name, bytes)
                         }
@@ -358,6 +363,15 @@ class QuickActivity : ComponentActivity() {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Llama Chat", text))
     }
 
+    /** A chat shared as a file, put in the history and opened. */
+    fun openShared(chat: org.json.JSONObject) {
+        Export.open(chat).onSuccess { c ->
+            Handoff.conversation = c
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            finish()
+        }.onFailure { android.widget.Toast.makeText(this, "Couldn't open it: ${it.message}", android.widget.Toast.LENGTH_LONG).show() }
+    }
+
     /** The full app: with this chat when there is one. */
     fun openInChat() {
         if (vm.conversation.messages.isNotEmpty()) vm.handOff()
@@ -442,7 +456,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (vm.task == Task.Assist) ScreenChips(vm, s.translateTo)
-                        if (c.messages.isEmpty()) Starters(vm, s.translateTo) else Actions(vm, activity)
+                        if (c.messages.isEmpty()) Starters(vm, s.translateTo, activity) else Actions(vm, activity)
                     }
                     if (vm.task == Task.Assist && c.messages.isNotEmpty()) {
                         IconButton(onClick = vm::startOver) { Ic(R.drawable.ic_edit, "New chat") }
@@ -455,6 +469,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     text = (taken.map { it.shown ?: it.content } + text).filter { it.isNotBlank() }.joinToString("\n\n")
                     attach.images += taken.flatMap { it.images }
                 }
+                CloudNotice(c)
                 QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(bottom = 6.dp))
                 Composer(
                     text = text,
@@ -563,7 +578,8 @@ private fun ScreenAttachment(vm: QuickModel) {
 
 /** One-tap requests before anything is asked. */
 @Composable
-private fun Starters(vm: QuickModel, lang: String) {
+private fun Starters(vm: QuickModel, lang: String, activity: QuickActivity) {
+    if (vm.task == Task.Share) vm.shared.chat?.let { chat -> Pill("Open this chat", filled = true) { activity.openShared(chat) } }
     when (vm.task) {
         Task.Share -> listOf(
             (if (vm.onlyImages) "Describe" else "Summarize") to "",

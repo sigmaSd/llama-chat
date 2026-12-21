@@ -33,6 +33,31 @@ object Attach {
         dataUrl(bitmap)
     }
 
+    private val web by lazy { okhttp3.OkHttpClient.Builder().callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    /**
+     * A picture a page gave `llamachat.ask`, as a data URL scaled like an attached one: from a data URL, or
+     * downloaded from a web address (one the page's own fetch couldn't read, for want of CORS).
+     */
+    suspend fun picture(given: String): String = withContext(Dispatchers.IO) {
+        val bytes = when {
+            given.startsWith("data:", ignoreCase = true) -> {
+                val comma = given.indexOf(',')
+                require(comma > 0 && given.substring(0, comma).endsWith(";base64", ignoreCase = true)) { "llamachat.ask: an image's data URL must be base64" }
+                Base64.decode(given.substring(comma + 1), Base64.DEFAULT)
+            }
+            given.startsWith("http://", ignoreCase = true) || given.startsWith("https://", ignoreCase = true) ->
+                web.newCall(okhttp3.Request.Builder().url(given).build()).execute().use {
+                    require(it.isSuccessful) { "llamachat.ask: couldn't download the image $given (HTTP ${it.code})" }
+                    it.body!!.bytes()
+                }
+            else -> throw IllegalArgumentException("llamachat.ask: couldn't read the image ${given.take(80)}")
+        }
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IllegalArgumentException("llamachat.ask: that isn't an image the phone can read (${given.take(40)}…)")
+        dataUrl(bitmap)
+    }
+
     fun dataUrl(bitmap: Bitmap): String {
         val scale = MAX_SIDE.toFloat() / max(bitmap.width, bitmap.height)
         val b = if (scale < 1) {

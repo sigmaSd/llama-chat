@@ -286,7 +286,7 @@ private fun SchedulesSection(askNotifications: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(s.whenText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(s.whenText + if (s.local) " · local models only" else "", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text(s.prompt, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
                 }
                 Switch(checked = s.enabled, onCheckedChange = { Schedules.put(s.copy(enabled = it)) })
@@ -324,12 +324,13 @@ private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
     var days by remember { mutableStateOf(start.days) }
     // Once a month on this day; 0 for the days of the week.
     var monthDay by remember { mutableStateOf(start.monthDay) }
+    var local by remember { mutableStateOf(start.local) }
     val time = rememberTimePickerState(start.hour, start.minute, is24Hour = true)
     AlertDialog(
         onDismissRequest = { onDone(null) },
         confirmButton = {
             TextButton(enabled = prompt.isNotBlank(), onClick = {
-                onDone(start.copy(prompt = prompt.trim(), hour = time.hour, minute = time.minute, days = if (monthDay > 0) emptySet() else days, monthDay = monthDay, enabled = true))
+                onDone(start.copy(prompt = prompt.trim(), hour = time.hour, minute = time.minute, days = if (monthDay > 0) emptySet() else days, monthDay = monthDay, enabled = true, local = local))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
@@ -369,6 +370,13 @@ private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
                             label = { Text(d.replaceFirstChar(Char::uppercase)) },
                         )
                     }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Local models only")
+                        Text("It never goes to a cloud model, even when one is picked by then.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Switch(checked = local, onCheckedChange = { local = it })
                 }
             }
         },
