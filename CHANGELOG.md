@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.13
+
+- Each model says where it runs, local or cloud: a house or a cloud on the model button, and a tag in the
+  model list. Llama Chat works it out (llamatop, llama-server, Ollama, vLLM or SGLang at a private address is
+  local, acp-chat's agents and anything it doesn't know are cloud), and each server in Settings has a Local
+  switch to correct it.
+- Settings → Tools lists every tool: turn one off, or mark it "Local only" so cloud models never get it.
+  Nothing is marked at first.
+- A chat that ran on a local model asks before it goes to a cloud one: nothing is sent until you choose to send
+  it or to stay on a local model.
+- Export a chat (long-press it in the list): as text, or as a Llama Chat file with everything in it, which opens
+  in Llama Chat again when shared to it.
+- Artifacts can use the camera. It asks you first, as the microphone does. File buttons in pages work too: they
+  open the phone's picker, or the camera app when the page wants a photo.
+- `llamachat.ask` takes pictures (`{images: [...]}`: files, canvases, images, addresses) and `{local: true}` for a
+  local model only. `llamachat.model()` says which model would answer, for the page to show.
+- Agents and scheduled tasks can be kept to local models too.
+- Settings → Model: which model answers pages, and which one answers when only a local model may.
+- Local models are told that private things are fine to work with, and not to put them in searches or forms.
+
 ## 0.4.12
 
 - Pages the model makes can lock with your fingerprint: `llamachat.unlock(reason)` shows Android's own prompt

@@ -1,0 +1,1 @@
+See which models run on your own computer, keep tools for local models only, and get asked before a local chat goes to a cloud model. Export a chat as text or as a file. Artifacts can use the camera once you allow it, send pictures to the model, and show which model answers.
