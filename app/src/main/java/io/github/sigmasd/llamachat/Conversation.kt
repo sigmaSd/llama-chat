@@ -196,6 +196,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
      * taken back (asked again, a message changed). Until a cloud model answers.
      */
     var fromLocal = false
+    /** What its termux commands share: the folder, and the user's yes to all of them. Gone when the chat is closed. */
+    private val termux = Termux.Session()
     /** Its answers all come from this server and model (an agent's: those of the chat that started it). */
     var pinned: Pair<Server, String>? = null
     /** Only a local model answers it (a scheduled task's setting). */
@@ -694,7 +696,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     }
                     r.toolCalls.forEach { it.state = ToolCall.State.Waiting } // they run one after another
                     for (call in r.toolCalls) {
-                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList(), local = localTools(r.local == true), on = target)
+                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList(), local = localTools(r.local == true), on = target, termux = termux.takeIf { task != Task.Agent })
                         // An agent's report may carry what the mail it read said.
                         if (call.agent?.readMail == true) mailed = true
                         messages += Msg(Role.Tool, listOfNotNull(call.result, repeats.note(call)).joinToString("\n\n"), toolCallId = call.id)

@@ -77,6 +77,9 @@ object ToolList {
             "flashlight" to "Turn the flashlight on or off",
             "copy_text" to "Copy text to the clipboard",
         ),
+        "Terminal" to listOf(
+            "termux" to "Run commands in the Termux app, a Linux terminal (you confirm)",
+        ),
         "Artifacts, skills and agents" to listOf(
             "save_artifact" to "Keep a page it made as an artifact",
             "artifacts" to "List your artifacts, change or publish one, and look in the gallery",
@@ -91,8 +94,8 @@ object ToolList {
     /** What's off and what's kept for local models, for Settings: "39 on, 2 off, 5 for local models only". */
     fun summary(p: Settings): String {
         val all = groups.flatMap { it.second }.map { it.first }
-        val off = all.count { it in p.toolsOff }
-        val local = all.count { it in p.toolsLocal && it !in p.toolsOff }
+        val off = all.count { !p.has(it) }
+        val local = all.count { it in p.toolsLocal && p.has(it) }
         return "${all.size - off} on" + (if (off > 0) ", $off off" else "") + if (local > 0) ", $local for local models only" else ""
     }
 }
@@ -132,7 +135,7 @@ fun ToolsScreen(close: () -> Unit) {
                 }
                 items(tools.size, key = { names[it] }) { i ->
                     val (name, about) = tools[i]
-                    val on = name !in s.toolsOff
+                    val on = s.has(name)
                     Column(Modifier.fillMaxWidth().border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -141,7 +144,7 @@ fun ToolsScreen(close: () -> Unit) {
                             }
                             Switch(
                                 checked = on,
-                                onCheckedChange = { v -> Prefs.update { it.copy(toolsOff = if (v) it.toolsOff - name else it.toolsOff + name) } },
+                                onCheckedChange = { v -> Prefs.update { it.with(name, v) } },
                                 modifier = Modifier.semantics { contentDescription = Tools.title(name) },
                             )
                         }
@@ -153,6 +156,7 @@ fun ToolsScreen(close: () -> Unit) {
                                 label = { Text("Local only") },
                                 leadingIcon = if (local) ({ Ic(R.drawable.ic_check, null) }) else null,
                             )
+                            if (name == "termux") TermuxSetup()
                         }
                     }
                 }

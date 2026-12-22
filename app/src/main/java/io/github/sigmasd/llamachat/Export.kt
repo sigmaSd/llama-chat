@@ -86,7 +86,7 @@ object Export {
     private fun setup(c: Conversation): JSONObject {
         val p = Prefs.current
         val j = JSONObject().put("android", Build.VERSION.SDK_INT).put("phone", "${Build.MANUFACTURER} ${Build.MODEL}")
-            .put("toolsOff", JSONArray(p.toolsOff.sorted())).put("toolsLocal", JSONArray(p.toolsLocal.sorted()))
+            .put("toolsOff", JSONArray(p.toolsOff.sorted())).put("toolsOn", JSONArray(p.toolsOn.sorted())).put("toolsLocal", JSONArray(p.toolsLocal.sorted()))
             .put("skills", JSONArray(runCatching { Skills.list().map { it.name } }.getOrDefault(emptyList())))
         val to = Local.picked(p) ?: return j
         val m = Local.listed(to)
@@ -102,7 +102,7 @@ object Export {
         val done = c.messages.flatMap { it.toolCalls }.filter { it.state == ToolCall.State.Done }.map { it.name }.toSet()
         val what = listOf(
             "your email" to Tools.mailReading, "your notifications" to setOf("read_notifications"), "your calendar" to setOf("read_calendar"),
-            "your contacts" to setOf("read_contacts"), "your location" to setOf("get_location"), "your files" to setOf("read_file"),
+            "your contacts" to setOf("read_contacts"), "your location" to setOf("get_location"), "your files" to setOf("read_file"), "Termux" to setOf("termux"),
         ).filter { (_, names) -> names.any(done::contains) }.map { it.first }
         return when (what.size) {
             0 -> null

@@ -78,6 +78,8 @@ data class Settings(
     val mailPassword: String = "",
     /** The tools turned off in Settings → Tools, by name. */
     val toolsOff: Set<String> = emptySet(),
+    /** Those of [Tools.OPT_IN] the user turned on. */
+    val toolsOn: Set<String> = emptySet(),
     /** The tools only local models get ([Local]), by name. */
     val toolsLocal: Set<String> = emptySet(),
     /** The local model last picked, and its server's address: what answers when only a local one may. */
@@ -87,7 +89,13 @@ data class Settings(
     val pageModel: ModelRef? = null,
     /** What answers when only a local model may; null: worked out ([Local.pick]). */
     val onlyLocal: ModelRef? = null,
-)
+) {
+    /** Whether the tool [name] is on: all are until turned off, but for [Tools.OPT_IN]. */
+    fun has(name: String) = if (name in Tools.OPT_IN) name in toolsOn else name !in toolsOff
+
+    fun with(name: String, on: Boolean): Settings =
+        if (name in Tools.OPT_IN) copy(toolsOn = if (on) toolsOn + name else toolsOn - name) else copy(toolsOff = if (on) toolsOff - name else toolsOff + name)
+}
 
 /** Cohere Transcribe's languages. */
 val DICTATION_LANGUAGES = listOf("en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar")
@@ -149,6 +157,7 @@ fun settingsFrom(j: JSONObject): Settings {
         mailAddress = j.optString("mailAddress", d.mailAddress),
         mailPassword = j.optString("mailPassword", d.mailPassword),
         toolsOff = names(j, "toolsOff"),
+        toolsOn = names(j, "toolsOn"),
         toolsLocal = names(j, "toolsLocal"),
         localModel = j.optString("localModel"),
         localServer = j.optString("localServer"),
@@ -181,6 +190,7 @@ fun Settings.toJson(): JSONObject = JSONObject()
     .put("mailAddress", mailAddress)
     .put("mailPassword", mailPassword)
     .put("toolsOff", org.json.JSONArray(toolsOff.sorted()))
+    .put("toolsOn", org.json.JSONArray(toolsOn.sorted()))
     .put("toolsLocal", org.json.JSONArray(toolsLocal.sorted()))
     .put("localModel", localModel)
     .put("localServer", localServer)

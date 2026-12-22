@@ -606,13 +606,19 @@ fun LanguageSheet(close: () -> Unit) {
  * A tool the model called: what it does and how it went; phone actions wait here for the user's tap
  * (asking for a permission first when it needs one: contacts for a name, the location).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolCard(call: ToolCall) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
+    fun yes() {
+        if (all) call.session?.free = true
+        call.confirm(context)
+    }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok || Tools.permission(call)?.second == false) call.confirm(context) else call.decline()
+        if (ok || Tools.permission(call)?.second == false) yes() else call.decline()
     }
     Column(
         Modifier
@@ -642,15 +648,14 @@ fun ToolCard(call: ToolCall) {
             )
         }
         if (call.state == ToolCall.State.Confirm) {
-            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill(Tools.verb(call), filled = true) {
-                    val p = Tools.permission(call)
-                    if (p != null) {
-                        ask.launch(p.first)
-                    } else {
-                        call.confirm(context)
-                    }
-                }
+            val go = { every: Boolean ->
+                all = every
+                val p = Tools.permission(call)
+                if (p != null) ask.launch(p.first) else yes()
+            }
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(Tools.verb(call), filled = true) { go(false) }
+                if (call.session != null) Pill("Run all in this chat") { go(true) }
                 Pill("Cancel") { call.decline() }
             }
         }

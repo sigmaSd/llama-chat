@@ -77,8 +77,8 @@ class LocalTest {
     @Test
     fun toolsKeptForLocalModelsAreLeftOutForCloudOnes() {
         val p = Settings(toolsOff = setOf("call"), toolsLocal = setOf("read_email", "call"))
-        assertEquals(setOf("call"), Tools.withheld(p, local = true))
-        assertEquals(setOf("call", "read_email"), Tools.withheld(p, local = false))
+        assertEquals(setOf("call") + Tools.OPT_IN, Tools.withheld(p, local = true))
+        assertEquals(setOf("call", "read_email") + Tools.OPT_IN, Tools.withheld(p, local = false))
         assertNull(Tools.withheldNote(Settings(), local = false))
         assertFalse(Tools.withheldNote(p, local = true)!!.contains("read_email"))
         assertTrue(Tools.withheldNote(p, local = false)!!.contains("read_email"))

@@ -58,6 +58,8 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var page by mutableStateOf<String?>(null)
     /** A save_artifact of a page from someone else: what the user is asked first. */
     var install by mutableStateOf<Install?>(null)
+    /** A termux command the user may answer with "run all in this chat": what that yes is kept in. */
+    var session by mutableStateOf<Termux.Session?>(null)
     private var decision = CompletableDeferred<Context?>()
 
     /** Its arguments; while they're still coming, as much as has come (so a file's card shows its name and size). */
@@ -112,8 +114,11 @@ object Tools {
 
     private fun nameAt(list: JSONArray, i: Int): String = list.getJSONObject(i).getJSONObject("function").getString("name")
 
+    /** Off until the user turns them on: they reach further than the others, and need setting up. */
+    val OPT_IN = setOf("termux")
+
     /** The tools a model doesn't get: those turned off, and, unless it's [local], those for local models only. */
-    fun withheld(p: Settings, local: Boolean): Set<String> = if (local) p.toolsOff else p.toolsOff + p.toolsLocal
+    fun withheld(p: Settings, local: Boolean): Set<String> = OPT_IN.filterNot(p::has).toSet() + p.toolsOff + if (local) emptySet() else p.toolsLocal
 
     /** Every tool, by name, in the order the model gets them: Settings → Tools lists them. */
     val all: List<String> by lazy { (0 until withNewChat.length()).map { nameAt(withNewChat, it) } }
@@ -124,7 +129,7 @@ object Tools {
      */
     fun withheldNote(p: Settings, local: Boolean): String? {
         val off = all.filter { it in p.toolsOff }
-        val kept = if (local) emptyList() else all.filter { it in p.toolsLocal && it !in p.toolsOff }
+        val kept = if (local) emptyList() else all.filter { it in p.toolsLocal && p.has(it) }
         return listOfNotNull(
             off.takeIf { it.isNotEmpty() }?.let { "The user turned these tools off, so you don't have them: ${it.joinToString(", ")}." },
             kept.takeIf { it.isNotEmpty() }?.let { "The user keeps these tools for models running on their own computer, and you aren't one, so you don't have them: ${it.joinToString(", ")}." },
@@ -134,6 +139,7 @@ object Tools {
     /** Why a call to [name] isn't run, or null: the model may name a tool it wasn't given. */
     fun refusal(name: String, local: Boolean): String? = when (name) {
         in Prefs.current.toolsOff -> "Not done: the user turned $name off (Settings → Tools)."
+        in OPT_IN.filterNot(Prefs.current::has) -> "Not done: $name is off until the user turns it on in Settings → Tools."
         in withheld(Prefs.current, local) -> "Not done: the user keeps $name for models running on their own computer (Settings → Tools), and what it gives would leave it here. Tell the user."
         else -> null
     }
@@ -162,6 +168,18 @@ object Tools {
                     JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation."))
                         .put("local", p("boolean", "true: only a model running on the user's own computer does it, when they ask for that (it fails when there is none). Default: the model you are")),
                     listOf("task"),
+                ),
+            )
+            // (not for agents: the user reads each command in the chat it's for)
+            put(
+                fn(
+                    "termux",
+                    "Run a command in Termux, a Linux terminal on the user's phone (bash, no root), and get its output once it ends. For what no other tool does: network checks, scripts, git, ssh, converting files. " +
+                        "Install what's missing with pkg install -y (nmap, python, git…); without root, nmap needs -sT, or -sn --unprivileged. Nothing can be typed in while it runs, so pass flags that answer questions. " +
+                        "A cd holds for the next command. Its files are its own: write_file and read_file don't reach them, nor it the app's. " +
+                        "The user reads each command before it runs: keep them short and clear, and never delete or change what they didn't ask about.",
+                    JSONObject().put("command", p("string", "The command, for bash")).put("seconds", p("integer", "Its time limit (default ${Termux.SECONDS}, at most ${Termux.MAX_SECONDS})")),
+                    listOf("command"),
                 ),
             )
         }
@@ -485,6 +503,8 @@ object Tools {
             (call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR)) ||
             (call.name == "read_contacts" && !granted(Manifest.permission.READ_CONTACTS)) ||
             (call.name == "read_notifications" && !NotificationReader.granted(app)) ||
+            // (not installed or not set up, it fails at once, saying what the user has to do)
+            (call.name == "termux" && Termux.installed(app)) ||
             // The location is asked for once, with Android's own prompt; after that it's just read (unless
             // the phone's location switch is off: then the card offers to turn it on).
             (call.name == "get_location" && (!granted(Manifest.permission.ACCESS_COARSE_LOCATION) || !locationOn()))
@@ -503,6 +523,7 @@ object Tools {
         call.name == "draft_email" && (call.args.optString("to") + "," + call.args.optString("cc")).split(',').any { it.isNotBlank() && '@' !in it } &&
             !granted(Manifest.permission.READ_CONTACTS) -> Manifest.permission.READ_CONTACTS to false
         call.name == "get_location" && !granted(Manifest.permission.ACCESS_COARSE_LOCATION) -> Manifest.permission.ACCESS_COARSE_LOCATION to true
+        call.name == "termux" && !Termux.granted(app) -> Termux.PERMISSION to true
         call.name == "read_calendar" && !granted(Manifest.permission.READ_CALENDAR) -> Manifest.permission.READ_CALENDAR to true
         call.name == "read_contacts" && !granted(Manifest.permission.READ_CONTACTS) -> Manifest.permission.READ_CONTACTS to true
         call.name in setOf("schedule_task", "remind") && !Schedules.canNotify() && Build.VERSION.SDK_INT >= 33 -> Manifest.permission.POST_NOTIFICATIONS to false
@@ -627,6 +648,7 @@ object Tools {
             "media" -> "Media: " + a.optString("action").replace('_', '/')
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
+            "termux" -> "Termux: ${a.optString("command").trim()}"
             "ping" -> "Ping ${a.optString("host").trim().take(80)}"
             "calculate" -> "Calculate"
             "new_chat" -> "Continue in a new chat"
@@ -658,6 +680,7 @@ object Tools {
         "draft_message", "draft_email" -> "Open draft"
         "web_search" -> "Search"
         "ping" -> "Ping"
+        "termux" -> "Run"
         "read_page", "browse", "open_page" -> "Open"
         "browser_type" -> "Type it"
         "save_artifact" -> call.install?.let { if (it.update) "Update" else "Install" } ?: "Save"
@@ -677,7 +700,7 @@ object Tools {
     }
 
     /** Tools that belong to a chat: a page's `llamachat.tool` can't use them. */
-    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "artifacts", "publish_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
+    private val chatOnly = setOf("agent", "termux", "new_chat", "save_artifact", "artifacts", "publish_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
 
     /** The tools that read email, which anyone can have written to steer the model. */
     val mailReading = setOf("search_email", "read_email")
@@ -734,7 +757,8 @@ object Tools {
      * scheduled run): nobody can confirm, so whatever needs it isn't done. [confirmed]: the user already
      * said yes (in an artifact), with this context to run it with. [mail]: the chat read email, so what
      * reaches the web asks first too ([outward]). [local]: what it gives stays with local models ([refusal]);
-     * [on]: the server and model that called it, which an agent goes to as well.
+     * [on]: the server and model that called it, which an agent goes to as well. [termux]: what the chat's
+     * commands share; null where there are none (agents).
      */
     suspend fun run(
         call: ToolCall,
@@ -744,18 +768,26 @@ object Tools {
         history: List<Msg> = emptyList(),
         local: Boolean,
         on: Pair<Server, String>? = null,
+        termux: Termux.Session? = null,
     ): String {
         refusal(call.name, local)?.let {
             call.state = ToolCall.State.Declined
             return it
+        }
+        if (call.name == "termux" && termux == null) {
+            call.state = ToolCall.State.Declined
+            return "Not done: only the user's own chat runs commands in Termux. Say in your answer which ones you'd need."
         }
         val context: Context
         if (call.name == "save_artifact") {
             // (a page that isn't there, say: saving it tells the model)
             call.install = runCatching { call.args.let { Artifacts.install(it.optString("page"), it.optString("name"), it.optString("update")) } }.getOrNull()
         }
-        call.guarded = mail && call.name in outward && !needsConfirm(call)
-        val ask = needsConfirm(call) || call.guarded || call.install != null
+        // The user's yes to all of a chat's commands ends once it read email; a scheduled run never has one.
+        val free = call.name == "termux" && termux?.free == true && !mail && !unattended && Termux.granted(app)
+        call.session = termux.takeIf { call.name == "termux" && !mail && !unattended }
+        call.guarded = mail && (call.name == "termux" || (call.name in outward && !needsConfirm(call)))
+        val ask = (needsConfirm(call) && !free) || call.guarded || call.install != null
         if (confirmed != null) {
             context = confirmed
         } else if (call.guarded && unattended) {
@@ -782,7 +814,7 @@ object Tools {
         }
         call.state = ToolCall.State.Running
         return try {
-            val result = if (call.name == "agent") agent(call, unattended, mail, local, on) else execute(context, call, unattended, history)
+            val result = if (call.name == "agent") agent(call, unattended, mail, local, on) else execute(context, call, unattended, history, termux)
             call.state = ToolCall.State.Done
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -813,7 +845,7 @@ object Tools {
         }
     }
 
-    private suspend fun execute(context: Context, call: ToolCall, unattended: Boolean, history: List<Msg> = emptyList()): String {
+    private suspend fun execute(context: Context, call: ToolCall, unattended: Boolean, history: List<Msg> = emptyList(), termux: Termux.Session? = null): String {
         val a = call.args
         fun start(intent: Intent) {
             if (context === app) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1056,6 +1088,7 @@ object Tools {
                 cm.setTorchMode(id, a.optBoolean("on"))
                 "Flashlight " + (if (a.optBoolean("on")) "on." else "off.")
             }
+            "termux" -> Termux.run(app, a.optString("command"), a.optInt("seconds", Termux.SECONDS), termux!!)
             "ping" -> Ping.run(a.optString("host"), a.optInt("count", 4)).text
             "calculate" -> Calc.run(context, a.optString("code"))
             // Conversation opens the new chat once this answer ends.
