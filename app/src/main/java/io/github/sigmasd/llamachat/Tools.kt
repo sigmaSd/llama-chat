@@ -132,7 +132,7 @@ object Tools {
     }
 
     /** Why a call to [name] isn't run, or null: the model may name a tool it wasn't given. */
-    private fun refusal(name: String, local: Boolean): String? = when (name) {
+    fun refusal(name: String, local: Boolean): String? = when (name) {
         in Prefs.current.toolsOff -> "Not done: the user turned $name off (Settings → Tools)."
         in withheld(Prefs.current, local) -> "Not done: the user keeps $name for models running on their own computer (Settings → Tools), and what it gives would leave it here. Tell the user."
         else -> null
@@ -356,6 +356,14 @@ object Tools {
         put(fn("flashlight", "Turn the flashlight on or off.", JSONObject().put("on", p("boolean", "true for on")), listOf("on")))
         put(
             fn(
+                "ping",
+                "Ping a computer, a router or a site from the phone: how many answered, and each time in ms.",
+                JSONObject().put("host", p("string", "A name or an IP address: example.com, 192.168.1.1")).put("count", p("integer", "How many pings (default 4, at most ${Ping.MAX_COUNT})")),
+                listOf("host"),
+            ),
+        )
+        put(
+            fn(
                 "calculate",
                 "Run JavaScript to work something out exactly (sums, dates, a list of times): the last expression's value comes back, with what console.log printed. No web or files; stopped after 5 seconds. Use it rather than counting in your head.",
                 JSONObject().put("code", p("string", "The script, e.g. times.map(t => …)")),
@@ -375,6 +383,8 @@ object Tools {
                     "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
                     "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
                     "the web's Notification doesn't exist here, and an artifact is paused, its sound too, when the user leaves it or the screen turns off (unless they tick Keep running in the background in its menu on the Artifacts screen), so for later use the remind tool. " +
+                    "await llamachat.ping(host, {timeout}) pings a name or an IP address once: the time in ms, or null when nothing answered in time (timeout in seconds, default 2); " +
+                    "it fails when the name has no address or there's no network. For a live graph, call it again about a second after the last one ended. " +
                     "The camera and the microphone (navigator.mediaDevices.getUserMedia) and <input type=file> work only once the page is saved as an artifact, where the user is asked. " +
                     "For a page's lock, await llamachat.unlock(reason) shows the phone's fingerprint (or screen lock) prompt: true once passed, false if cancelled (the web's passkeys don't work here). " +
                     "A saved artifact can also run by itself, hidden, to plan reminders whose times change (prayer times, a medicine course): " +
@@ -617,6 +627,7 @@ object Tools {
             "media" -> "Media: " + a.optString("action").replace('_', '/')
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
+            "ping" -> "Ping ${a.optString("host").trim().take(80)}"
             "calculate" -> "Calculate"
             "new_chat" -> "Continue in a new chat"
             "write_file" -> "Write ${a.optString("path")}" + (a.optString("content").length.takeIf { it > 0 }?.let { " · ${Files.size(it.toLong())}" } ?: "")
@@ -646,6 +657,7 @@ object Tools {
         "add_calendar_event" -> "Add to calendar"
         "draft_message", "draft_email" -> "Open draft"
         "web_search" -> "Search"
+        "ping" -> "Ping"
         "read_page", "browse", "open_page" -> "Open"
         "browser_type" -> "Type it"
         "save_artifact" -> call.install?.let { if (it.update) "Update" else "Install" } ?: "Save"
@@ -675,7 +687,7 @@ object Tools {
      * can't have the model send the user's mail (or anything else) to an address of its choosing.
      * A page the model opens can fetch the web itself, so opening and saving its pages count too.
      */
-    private val outward = setOf("web_search", "read_page", "browse", "browser_type", "open_page", "save_artifact")
+    private val outward = setOf("web_search", "ping", "read_page", "browse", "browser_type", "open_page", "save_artifact")
 
     /** Tools that use the app's browser, where the model checks its own pages (a page there would go away). */
     private val browsing = setOf("browse", "browser_click", "browser_type", "read_page")
@@ -1044,6 +1056,7 @@ object Tools {
                 cm.setTorchMode(id, a.optBoolean("on"))
                 "Flashlight " + (if (a.optBoolean("on")) "on." else "off.")
             }
+            "ping" -> Ping.run(a.optString("host"), a.optInt("count", 4)).text
             "calculate" -> Calc.run(context, a.optString("code"))
             // Conversation opens the new chat once this answer ends.
             "new_chat" -> "The new chat is open with your brief and carries on from there."

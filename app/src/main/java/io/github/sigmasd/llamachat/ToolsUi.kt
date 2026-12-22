@@ -52,6 +52,7 @@ object ToolList {
             "browser_screenshot" to "See the browser's page as a picture",
             "open_page" to "Open a site or one of its own pages in the app",
             "open_url" to "Open a link in your browser app (you confirm)",
+            "ping" to "Ping a computer or a site",
         ),
         "Messages and calls" to listOf(
             "draft_message" to "Prepare a text or WhatsApp message (you send it)",

@@ -5,6 +5,8 @@
 - Publishing an artifact: people can try it on the gallery's website. Your model proposes whether it opens there with
   the data it made up for the pictures, empty, or not at all. You read that data over and change the choice on the
   publish screen. (What a page keeps in IndexedDB isn't taken.)
+- Ping: the model can ping a computer, a router or a site, and a page it makes can too (`llamachat.ping`), for a live
+  graph. An artifact from someone else asks once for each address. Settings → Tools turns it off.
 
 ## 0.4.14
 
