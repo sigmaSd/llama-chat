@@ -495,10 +495,11 @@ test("command: with the app closed, it says so, or why it can't start it", async
   const closed = await cli(data, ["ask", "Hi"]);
   expect([closed.code, closed.err]).toEqual([EXIT.unreachable, "Llama Chat isn't open: open it first"]);
   if (process.platform === "win32") return;
-  const bad = await cli(data, ["ask", "Hi"], { env: { LLAMACHAT_APP: "/bin/false", DISPLAY: ":9" } });
+  // Node itself, for an app that ends at once: it has no --background, and says so with code 9
+  const bad = await cli(data, ["ask", "Hi"], { env: { LLAMACHAT_APP: process.execPath, DISPLAY: ":9" } });
   expect([bad.code, bad.err]).toEqual([
     EXIT.unreachable,
-    expect.stringContaining("didn't start: it ended with code 1"),
+    expect.stringContaining("didn't start: it ended with code 9"),
   ]);
 });
 
