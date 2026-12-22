@@ -46,7 +46,9 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   them come with the window closed), pages and artifacts (a page can't be woken on a schedule yet), voice
   through the server's speech-to-text model, the context kept in check, and cloud models kept from the files.
   Released under desktop-v tags (CI on three systems, notes, updates in the window); Windows, macOS, .rpm and
-  .deb packages are untested. The agents come from acp-chat 0.7.0's gateway.
+  .deb packages are untested. Since 2026-12-22 each chat has its own browser tabs, and other AIs ask its models with
+  `llama-chat ask` (notes for 0.2.0 are written; not released). Not tried yet there: a real
+  "Sign in with Google" in the browser's tabs, and `llama-chat ask` from the packages on Windows and macOS. The agents come from acp-chat 0.7.0's gateway.
   Not tried yet: the phone using the agents shared from the desktop. Missing next to Android: `new_chat`
   and `agent`. The browser the model drives (browse, click, type, screenshot) is there since 2026-12-19.
 - When the context fills up, the work stops: a 32k model read web pages on prayer time formulas for 9 minutes

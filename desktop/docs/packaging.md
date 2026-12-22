@@ -56,6 +56,17 @@ that release's files.
 The agents come from `@sigmasd/acp-chat`'s gateway, at an exact version (no `^`): a new acp-chat is taken on
 purpose, with `vp add @sigmasd/acp-chat@<version>`, the tests, and the agents tried once.
 
+## The `llama-chat` command
+
+`llama-chat ask` and its other verbs (src/cli.ts) are plain Node, packed as dist/app/cli.mjs, and talk to the running
+app over a socket in its data folder. Three ways in, one code:
+
+- `vp run install-dev`: the launcher runs app/cli.ts from the checkout, without rebuilding.
+- `vp run install-app`: `~/.local/bin/llama-chat` is a small script that runs the copy the app keeps in
+  `<data>/command/` (src/command-copy.ts, rewritten at each start) on the user's Node 24, or else the AppImage.
+- The package's own binary (.rpm, .deb, Windows, macOS, or no Node 24): it hands the verbs to its own Node before
+  Electron opens anything, so it needs no display.
+
 ## What has been tried
 
 Only the Linux AppImage has been started (Fedora). The Windows and macOS packages, and the .rpm and .deb built

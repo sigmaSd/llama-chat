@@ -22,6 +22,14 @@ share formats, not code: a chat file written by one is read by the other (src/hi
 - The user's menu entry and `llama-chat` run this checkout (`vp run install-dev`, since 2026-12-16): the
   launcher rebuilds when the sources (or acp-chat's) changed, so what they open is the code as it is now, on
   their real data. `vp run install-app` puts the AppImage back.
+- Other AIs and scripts ask the user's models with `llama-chat ask` (src/ask.ts the rules and life of a request,
+  src/ask-server.ts the socket, src/cli.ts the command, src/ask-skill.ts the skill; app/cli.ts runs it from the
+  checkout). Off by default. A request gets only the tools of its groups, checked when offered and when called: a new
+  tool belongs in a group of GROUPS only if it never waits for the user's Allow. Changing a verb or an option changes
+  the skill's text too.
+- The browser is one session for the app, its tabs per chat (src/tabs.ts, shell/electron/browser.ts). To test beside
+  the user's running app, give the copy its own data (`LLAMACHAT_USERDATA`) and `LLAMACHAT_AGENTS_PORT`: theirs has
+  the agents' port.
 - The model's tools (src/tools.ts) keep the Android app's names and arguments; anything that reaches outside
   the app by itself (opening a link) waits for the user's Allow. read_page never reads this computer or the
   local network (src/web.ts checkUrl).

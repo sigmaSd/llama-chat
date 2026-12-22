@@ -75,7 +75,8 @@ Each server's models show up in the same picker, so one chat can use Claude and 
   type `/` and pick it. Export a skill as a .zip to move it to another phone or share it.
 
 On a computer, the desktop app (early: the same chats, notes, skills, pages, scheduled tasks and voice, plus
-Claude Code, Codex or opencode run from the computer) is in [desktop/](desktop/).
+Claude Code, Codex or opencode run from the computer) is in [desktop/](desktop/). Other AIs and scripts can ask its
+models with `llama-chat ask --model opus "…"`, once you allow it in Settings → Other AIs.
 
 ## Build
 

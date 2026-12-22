@@ -37,7 +37,7 @@ import {
 import { askNote, Asks, toolsOf } from "./ask.ts";
 import { install as installAskSkill, installed as skillInstalled } from "./ask-skill.ts";
 import type { Browser, BrowserPlace } from "./browser.ts";
-import { definitions, run as runTool, TOOL_NOTE } from "./tools.ts";
+import { definitions, run as runTool, TOOL_NOTE, type ToolEnv } from "./tools.ts";
 
 /** What the shell does for the core (absent in tests and the browser mode). */
 export interface Shell {
@@ -186,7 +186,7 @@ export function mend(chat: Chat) {
     for (const c of m.toolCalls) {
       if (chat.messages.slice(i + 1, end).some((t) => t.toolCallId === c.id)) continue;
       if (c.state !== "Done" && c.state !== "Failed") c.state = "Declined";
-      c.result ||= "Stopped by the user.";
+      c.result ||= STOPPED;
       chat.messages.splice(end++, 0, message("Tool", c.result, { toolCallId: c.id }));
     }
   }
@@ -203,6 +203,18 @@ export function cleanTitle(reply: string): string | null {
     ?.slice(0, 60);
   if (!t || !/^[\p{L}\p{N}]/u.test(t) || /^(the )?(assistant|user|ai)\b/i.test(t)) return null;
   return t;
+}
+
+const STOPPED = "Stopped by the user.";
+
+/** What it gives, or null as soon as the user presses Stop. */
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  return new Promise((done, fail) => {
+    const stop = () => done(null);
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(done, fail).finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 export class Core {
@@ -1079,7 +1091,7 @@ export class Core {
             this.#notify({ what: "state" });
           }
           this.#notify({ what: "chat", id: chat.id });
-          call.result = await runTool(call, {
+          const env: ToolEnv = {
             searxng: this.settings.searxng,
             copy: this.shell.copy,
             openExternal: this.shell.openExternal,
@@ -1094,7 +1106,13 @@ export class Core {
             unattended: this.#unattended.has(chat.id),
             browser,
             image: (shot) => shots.push(shot),
-          });
+          };
+          // Stop doesn't wait for a page: a copy of the call goes on, and nobody reads it
+          if (browser && call.name.startsWith("brows")) {
+            const c = { ...call };
+            const result = await untilStopped(runTool(c, env), stop.signal);
+            Object.assign(call, result === null ? { state: "Failed", result: STOPPED } : { ...c, result });
+          } else call.result = await runTool(call, env);
           const note = repeats.note(call, shots.slice(shotsBefore));
           chat.messages.push(
             message("Tool", note ? `${call.result}\n\n${note}` : call.result, { toolCallId: call.id }),

@@ -150,6 +150,7 @@ export function browser(o: BrowserOptions): Browser {
 
   /** Puts each live page where it belongs: the open chat's active one in the panel, the rest out of sight. */
   function layout() {
+    if (quitting) return; // a window made now would keep the app from ending
     const win = o.main();
     const open = tabs.peek(viewed)?.open === true && !!win && !win.isDestroyed();
     if (panel !== (open ? win : null)) {
@@ -188,6 +189,7 @@ export function browser(o: BrowserOptions): Browser {
 
   /** The main window goes: its page back out of sight, before it's destroyed with the window. */
   function windowGoes() {
+    if (quitting) return; // the pages go with the app
     const p = pageOf(tabs.active(viewed));
     panel = null;
     place = null; // the next window says its own
@@ -379,8 +381,22 @@ export function browser(o: BrowserOptions): Browser {
   };
   setInterval(tidy, 60_000).unref();
 
-  const js = <T>(p: Page, script: string): Promise<T> =>
-    p.view.webContents.executeJavaScript(script, true) as Promise<T>;
+  /**
+   * What a script gives in the page as it is now. Not webContents.executeJavaScript: with a page still loading,
+   * it waits for the end of that, which a page full of ads may never reach. And a page left meanwhile, or stuck
+   * in its own scripts, never answers: hence the limit.
+   */
+  const js = async <T>(p: Page, script: string, most = 10_000): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("the page doesn't answer")), most);
+    });
+    try {
+      return (await Promise.race([p.view.webContents.mainFrame.executeJavaScript(script, true), late])) as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   /**
    * What the page shows. Through the DevTools protocol: capturePage() needs a window that was shown at least
@@ -458,17 +474,22 @@ export function browser(o: BrowserOptions): Browser {
     const end = Date.now() + 25_000;
     let last = -1;
     let steady = 0;
-    while (steady < 2 && Date.now() < end) {
+    // one still loading something (a picture, an ad) is read once its text hasn't changed for longer
+    let needed = 2;
+    while (steady < needed && Date.now() < end) {
       await sleep(600);
       if (!alive(p)) throw new Error("the tab was closed");
       let state: { r: string; n: number; c: boolean };
       try {
-        state = JSON.parse(await js<string>(p, STATE)) as typeof state;
+        state = JSON.parse(await js<string>(p, STATE, 3000)) as typeof state;
       } catch {
         steady = 0; // between two pages
         continue;
       }
-      steady = state.r === "complete" && state.n === last && !state.c ? steady + 1 : 0;
+      needed = state.r === "complete" ? 2 : 6;
+      // a clock or a ticker may go on changing a little
+      const still = Math.abs(state.n - last) <= state.n / 100;
+      steady = state.r !== "loading" && state.n > 0 && still && !state.c ? steady + 1 : 0;
       last = state.n;
     }
     return p;
@@ -487,7 +508,9 @@ export function browser(o: BrowserOptions): Browser {
 
   const read = async (chat: string, p: Page): Promise<BrowserPage> => {
     const c = tabs.of(chat);
-    const r = await js<BrowserPage & Numbered>(p, extract(c.numbers.next));
+    // again when it was between two pages
+    const script = extract(c.numbers.next);
+    const r = await js<BrowserPage & Numbered>(p, script).catch(() => js<BrowserPage & Numbered>(p, script));
     c.numbers.take(r);
     tabs.save(); // the last number given
     const tab = c.tabs.length > 1 ? { tab: p.tab.id } : {};
@@ -554,7 +577,8 @@ export function browser(o: BrowserOptions): Browser {
       for (const p of live(chat)) {
         const before = p.loads;
         p.opened = null;
-        if (!(await js<boolean>(p, clickScript(n)).catch(() => false))) continue;
+        // no answer, but another page: the click left before it could say
+        if (!(await js<boolean>(p, clickScript(n)).catch(() => p.loads !== before))) continue;
         used(chat, p);
         return after(chat, p, before, false);
       }
@@ -568,7 +592,9 @@ export function browser(o: BrowserOptions): Browser {
       for (const p of live(chat)) {
         const before = p.loads;
         p.opened = null;
-        const typed = await js<boolean | string>(p, typeScript(n, text, submit)).catch(() => false);
+        const typed = await js<boolean | string>(p, typeScript(n, text, submit)).catch(
+          () => p.loads !== before,
+        );
         if (typed === "not a field")
           throw new Error(`[${n}] isn't a field: type into one shown as [number: … field]`);
         if (!typed) continue;

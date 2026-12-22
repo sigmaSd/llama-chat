@@ -248,3 +248,26 @@ test("browser: numbers count on from page to page, and a link's number keeps whe
   expect(n.link(10)).toBeUndefined();
   expect(n.link(99)).toBeUndefined();
 });
+
+test("browser: Stop ends the answer at once, with a page that never comes", async () => {
+  const fake = await fakeServer({
+    toolCalls: [{ name: "browse", arguments: '{"url":"https://slow.example/"}' }],
+  });
+  const core = new Core(scratch("browser-stuck"));
+  await core.init();
+  await core.saveServer({ baseUrl: fake.url });
+  const { b } = fakeBrowser({});
+  let opened = false;
+  core.shell.browser = { of: () => ({ ...b, open: () => ((opened = true), new Promise(() => {})) }) };
+  const { id } = core.send(null, "Open it");
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 300 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(check()).toBe(true);
+  };
+  await until(() => opened);
+  core.stop(id);
+  await until(() => !core.chat(id).running);
+  const call = core.chat(id).messages.find((m) => m.toolCalls.length)!.toolCalls[0]!;
+  expect([call.state, call.result]).toEqual(["Failed", "Stopped by the user."]);
+  fake.close();
+});
