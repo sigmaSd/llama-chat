@@ -45,9 +45,11 @@ push rebuilds and `--clobber`s anything uploaded by hand under the same names.
 for the newest published `desktop-v*` release holding this system's update file (`src/releases.ts`) and reads
 that release's files.
 
-- AppImage, Windows, macOS: downloaded and checked in the background, then a notice under the top bar offers
+- AppImage, Windows: downloaded and checked in the background, then a notice under the top bar offers
   "Restart to update"; otherwise it's installed when the app is closed.
 - .rpm / .deb: "Llama Chat x.y.z is out" with a Download button to that release's page (installing needs root).
+- macOS: the same notice. macOS installs an update only when it's signed by the developer who signed the installed
+  app, and ours is ad-hoc signed. 0.1.0 to 0.2.0 tried anyway, and say nothing: those are updated by hand once.
 - A copy started from the checkout never asks. `LLAMACHAT_UPDATE_URL=<folder>` points a package at a folder
   on a web server instead, for testing.
 

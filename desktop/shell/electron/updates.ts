@@ -1,9 +1,10 @@
-// Updates (electron-updater), checked at launch and once a day. The AppImage (and Windows, macOS) downloads a
-// new version in the background, verifies it (sha512), then the window offers "Restart to update": never a
-// restart in the middle of an answer; otherwise it's installed when Llama Chat is closed. A .rpm or .deb is the
-// package manager's job (installing needs root): the window only says a new version is out, with a button to
-// its release page. (electron-updater tells them apart by resources/package-type, which electron-builder
-// writes into the .rpm and .deb.)
+// Updates (electron-updater), checked at launch and once a day. The AppImage (and Windows) downloads a new
+// version in the background, verifies it (sha512), then the window offers "Restart to update": never a restart
+// in the middle of an answer; otherwise it's installed when Llama Chat is closed. A .rpm or .deb is the package
+// manager's job (installing needs root), and macOS refuses an update to an app without a developer's signature:
+// there the window only says a new version is out, with a button to its release page (src/releases.ts
+// installsItself). (electron-updater tells a .rpm and a .deb apart by resources/package-type, which
+// electron-builder writes into them.)
 //
 // Where updates come from: the GitHub releases of sigmaSd/llama-chat, which the Android app's share. Its
 // "latest" release is the Android app's, so electron-updater's github provider (which reads only that one)
@@ -19,6 +20,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   downloadFolder,
+  installsItself,
   newestRelease,
   RELEASES_API,
   type Release,
@@ -45,12 +47,13 @@ async function newestTag(): Promise<string | null> {
 
 /**
  * Start watching for updates: `ready(version)` once one is downloaded and verified (it installs itself), or
- * for a .rpm or .deb `out(version, page)` when a newer one is published (the user downloads it from `page`).
+ * for a .rpm, a .deb or a Mac `out(version, page)` when a newer one is published (the user downloads it from
+ * `page`).
  */
 export function watchUpdates(ready: (version: string) => void, out: (version: string, page: string) => void) {
   const testing = process.env.LLAMACHAT_UPDATE_URL;
   if (!app.isPackaged || (!testing && !existsSync(join(process.resourcesPath, "app-update.yml")))) return;
-  const itself = process.platform !== "linux" || !!process.env.APPIMAGE;
+  const itself = installsItself(process.platform, process.env.APPIMAGE);
   autoUpdater.autoDownload = itself;
   autoUpdater.autoInstallOnAppQuit = itself;
   autoUpdater.logger = { info: console.log, warn: console.warn, error: console.error, debug: () => {} };

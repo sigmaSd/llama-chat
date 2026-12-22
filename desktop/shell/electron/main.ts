@@ -245,7 +245,7 @@ async function main() {
     }, 2000);
   if (DEV) console.log(`Llama Chat: ${served.origin}/?k=${served.secret}`);
   if (wanted || !(NO_WINDOW || BACKGROUND)) mainWindow = createWindow();
-  // only a released package looks: offered in the window ("Restart to update", or for a .rpm or .deb "is out")
+  // only a released package looks: offered in the window ("Restart to update", or "is out" where it can't: updates.ts)
   watchUpdates(
     (version) => core.setUpdate({ version, ready: true, page: "" }),
     (version, page) => core.setUpdate({ version, ready: false, page }),

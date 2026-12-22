@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { newestRelease, tagOf } from "../src/releases.ts";
+import { installsItself, newestRelease, tagOf } from "../src/releases.ts";
 import { notesFile, releaseNotes } from "../tools/release-notes.ts";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
@@ -52,4 +52,19 @@ test("updates: the newest published desktop release with this system's file, pas
     ),
   ).toBe("desktop-v0.9.1");
   expect(newestRelease([{ tag_name: "v0.4.3", assets: has }], file)).toBe(null);
+});
+
+test("updates: Windows and the AppImage install them; a .rpm, a .deb and a Mac only say one is out", () => {
+  expect(installsItself("win32")).toBe(true);
+  expect(installsItself("linux", "/home/alex/llama-chat.AppImage")).toBe(true);
+  expect(installsItself("linux")).toBe(false);
+  expect(installsItself("darwin")).toBe(false);
+});
+
+test("packages: no space in a Mac file's name, which GitHub would change under latest-mac.yml", () => {
+  const builder = readFileSync(new URL("../shell/electron/builder.yml", import.meta.url), "utf8");
+  const mac = /^mac:\n((?: .*\n)+)/m.exec(builder)?.[1] ?? "";
+  expect(/^ {2}artifactName: (.+)$/m.exec(mac)?.[1]).toMatch(
+    /^llama-chat-\$\{version\}-\$\{arch\}\.\$\{ext\}$/,
+  );
 });
