@@ -75,6 +75,7 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     stop: (b) => core.stop(str(b.chat)),
     "tool-decide": (b) => core.decide(str(b.chat), str(b.call), b.yes === true),
     retry: (b) => core.retry(str(b.chat)),
+    "go-on": (b) => core.goOn(str(b.chat)),
     "chat-delete": (b) => core.deleteChat(str(b.chat)),
     "chat-rename": (b) => core.renameChat(str(b.chat), str(b.name)),
     "chat-search": (b) => core.history.search(str(b.query)),

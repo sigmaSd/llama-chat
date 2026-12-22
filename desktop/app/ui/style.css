@@ -900,7 +900,7 @@ details.reasoning .text {
 }
 
 /* Before a local chat goes to a cloud model (main.ts renderCloudNote). */
-#cloud-note {
+.chat-note {
   flex: none;
   display: flex;
   align-items: center;
@@ -912,13 +912,13 @@ details.reasoning .text {
   background: var(--accent-soft);
   font-size: 13px;
 }
-#cloud-note > svg {
+.chat-note > svg {
   color: var(--accent);
 }
-#cloud-note .text {
+.chat-note .text {
   flex: 1;
 }
-#cloud-note button:not(.icon-button) {
+.chat-note button:not(.icon-button) {
   flex: none;
   padding: 4px 10px;
   font-size: 13px;

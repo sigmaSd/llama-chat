@@ -7,6 +7,7 @@ import type { AgentsHost, AgentsStatus } from "../src/agents.ts";
 import { apiMessages, cleanTitle, Core, mend } from "../src/core.ts";
 import { History, message } from "../src/history.ts";
 import { readSettings } from "../src/settings.ts";
+import { ALONE, LAST_NOTE, NOT_RUN, PAUSE, Repeats, taken } from "../src/steps.ts";
 import { type Fake, fakeServer } from "./_server.ts";
 
 let fake: Fake | undefined;
@@ -454,26 +455,71 @@ test("tools: opening a link waits for the user's OK; declined, the model is told
   expect(opened).toEqual(["https://example.org/"]);
 });
 
-test("tools: a model that won't stop calling them gets 25 rounds; the calls of the last, offered no tools, don't run", async () => {
+const stubborn = { stubborn: true, toolCalls: [{ name: "copy_text", arguments: '{"text":"again"}' }] };
+const chatRequests = () => fake!.requests.filter((r) => r.path.endsWith("/chat/completions") && !r.oneShot);
+
+test("steps: a chat's answer pauses after many, tools kept, and goes on where it was", async () => {
   const copied: string[] = [];
-  const c = await coreWith(
-    "stubborn",
-    { stubborn: true, toolCalls: [{ name: "copy_text", arguments: '{"text":"again"}' }] },
-    { copy: (t) => copied.push(t) },
-  );
+  const c = await coreWith("stubborn", stubborn, { copy: (t) => copied.push(t) });
   const { id } = c.send(null, "Copy it");
+  await until(() => !c.chat(id).running, 20000);
+  expect(c.chat(id).paused).toBe(true);
+  expect(chatRequests().length).toBe(PAUSE);
+  expect(chatRequests().every((r) => "tools" in r.body)).toBe(true);
+  expect(copied.length).toBe(PAUSE);
+  // nothing was put in the model's way, and the last call has its result
+  expect(c.chat(id).messages.filter((m) => m.auto)).toEqual([]);
+  expect(c.chat(id).messages.at(-1)?.role).toBe("Tool");
+  // still paused when the app starts again
+  expect(new History(join(TMP, "stubborn", "chats")).load(id)?.paused).toBe(true);
+
+  c.goOn(id);
+  expect(c.chat(id).running).toBe(true);
+  expect(c.chat(id).paused).toBe(false);
+  await until(() => !c.chat(id).running, 20000);
+  expect(chatRequests().length).toBe(2 * PAUSE);
+  const sent = chatRequests()[PAUSE].body.messages as { role: string }[];
+  expect(sent.at(-1)?.role).toBe("tool");
+  expect(taken(c.chat(id).messages)).toBe(2 * PAUSE);
+
+  // the user says something else instead: that's answered, with steps of its own
+  c.send(id, "Something else");
+  expect(c.chat(id).paused).toBe(false);
+  expect(taken(c.chat(id).messages)).toBe(1);
+  c.stop(id);
   await until(() => !c.chat(id).running);
-  const asked = fake!.requests.filter((r) => r.path.endsWith("/chat/completions") && !r.oneShot);
-  expect(asked.length).toBe(25);
+  expect(c.chat(id).paused).toBe(false);
+  c.goOn(id); // not paused: nothing to go on with
+  expect(c.chat(id).running).toBe(false);
+}, 60000);
+
+test("steps: a scheduled task ends in an answer; the calls of its last step, offered no tools, don't run", async () => {
+  const copied: string[] = [];
+  const c = await coreWith("stubborn-alone", stubborn, { copy: (t) => copied.push(t) });
+  const s = { id: "s", prompt: "Copy it", hour: 7, minute: 0, days: [], enabled: true, lastRun: 0 };
+  c.schedules.put({ ...s, monthDay: 0, artifact: "" });
+  await c.schedules.run("s");
+  const asked = chatRequests();
+  expect(asked.length).toBe(ALONE);
   expect(asked.slice(0, -1).every((r) => "tools" in r.body)).toBe(true);
-  expect("tools" in asked[24].body).toBe(false);
-  expect(copied.length).toBe(24);
-  const chat = c.chat(id);
+  expect("tools" in asked[ALONE - 1].body).toBe(false);
+  const chat = c.chat(c.history.chats[0].id);
+  expect(chat.paused).toBe(false);
+  expect(chat.messages.find((m) => m.auto)?.content).toBe(LAST_NOTE);
   expect(chat.messages.at(-2)?.toolCalls.map((t) => t.state)).toEqual(["Declined"]);
-  expect(chat.messages.at(-1)).toMatchObject({
-    role: "Tool",
-    content: "Not run: no more tools for this request.",
-  });
+  expect(chat.messages.at(-1)).toMatchObject({ role: "Tool", content: NOT_RUN });
+}, 60000);
+
+test("steps: the same call with the same result again and again gets a note, another result or picture doesn't", () => {
+  const r = new Repeats();
+  const call = (result: string, name = "read_page") => ({ name, arguments: "{}", result });
+  expect([r.note(call("a")), r.note(call("a")), r.note(call("b"))]).toEqual([null, null, null]);
+  expect(r.note(call("a"))).toMatch(/^\[You made this same call 3 times/);
+  const shots = new Repeats();
+  for (const image of ["1", "2", "3", "4"]) expect(shots.note(call("Shown"), [image])).toBeNull();
+  // far apart: not in circles
+  const far = new Repeats();
+  for (let i = 0; i < 30; i++) expect(far.note(call(i % 6 ? `${i}` : "same"))).toBeNull();
 });
 
 test("tools: a stop while one waits for its OK declines it, and the calls after it neither run nor wait", async () => {

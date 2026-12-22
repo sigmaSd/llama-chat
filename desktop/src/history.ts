@@ -51,6 +51,8 @@ export interface Chat {
   /** The user named it: the model's title never replaces theirs. */
   named?: boolean;
   mailed: boolean;
+  /** The answer took many steps and waits for the user to let it go on (src/steps.ts). */
+  paused?: boolean;
   messages: Message[];
 }
 
@@ -94,6 +96,7 @@ function fromJson(j: Partial<Chat> & { id: string }): Chat {
     name: j.name || null,
     named: Boolean(j.named),
     mailed: Boolean(j.mailed),
+    paused: Boolean(j.paused),
     messages: (j.messages ?? []).map((m) =>
       message(m.role, m.content ?? "", { ...m, toolCalls: m.toolCalls ?? [] }),
     ),

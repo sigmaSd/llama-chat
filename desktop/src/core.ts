@@ -9,6 +9,7 @@ import { type Attached, isEmpty, nothing, request as withAttached } from "./atta
 import { type ApiMessage, type Event as GatewayEvent, Gateway, GatewayError, type Model } from "./gateway.ts";
 import { cloudOf } from "./cloud.ts";
 import { budget, clearOld, contextFull, CUT_NOTE, cutResults } from "./context.ts";
+import { ALONE, LAST_NOTE, NOT_RUN, PAUSE, Repeats } from "./steps.ts";
 import { choiceFor, requestFor } from "./thinking.ts";
 import { type Chat, type ChatInfo, History, message, type Message, type ToolCallRecord } from "./history.ts";
 import {
@@ -67,9 +68,6 @@ export interface Update {
   ready: boolean;
   page: string;
 }
-
-/** Model turns per answer: each can call tools (searches, pages); the last one has none, so it answers. */
-const MAX_ROUNDS = 25;
 
 /** A model as the picker lists it: on which server ([server], its address), shown as "id · [where]". */
 export interface Listed extends Model {
@@ -768,6 +766,12 @@ export class Core {
     void this.#answer(chat);
   }
 
+  /** Takes the answer that paused (Chat.paused) up again where it was, its tools with it. */
+  goOn(id: string) {
+    const chat = this.#open(id);
+    if (chat.paused && !this.#running.has(id)) void this.#answer(chat);
+  }
+
   stop(id: string) {
     this.#running.get(id)?.abort();
     // the agent may be holding a turn open for the tools' results: the gateway ends it now
@@ -812,6 +816,7 @@ export class Core {
   async #answer(chat: Chat) {
     const stop = new AbortController();
     this.#running.set(chat.id, stop);
+    chat.paused = false;
     let answer = message("Assistant");
     chat.messages.push(answer);
     this.#status.set(chat.id, "Waiting for the server…");
@@ -843,16 +848,14 @@ export class Core {
       let cut = false;
       // asked again after the cut, into a fresh answer: the round doesn't count
       let again = false;
-      for (let round = 0; round < MAX_ROUNDS; round++) {
-        const last = cut || round === MAX_ROUNDS - 1;
+      const alone = this.#unattended.has(chat.id);
+      const repeats = new Repeats();
+      for (let round = 0; ; round++) {
+        // with nobody to ask, the last step has no tools, so a long search still ends in an answer
+        const last = cut || (alone && round === ALONE - 1);
         if (round > 0 && !cut) clearOld(chat.messages, size);
         if (round > 0 && !again) {
-          if (last && !cut)
-            chat.messages.push(
-              message("User", "[That's enough tools for this request: answer now with what you found.]", {
-                auto: true,
-              }),
-            );
+          if (last && !cut) chat.messages.push(message("User", LAST_NOTE, { auto: true }));
           answer = message("Assistant", "", { model, cloud });
           chat.messages.push(answer);
           this.#keep(chat);
@@ -900,7 +903,7 @@ export class Core {
           // asked to answer without tools, it called some anyway: they don't run, and the answer ends here
           for (const c of answer.toolCalls) {
             c.state = "Declined";
-            c.result = "Not run: no more tools for this request.";
+            c.result = NOT_RUN;
             chat.messages.push(message("Tool", c.result, { toolCallId: c.id }));
           }
           break;
@@ -911,6 +914,7 @@ export class Core {
         for (const call of answer.toolCalls) {
           if (stop.signal.aborted) break; // the rest get "Stopped by the user." from mend()
           call.state = "Running";
+          const shotsBefore = shots.length;
           this.#notify({ what: "chat", id: chat.id });
           call.result = await runTool(call, {
             searxng: this.settings.searxng,
@@ -927,7 +931,10 @@ export class Core {
             browser: this.shell.browser,
             image: (shot) => shots.push(shot),
           });
-          chat.messages.push(message("Tool", call.result, { toolCallId: call.id }));
+          const note = repeats.note(call, shots.slice(shotsBefore));
+          chat.messages.push(
+            message("Tool", note ? `${call.result}\n\n${note}` : call.result, { toolCallId: call.id }),
+          );
           this.#notify({ what: "chat", id: chat.id });
         }
         // Tool results carry text only: a screenshot follows as a message of its own, and only the latest is
@@ -945,6 +952,10 @@ export class Core {
         if (note && lastResult?.role === "Tool") lastResult.content += `\n\n${note}`;
         this.#keep(chat);
         if (stop.signal.aborted) break;
+        if (!alone && round + 1 >= PAUSE) {
+          chat.paused = true;
+          break;
+        }
       }
     } catch (e) {
       // stopped by the user: what was written stays, no error

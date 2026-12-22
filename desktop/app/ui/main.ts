@@ -10,6 +10,7 @@ import { add, entries } from "./attach.ts";
 import { label as toolLabel } from "../../src/tool-labels.ts";
 import { AGENTS_SERVER } from "../../src/agents.ts";
 import { label, modelKey } from "../../src/picker.ts";
+import { taken } from "../../src/steps.ts";
 import { choiceFor, choices, onOff } from "../../src/thinking.ts";
 import { Picker } from "./picker.ts";
 import { ChatList } from "./chat-list.ts";
@@ -104,6 +105,7 @@ interface Chat {
   id: string;
   name: string | null;
   messages: Message[];
+  paused?: boolean;
   running: boolean;
   status: string | null;
 }
@@ -453,6 +455,21 @@ function renderMessages() {
 
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** Over the box, when the answer took many steps and waits (src/steps.ts): how many, and Continue. */
+function renderPausedNote() {
+  const note = $("paused-note");
+  note.hidden = !chat?.paused || chat.running;
+  if (note.hidden || !chat) return;
+  const id = chat.id;
+  const on = el("button", "", "Continue");
+  on.type = "button";
+  on.onclick = () => post("go-on", { chat: id }).catch(fail);
+  note.replaceChildren(
+    el("span", "text", `Paused after ${taken(chat.messages)} steps. It isn't done yet.`),
+    on,
+  );
+}
+
 /** Chats whose warning was put away, with the model it was about (chat id → model key). */
 const cloudSeen = new Map<string, string>();
 
@@ -521,6 +538,7 @@ function renderUpdate() {
 }
 
 function renderComposer() {
+  renderPausedNote();
   renderCloudNote();
   $("voice").hidden = !state?.voice && !recorder.recording;
   const running = Boolean(chat?.running);
