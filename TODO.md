@@ -64,3 +64,9 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   Z-Image Turbo, 8 steps, square, portrait or landscape. The model writes the prompt, progress comes over
   ComfyUI's `/ws`, the picture from `/view`, and a photo can be edited (Flux 2 Klein). Only worth it with
   ComfyUI running; on the 7600 XT it would be slow. Noted 2026-12-16.
+- Try 0.4.14 on the phone (2026-12-22, only tested on the PC): install from the gallery by asking the model and from
+  its website, add to the home screen, Prayer times from the gallery loading its times (its limits, in the phone's
+  own WebView), a game going quiet once closed, and updating an app already in the gallery.
+- Announce the artifacts gallery (r/LocalLLaMA, say), once that's tried: it needs other people's apps.
+- Desktop app and the gallery: install from it, limits for artifacts from someone else, and publishing. Its fix for
+  "that's enough tools" (100 steps, then it asks) is written in the desktop worktree, not committed.
