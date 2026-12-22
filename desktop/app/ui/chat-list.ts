@@ -3,6 +3,7 @@
 // right-click menu: Enter or a click away keeps the name, Esc or an empty name leaves it), pinned from its menu,
 // and moved by dragging (into or out of Pinned pins or unpins it) or with Alt+Up and Alt+Down. A search box on
 // top (Ctrl+F) lists the chats whose title or messages have the words, each with the line they were found in.
+// Chats other programs asked for (`llama-chat ask`) have an Agent badge, and a line on top hides them.
 // main.ts gives it the list and does what it asks.
 
 import type { ChatInfo } from "../../src/history.ts";
@@ -57,6 +58,8 @@ export class ChatList {
   /** What the search found, for the words in the box; null while it's empty. */
   #found: (ChatInfo & { found: string })[] | null = null;
   #searching = 0;
+  /** The chats of other programs' requests aren't listed (remembered). */
+  #hideAgents = localStorage.getItem("hideAgentChats") === "1";
 
   constructor(aside: HTMLElement, actions: ChatListActions) {
     this.#do = actions;
@@ -152,9 +155,13 @@ export class ChatList {
       this.#side.replaceChildren(empty);
       return;
     }
+    // one the user pinned or has open stays
+    const asked = chats.filter((c) => c.from !== undefined && !c.pinned);
+    const hidden = (c: ChatInfo) => this.#hideAgents && asked.includes(c) && c.id !== openId;
     const pinned = chats.filter((c) => c.pinned);
-    const rest = chats.filter((c) => !c.pinned);
+    const rest = chats.filter((c) => !c.pinned && !hidden(c));
     const out: HTMLElement[] = [];
+    if (asked.length) out.push(this.#filter(asked.length));
     if (pinned.length) {
       out.push(heading("Pinned", true), ...pinned.map((c) => this.#row(c)));
       if (rest.length) out.push(heading("Chats", false));
@@ -174,6 +181,24 @@ export class ChatList {
     }
   }
 
+  /** Shows or hides the chats other programs asked for. */
+  #filter(count: number): HTMLElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "agent-filter";
+    b.setAttribute("aria-pressed", String(this.#hideAgents));
+    b.textContent = this.#hideAgents
+      ? `Show ${count} agent chat${count === 1 ? "" : "s"}`
+      : "Hide agent chats";
+    b.title = "Chats that other programs asked for (llama-chat ask)";
+    b.onclick = () => {
+      this.#hideAgents = !this.#hideAgents;
+      localStorage.setItem("hideAgentChats", this.#hideAgents ? "1" : "0");
+      this.render(this.#chats, this.#openId);
+    };
+    return b;
+  }
+
   /** A chat's row; a search's result has the line its words were found in under the title, and isn't dragged. */
   #row(c: ChatInfo, found?: string): HTMLElement {
     const row = div(`chat-item${c.id === this.#openId ? " open" : ""}${c.pinned ? " pinned" : ""}`);
@@ -189,6 +214,13 @@ export class ChatList {
     name.className = "title";
     name.textContent = c.title;
     name.dir = "auto";
+    if (c.from !== undefined) {
+      const badge = document.createElement("span");
+      badge.className = "agent-mark";
+      badge.textContent = "Agent";
+      badge.title = `${c.from} asked`;
+      row.append(badge);
+    }
     if (this.#work.running.includes(c.id)) {
       const browsing = this.#work.browsing.includes(c.id);
       const what = browsing ? "Browsing" : "Working";

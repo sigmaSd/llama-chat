@@ -39,6 +39,13 @@ export interface Settings {
   agentsTailnet: boolean;
   /** Cloud models get the tools that read and change the user's files and skills (src/tools.ts PRIVATE). */
   cloudFiles: boolean;
+  /** Other programs may ask the user's models (`llama-chat ask`, src/ask.ts); off by default. */
+  ask: boolean;
+  /** The model that answers them when they name none, and its server; empty: the one picked in the window. */
+  askModel: string;
+  askServer: string;
+  /** They may also use the user's files, clipboard and reminders; off by default. */
+  askFiles: boolean;
 }
 
 export const defaults: Settings = {
@@ -53,6 +60,10 @@ export const defaults: Settings = {
   agents: false,
   agentsTailnet: false,
   cloudFiles: false,
+  ask: false,
+  askModel: "",
+  askServer: "",
+  askFiles: false,
 };
 
 /** A server's name from its address: the host's first label ("my-pc.tailnet.ts.net" → "my-pc"), an IP whole. */
@@ -128,6 +139,10 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
     agents: raw.agents === true,
     agentsTailnet: raw.agentsTailnet === true,
     cloudFiles: raw.cloudFiles === true,
+    ask: raw.ask === true,
+    askModel: str("askModel"),
+    askServer: str("askServer"),
+    askFiles: raw.askFiles === true,
   };
 }
 

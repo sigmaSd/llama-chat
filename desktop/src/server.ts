@@ -111,6 +111,7 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     agents: (b) => core.setAgents(b),
     // not awaited: the download takes a while, its progress comes with the state
     "agents-install": () => void core.installAdapters().catch(() => {}),
+    "ask-skill": () => core.addAskSkill(),
     update: () => core.takeUpdate(),
   };
 }

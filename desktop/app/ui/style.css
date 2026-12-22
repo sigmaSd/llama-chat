@@ -595,6 +595,34 @@ aside {
   display: flex;
   color: var(--faint);
 }
+/* a chat another program asked for (llama-chat ask), and the line that hides them */
+.chat-item .agent-mark {
+  order: 1;
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--faint);
+}
+.chat-item.open .agent-mark {
+  border-color: currentColor;
+  color: inherit;
+}
+.agent-filter {
+  display: block;
+  width: 100%;
+  padding: 3px 10px;
+  border: none;
+  background: transparent;
+  text-align: start;
+  font-size: 12px;
+  color: var(--faint);
+}
+.agent-filter:hover {
+  color: var(--accent);
+}
 /* an answer is being written in it: a dot, or the globe while it browses */
 .chat-item .work-mark {
   order: 1;
@@ -901,6 +929,11 @@ main {
   align-items: flex-end;
 }
 /* the user's Copy and Edit: under their message, shown when the pointer is on it */
+.msg.user .asker {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--faint);
+}
 .msg.user .meta {
   opacity: 0;
   transition: opacity 0.15s;

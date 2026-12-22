@@ -264,6 +264,10 @@ test("settings: a file from before the list (one address and key) reads as a lis
     agents: false,
     agentsTailnet: false,
     cloudFiles: false,
+    ask: false,
+    askModel: "",
+    askServer: "",
+    askFiles: false,
   });
   // the key as it is (no keyring then)
   writeFileSync(file, JSON.stringify({ ...old, apiKey: "plain" }));

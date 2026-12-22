@@ -58,10 +58,16 @@ interface State {
     agents: boolean;
     agentsTailnet: boolean;
     cloudFiles: boolean;
+    ask: boolean;
+    askModel: string;
+    askServer: string;
+    askFiles: boolean;
   };
+  /** The skill that tells other AIs of `llama-chat ask` is installed. */
+  askSkill: boolean;
   models: Model[];
   modelsError: string | null;
-  chats: { id: string; title: string; updated: number; pinned: boolean }[];
+  chats: { id: string; title: string; updated: number; pinned: boolean; from?: string }[];
   running: string[];
   /** Of those, the ones whose answer uses the browser. */
   browsing: string[];
@@ -108,6 +114,8 @@ interface Chat {
   name: string | null;
   messages: Message[];
   paused?: boolean;
+  /** Another program's request (src/ask.ts). */
+  ask?: { from: string; taken?: boolean };
   running: boolean;
   status: string | null;
 }
@@ -226,6 +234,7 @@ async function loadState() {
   renderComposer();
   if (!$("settings").hidden) {
     renderAgents();
+    renderAsk();
     return renderServers();
   }
   // nothing to answer yet: Settings, to add a server or turn the agents on
@@ -333,6 +342,11 @@ function messageView(m: Message, last: boolean): HTMLElement {
     bubble.append(m.shown ?? m.content);
     const text = m.shown ?? m.content;
     const meta = el("div", "meta");
+    if (chat?.ask && !chat.ask.taken) {
+      const who = el("div", "asker");
+      who.textContent = `${chat.ask.from} asked`;
+      row.append(who);
+    }
     if (text) {
       const copy = el("button", "ghost", `${icon("copy")}Copy`);
       copy.onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied"), fail);
@@ -709,6 +723,19 @@ function openSettings() {
       <label class="switch"><input type="checkbox" id="set-agents-tailnet" /> Share them with my devices on my tailnet</label>
       <p class="hint" id="set-agents-share">Your phone can then use them while Llama Chat is open here. Only devices signed in to your own Tailscale account get in.</p>
     </section>
+    <section id="set-ask-box">
+      <h2>Other AIs</h2>
+      <label class="switch"><input type="checkbox" id="set-ask" /> Other AIs can ask my models</label>
+      <p class="hint">Claude Code, Codex or a script runs <code>llama-chat ask</code> in a terminal of this computer and gets the answer. Each request is a chat in your list, with who asked. It can search the web, calculate and use Llama Chat's browser, with the sites you're signed in to there.</p>
+      <div id="set-ask-more">
+        <label for="set-ask-model">Model, when they don't name one</label>
+        <select id="set-ask-model"></select>
+        <label class="switch"><input type="checkbox" id="set-ask-files" /> They can use my files too</label>
+        <p class="hint">Your notes and skills, the clipboard, reminders and scheduled tasks, when they ask for them. Nothing asks you first.</p>
+        <div class="buttons"><button id="set-ask-skill"></button></div>
+        <p class="hint">A short guide that Claude Code, Codex and opencode read, so “ask Opus with Llama Chat” just works. It goes in ~/.agents/skills and ~/.claude/skills.</p>
+      </div>
+    </section>
     <h2>Privacy</h2>
     <label class="switch"><input type="checkbox" id="set-cloud-files" /> Cloud models can use my files and skills</label>
     <p class="hint">Models on your own computers read and write the Library's files (notes, pages, skills). Cloud models (Claude, a hosted API) get those tools only with this on; they still search the web and calculate.</p>
@@ -728,6 +755,22 @@ function openSettings() {
   editServer(null);
   renderServers();
   renderAgents();
+  renderAsk();
+  for (const [id, key] of [
+    ["set-ask", "ask"],
+    ["set-ask-files", "askFiles"],
+  ] as const)
+    $<HTMLInputElement>(id).onchange = (e) =>
+      post("settings", { [key]: (e.target as HTMLInputElement).checked }).catch(fail);
+  $<HTMLSelectElement>("set-ask-model").onchange = (e) => {
+    const [askServer, askModel] = JSON.parse((e.target as HTMLSelectElement).value) as [string, string];
+    post("settings", { askModel, askServer }).catch(fail);
+  };
+  $("set-ask-skill").onclick = () =>
+    post("ask-skill").then(
+      () => toast("Added: new sessions of Claude Code, Codex and opencode read it"),
+      fail,
+    );
   $<HTMLInputElement>("set-agents").onchange = (e) =>
     post("agents", { on: (e.target as HTMLInputElement).checked }).catch(fail);
   $<HTMLInputElement>("set-agents-tailnet").onchange = (e) =>
@@ -818,6 +861,34 @@ function renderAgents() {
       : shared && on && a.state === "on"
         ? "Waiting for Tailscale: is it running on this computer?"
         : "Your phone can then use them while Llama Chat is open here. Only devices signed in to your own Tailscale account get in.";
+}
+
+/** The open Settings' part on other AIs' requests (`llama-chat ask`): the switches, their model, the skill. */
+function renderAsk() {
+  if (!state || !$("set-ask-box")) return;
+  // only the app takes requests, not the browser mode
+  $("set-ask-box").hidden = !state.agents;
+  const s = state.settings;
+  $<HTMLInputElement>("set-ask").checked = s.ask;
+  $<HTMLInputElement>("set-ask-files").checked = s.askFiles;
+  $("set-ask-more").hidden = !s.ask;
+  const select = $<HTMLSelectElement>("set-ask-model");
+  const now = s.askModel ? modelKey(s.askServer, s.askModel) : modelKey("", "");
+  const options = [new Option("The one I picked", modelKey("", ""))];
+  for (const m of state.models) {
+    const { name, where } = label(m, state.models, AGENTS_SERVER);
+    options.push(new Option(`${name} · ${where}`, modelKey(m.server, m.id)));
+  }
+  // its server isn't listing it now: still the one chosen
+  if (!options.some((o) => o.value === now)) options.push(new Option(s.askModel, now));
+  // not while it's open under the pointer
+  if (document.activeElement !== select || select.value !== now) {
+    select.replaceChildren(...options);
+    select.value = now;
+  }
+  const skill = $<HTMLButtonElement>("set-ask-skill");
+  skill.textContent = state.askSkill ? "The skill is added" : "Add the skill";
+  skill.disabled = state.askSkill;
 }
 
 /** The servers in the open Settings, each with its number of models (or why it can't be reached). */

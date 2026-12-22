@@ -4,6 +4,8 @@
 //
 //   --dev        print a link that opens the window's page in a normal browser (for testing)
 //   --no-window  start without opening the window (testing; stop it with Ctrl+C)
+//   --background start without a window for `llama-chat ask` (src/cli.ts), and quit a minute after the last answer
+//   ask, wait, status, cancel, open, models, tools, skill: the command (src/cli.ts), on Electron's own Node
 // LLAMACHAT_USERDATA moves the app's own files (testing: never the real settings, chats and window place).
 
 import {
@@ -18,9 +20,14 @@ import {
   session,
   shell,
 } from "electron";
+import { spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { socketPath } from "../../src/ask-paths.ts";
+import { type AskServer, serveAsks } from "../../src/ask-server.ts";
+import { VERBS } from "../../src/cli.ts";
+import { copyCommand } from "../../src/command-copy.ts";
 import { Core } from "../../src/core.ts";
 import { cookieName } from "../../src/guard.ts";
 import { keptPort, serve } from "../../src/server.ts";
@@ -32,10 +39,29 @@ import { pages, registerPageScheme } from "./pages.ts";
 import { installNow, watchUpdates } from "./updates.ts";
 import { openWindow } from "./windows.ts";
 
+// `llama-chat ask …` through the package's own binary: the command, before anything of Electron's starts (no
+// display is needed). It starts the app itself when it has to: an AppImage's by its file, not by where it's mounted.
+const verbAt = app.isPackaged ? 1 : 2;
+if (VERBS.includes(process.argv[verbAt] ?? "")) {
+  const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.mjs");
+  const { status } = spawnSync(process.execPath, [cli, ...process.argv.slice(verbAt)], {
+    stdio: "inherit",
+    env: {
+      LLAMACHAT_APP: process.env.APPIMAGE ?? process.execPath,
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+    },
+  });
+  process.exit(status ?? 1);
+}
+
 /** The application's files: the checkout, or the package (this file is dist/app/electron.mjs in both). */
 const APP_DIR = fileURLToPath(new URL("../../", import.meta.url));
 const DEV = process.argv.includes("--dev");
 const NO_WINDOW = process.argv.includes("--no-window");
+const BACKGROUND = process.argv.includes("--background");
+/** With no window and nothing to answer, a Llama Chat started for `llama-chat ask` goes after this long. */
+const LINGER = 60_000;
 const ICON = join(APP_DIR, "app", "icon.png");
 
 if (process.env.LLAMACHAT_USERDATA) app.setPath("userData", process.env.LLAMACHAT_USERDATA);
@@ -44,6 +70,12 @@ registerPageScheme();
 if (app.isPackaged) app.commandLine.appendSwitch("log-level", "3");
 
 let mainWindow: BrowserWindow | null = null;
+/** Opens the window, or brings it forward; set once the app is ready. */
+let show: (() => void) | null = null;
+/** The user opened Llama Chat while it was still starting in the background. */
+let wanted = false;
+/** Another program's request keeps the app running with no window; then the clock in main() ends it. */
+let stay = () => BACKGROUND;
 
 /** A window of the user's besides the main one (an artifact's, or the browser on screen), minimized or not. */
 const othersOpen = () =>
@@ -123,15 +155,20 @@ async function main() {
         timeoutType: urgent ? "never" : "default",
       });
       n.on("click", () => {
-        if (!mainWindow) mainWindow = createWindow();
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
+        show?.();
         if (chat) core.show(chat);
       });
       n.show();
     },
     installUpdate: installNow,
+    // `llama-chat open`, `ask --show`: a window just made shows the chat once its page listens
+    front: (chat) => {
+      const opening = !mainWindow;
+      show?.();
+      if (opening)
+        mainWindow?.webContents.once("did-finish-load", () => setTimeout(() => core.show(chat), 300));
+      else core.show(chat);
+    },
   };
   core.shell.pages = pages(core, ICON);
   core.shell.browser = browser({
@@ -143,6 +180,19 @@ async function main() {
     changed: () => core.browserChanged(),
   });
   await core.init();
+  // other programs' requests (`llama-chat ask`): refused, with why, until the user turns them on
+  let asks: AskServer | null = null;
+  try {
+    asks = await serveAsks(core, socketPath(data));
+  } catch (e) {
+    console.error(e); // the app works without
+  }
+  if (app.isPackaged)
+    try {
+      copyCommand(dirname(fileURLToPath(import.meta.url)), join(data, "command"));
+    } catch (e) {
+      console.error(e); // the package's own binary runs the command then
+    }
 
   // the same port every launch: the page's own storage belongs to its origin (src/server.ts)
   const served = await serve(core, join(APP_DIR, "app", "ui", "dist"), await keptPort(join(data, "port")));
@@ -165,6 +215,7 @@ async function main() {
       return;
     }
     served.close();
+    asks?.close();
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => app.quit());
 
@@ -172,20 +223,28 @@ async function main() {
     const win = openWindow(served.origin, ICON);
     win.on("closed", () => {
       mainWindow = null;
-      // the model's browser stays out of sight, a window still: it doesn't keep the app running
-      if (!NO_WINDOW && !othersOpen()) app.quit();
+      // the model's browser stays out of sight, a window still: it doesn't keep the app running; another
+      // program's request does, until it's answered
+      if (!NO_WINDOW && !othersOpen() && !core.asks.busy) app.quit();
     });
     return win;
   };
-  app.on("second-instance", (_e, _argv, _cwd, data) => {
-    if ((data as { restarted?: boolean } | null)?.restarted) return; // the new version, waiting for this one to close
+  show = () => {
     if (!mainWindow) mainWindow = createWindow();
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
-  });
+  };
+  stay = () => core.asks.busy;
+  // no window left, for a request's sake: gone once there's been nothing to do for a while
+  let idleSince = Date.now();
+  if (!NO_WINDOW)
+    setInterval(() => {
+      if (mainWindow || othersOpen() || core.busy) idleSince = Date.now();
+      else if (Date.now() - idleSince >= LINGER) app.quit();
+    }, 2000);
   if (DEV) console.log(`Llama Chat: ${served.origin}/?k=${served.secret}`);
-  if (!NO_WINDOW) mainWindow = createWindow();
+  if (wanted || !(NO_WINDOW || BACKGROUND)) mainWindow = createWindow();
   // only a released package looks: offered in the window ("Restart to update", or for a .rpm or .deb "is out")
   watchUpdates(
     (version) => core.setUpdate({ version, ready: true, page: "" }),
@@ -202,7 +261,7 @@ async function onlyOne(): Promise<boolean> {
   const restarted = process.env.APPIMAGE_SILENT_INSTALL === "true";
   delete process.env.APPIMAGE_SILENT_INSTALL;
   for (let i = 0; i < 100; i++) {
-    if (app.requestSingleInstanceLock({ restarted })) return true;
+    if (app.requestSingleInstanceLock({ restarted, background: BACKGROUND })) return true;
     if (!restarted) return false;
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -214,7 +273,15 @@ onlyOne()
   .then((one) => {
     if (!one) return app.quit();
     app.on("window-all-closed", () => {
-      if (!NO_WINDOW) app.quit();
+      if (!NO_WINDOW && !stay()) app.quit();
+    });
+    // from the start: opened by the user while it starts for `llama-chat ask`, it opens its window once ready
+    app.on("second-instance", (_e, _argv, _cwd, data) => {
+      const from = data as { restarted?: boolean; background?: boolean } | null;
+      // the new version, waiting for this one to close; or another `llama-chat ask` that started it too
+      if (from?.restarted || from?.background) return;
+      if (show) show();
+      else wanted = true;
     });
     return app.whenReady().then(main);
   })

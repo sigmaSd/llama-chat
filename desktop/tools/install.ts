@@ -1,15 +1,17 @@
 // Install the built app for the current user, on Linux (`vp run install-app` builds the AppImage, then runs
 // this):
 //   ~/.local/share/llama-chat/app/llama-chat.AppImage        the app (it updates itself in place, once a source is set)
-//   ~/.local/bin/llama-chat                                symlink to it
+//   ~/.local/bin/llama-chat                                a script that starts it, and runs `llama-chat ask`
+//                                                          (src/cli.ts) on Node, without starting Electron
 //   ~/.local/share/applications/llama-chat.desktop         the menu entry (its window belongs to it)
 //   ~/.local/share/icons/hicolor/scalable/apps/llama-chat.svg
 // The app's own files (settings, chats) are elsewhere (~/.config/Llama Chat) and are not touched.
 
 import { spawn } from "node:child_process";
-import { chmod, copyFile, mkdir, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { VERBS } from "../src/cli.ts";
 
 /** Does this program run? (false when it is missing) */
 const works = (cmd: string, args: string[]) =>
@@ -42,8 +44,25 @@ await copyFile(source, appImage);
 await chmod(appImage, 0o755);
 
 await mkdir(`${home}/.local/bin`, { recursive: true });
-await rm(bin).catch(() => {}); // the previous symlink, or the checkout's launcher (tools/install-dev.ts)
-await symlink(appImage, bin);
+await rm(bin).catch(() => {}); // the previous one, or the checkout's launcher (tools/install-dev.ts)
+await writeFile(
+  bin,
+  `#!/bin/sh
+# Llama Chat (written by its tools/install.ts). The command's verbs run on Node when it's there, from the copy the
+# app keeps in its data folder (src/command-copy.ts): the AppImage does them too, starting Electron for each.
+case "$1" in
+${VERBS.join(" | ")})
+  cli="\${LLAMACHAT_USERDATA:-\${XDG_CONFIG_HOME:-$HOME/.config}/Llama Chat}/command/cli.mjs"
+  if [ -f "$cli" ] && node -e 'process.exit(parseInt(process.versions.node) >= 24 ? 0 : 1)' 2>/dev/null; then
+    export LLAMACHAT_APP="${appImage}"
+    exec node "$cli" "$@"
+  fi
+  ;;
+esac
+exec "${appImage}" "$@"
+`,
+);
+await chmod(bin, 0o755);
 
 await mkdir(iconDir, { recursive: true });
 await copyFile(fileURLToPath(new URL("../app/icon.svg", import.meta.url)), `${iconDir}/llama-chat.svg`);

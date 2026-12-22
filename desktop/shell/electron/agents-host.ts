@@ -63,6 +63,10 @@ async function start(tailnet: boolean, dir: string) {
       // an empty folder: the agents work only through Llama Chat's tools
       cwd: work,
       state: join(dir, "gateway.json"),
+      // another port for a copy being tested beside the user's own app, which has the usual one
+      ...(Number(process.env.LLAMACHAT_AGENTS_PORT) > 0
+        ? { port: Number(process.env.LLAMACHAT_AGENTS_PORT) }
+        : {}),
       tailnet,
       log,
       // what /v1/models lists changed (an agent asked, its names learned): the window lists the models again
