@@ -63,7 +63,7 @@ test("updates: Windows and the AppImage install them; a .rpm, a .deb and a Mac o
 
 test("packages: no space in a Mac file's name, which GitHub would change under latest-mac.yml", () => {
   const builder = readFileSync(new URL("../shell/electron/builder.yml", import.meta.url), "utf8");
-  const mac = /^mac:\n((?: .*\n)+)/m.exec(builder)?.[1] ?? "";
+  const mac = /^mac:\r?\n((?: .*\r?\n)+)/m.exec(builder)?.[1] ?? "";
   expect(/^ {2}artifactName: (.+)$/m.exec(mac)?.[1]).toMatch(
     /^llama-chat-\$\{version\}-\$\{arch\}\.\$\{ext\}$/,
   );
