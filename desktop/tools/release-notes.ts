@@ -24,9 +24,12 @@ export function releaseNotes(markdown: string, ref: string): string {
 ---
 
 **Download** the file for your system below: \`.AppImage\` for any Linux (it updates itself), \`.rpm\` for
-Fedora, \`.deb\` for Debian and Ubuntu, \`-setup.exe\` for Windows, \`.dmg\` for macOS. The packages aren't
-signed: Windows may warn before it runs the installer, and on macOS open the app the first time with
-right-click → Open.
+Fedora, \`.deb\` for Debian and Ubuntu, \`-setup.exe\` for Windows, \`-arm64.dmg\` for a Mac with an
+Apple chip, \`-x64.dmg\` for an Intel Mac. The packages aren't signed: Windows may warn before it runs the
+installer, and on macOS open the app the first time with right-click → Open.
+
+**Already on a Mac?** Llama Chat can't update itself there. Download the new \`.dmg\` and replace the old app
+with it. Your chats and settings stay.
 `;
 }
 

@@ -536,7 +536,7 @@ let laterFor = "";
 
 /**
  * A newer version, under the top bar: once downloaded, "Restart to update" (or it installs itself when Llama
- * Chat is closed); for a .rpm or .deb, a button to its release page. Never a restart the user didn't ask for.
+ * Chat is closed); for a .rpm, a .deb or a Mac, a button to its release page. Never a restart the user didn't ask for.
  */
 function renderUpdate() {
   const u = state?.update;

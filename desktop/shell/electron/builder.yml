@@ -59,7 +59,12 @@ nsis:
   artifactName: llama-chat-${version}-setup.exe
 
 mac:
-  target: [dmg, zip]
+  # no .zip: only an app that installs its updates itself reads it, and macOS refuses that without a developer's
+  # signature (shell/electron/updates.ts). The copies up to 0.2.0 still try: with no .zip they stop there,
+  # rather than download one that is then refused. Signed one day, add it back.
+  target: [dmg]
+  # no space: GitHub turns it into a dot, and latest-mac.yml then names files that aren't there
+  artifactName: llama-chat-${version}-${arch}.${ext}
   category: public.app-category.productivity
   icon: app/icon.png
   # not signed with a developer certificate; ad-hoc signed because Apple Silicon refuses an unsigned app

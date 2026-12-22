@@ -49,3 +49,12 @@ export function newestRelease(releases: Release[], file: string): string | null 
   }
   return best?.tag ?? null;
 }
+
+/**
+ * Whether a released copy downloads and installs a new version itself: Windows, and the AppImage on Linux
+ * (`appImage`, its path, set by its runtime). The others only say that one is out: a .rpm or .deb needs root,
+ * and macOS installs an update only when it's signed by the developer who signed the installed app, and ours
+ * has no developer's signature (shell/electron/builder.yml).
+ */
+export const installsItself = (platform: string, appImage?: string) =>
+  platform === "win32" || (platform === "linux" && Boolean(appImage));
