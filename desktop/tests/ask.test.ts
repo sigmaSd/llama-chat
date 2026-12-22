@@ -2,6 +2,7 @@ import { TMP, scratch } from "./_env.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
   AskError,
@@ -522,9 +523,13 @@ test("command: the app it starts doesn't take the calling agent's session or key
 });
 
 test("command: as its own program, on plain Node, from the source", async () => {
-  const child = spawn(process.execPath, [new URL("../app/cli.ts", import.meta.url).pathname, "ask", "Hi"], {
-    env: { ...process.env, LLAMACHAT_USERDATA: join(TMP, "nowhere") },
-  });
+  const child = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("../app/cli.ts", import.meta.url)), "ask", "Hi"],
+    {
+      env: { ...process.env, LLAMACHAT_USERDATA: join(TMP, "nowhere") },
+    },
+  );
   let err = "";
   child.stderr.on("data", (b: Buffer) => (err += b.toString()));
   const code = await new Promise((done) => child.on("close", done));
