@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -53,6 +55,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /** Whether this is the screen in front: the app's others show nothing over themselves meanwhile. */
 @Composable
@@ -97,6 +100,8 @@ private fun Review(a: Artifact, first: Draft, close: () -> Unit) {
     val files = remember { Publish.files(a) }
     var chosen by remember { mutableStateOf(files.filter { it.second }.map { it.first }.toSet()) }
     val sites = remember { Publish.sites(a) }
+    val sample = remember { runCatching { Publish.sample(a) }.getOrNull() }
+    val tried = if (draft.tried == "sample" && sample == null) "empty" else draft.tried
     // Those taken and not chosen come after, to choose instead.
     var pictures by remember { mutableStateOf(first.shots + Publish.taken(a.id).filter { it !in first.shots }) }
     var mine by remember { mutableStateOf(false) }
@@ -170,6 +175,26 @@ private fun Review(a: Artifact, first: Draft, close: () -> Unit) {
                 }
             }
         }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("On the website, people can try it", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOfNotNull("With this data".takeIf { sample != null } to "sample", "Empty" to "empty", "Not at all" to "off").forEach { (label, to) ->
+                    if (label != null) Pill(label, filled = to == tried) { change(draft.copy(tried = to)) }
+                }
+            }
+            when (tried) {
+                "sample" -> {
+                    Text("Your model made this up, and anyone can read it. Check that nothing in it is yours.", style = MaterialTheme.typography.bodySmall, color = colors.outline)
+                    Text(
+                        remember { sampleText(sample!!) },
+                        Modifier.fillMaxWidth().heightIn(max = 240.dp).border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp)).verticalScroll(rememberScrollState()).padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                    )
+                }
+                "empty" -> Text("It opens as when it's new, and forgets what they do.", style = MaterialTheme.typography.bodySmall, color = colors.outline)
+                else -> Text("Its page shows the pictures only.", style = MaterialTheme.typography.bodySmall, color = colors.outline)
+            }
+        }
         Column {
             Text("Websites in its code", style = MaterialTheme.typography.titleMedium)
             Text(sites.joinToString(", ").ifEmpty { "None" })
@@ -194,6 +219,12 @@ private fun Review(a: Artifact, first: Draft, close: () -> Unit) {
         }
     }
 }
+
+/** The made-up data, to read over: each thing's name, then its text. */
+fun sampleText(sample: JSONObject): String = listOf("storage", "files").flatMap { of ->
+    val o = sample.getJSONObject(of)
+    o.keys().asSequence().map { "$it\n${o.getString(it)}" }.toList()
+}.joinToString("\n\n")
 
 /** The gallery's artifacts a model suggests, on its step's card: each opens what it is, to install it ([InstallView]). */
 @Composable

@@ -1,5 +1,6 @@
 package io.github.sigmasd.llamachat
 
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -7,13 +8,18 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -29,7 +35,20 @@ data class Draft(
     val changes: String = "",
     /** The screenshots chosen, by number; every one taken is kept until it's published. */
     val shots: List<Int> = emptyList(),
+    /** How it opens on the gallery's website, where people try it: one of [Publish.TRIES]. */
+    val tried: String = "empty",
+    /** What the clean copy's page kept in its own storage (localStorage) when the model was done, and that day. */
+    val storage: Map<String, String> = emptyMap(),
+    val day: String = "",
 )
+
+/**
+ * The made-up data the website opens an artifact with, as the gallery reads it (sampleOf in its src/artifact.ts), or
+ * null when there is none: what its page kept, and the [files] it wrote, by path in its folder.
+ */
+fun sampleData(day: String, storage: Map<String, String>, files: Map<String, String>): JSONObject? =
+    if (storage.isEmpty() && files.isEmpty()) null
+    else JSONObject().put("day", day).put("storage", JSONObject(storage)).put("files", JSONObject(files))
 
 /**
  * Publishing an artifact in the gallery ([Gallery]). The model does the work in a clean copy of it, kept apart
@@ -49,6 +68,13 @@ object Publish {
 
     /** In the .zip, beside the artifact's files: its pictures. */
     const val SHOTS = "llamachat-screenshots/"
+
+    /** In the .zip too: the data made up for the pictures, when the website is to open with it. */
+    const val SAMPLE = "llamachat-sample.json"
+    private const val MAX_SAMPLE = 500_000
+
+    /** On the website: with the made-up data, as someone new to it sees it, or not to be tried there. */
+    val TRIES = listOf("sample", "empty", "off")
 
     /** The draft the user is going over. */
     var reviewing by mutableStateOf<String?>(null)
@@ -79,9 +105,10 @@ object Publish {
             "1. Read its code. Personal details in it (names, medicines, addresses, amounts, keys): take them out of the copy with edit_file, and tell the user what you took out. " +
             "A script or style loaded from a website isn't accepted: put it in the copy.\n" +
             "2. Fill it with made-up data that looks real (two weeks of entries, say): use the page (open_page, browser_click, browser_type), or write the files its code reads " +
-            "(its llamachat.read(\"x\") is ${root(a.id)}/x), then open it again. Invent everything: nothing you know of the user goes in.\n" +
+            "(its llamachat.read(\"x\") is ${root(a.id)}/x), then open it again. Invent everything: nothing you know of the user goes in. For card or account numbers, use the known test ones (4242 4242 4242 4242).\n" +
             "3. Take 2 or 3 screenshots of its best views with browser_screenshot: each one taken in the copy is kept, with a number. Look at them, and take again any that is empty, cut or broken.\n" +
-            "4. Call publish_artifact with the text and the screenshots' numbers. The user then goes over everything and publishes it: you can't, so don't say it's published."
+            "4. People can try it on the gallery's website, and this data can be what they find there: leave the page as someone new to it should first see it, with nothing half done.\n" +
+            "5. Call publish_artifact with the text and the screenshots' numbers. The user then goes over everything and publishes it: you can't, so don't say it's published."
     }
 
     /** Keeps a [picture] (a data URL) of the clean copy at [path]; its number, or null when it's of something else. */
@@ -101,22 +128,61 @@ object Publish {
 
     fun shot(id: String, n: Int): File = Files.local("${root(id)}.shots/$n.jpg")
 
-    /** The model's text and choice of screenshots, checked; the card's button then opens it for the user. */
-    fun ready(a: Artifact, name: String, description: String, category: String, changes: String, chosen: List<Int>): String {
+    /** The model's text and choice of screenshots, checked, and the made-up data as it is now; the card's button then opens it for the user. */
+    suspend fun ready(a: Artifact, name: String, description: String, category: String, changes: String, chosen: List<Int>, tried: String): String {
         val d = draft(a.id) ?: throw IllegalStateException("there is no clean copy of “${a.name}” yet: call artifacts with action publish first")
         val about = line(description)
         if (about.length < MIN_ABOUT) throw IllegalStateException("give a description of one to three sentences: what it does, and for whom")
         val there = taken(a.id)
         val gone = chosen.filter { it !in there }
         if (gone.isNotEmpty()) throw IllegalStateException("there is no screenshot ${gone.joinToString()}: " + if (there.isEmpty()) "none was taken in the clean copy yet" else "those kept are ${there.joinToString()}")
+        val storage = pageStorage()
         store(
             d.copy(
                 name = line(name).ifEmpty { a.name }.take(40), description = about.take(MAX_ABOUT), changes = line(changes).take(400),
                 category = CATEGORIES.firstOrNull { it.equals(category.trim(), true) } ?: "Other", shots = chosen.ifEmpty { there }.distinct().take(MAX_SHOTS),
+                tried = tried.takeIf { it in TRIES } ?: "empty", storage = storage, day = java.time.LocalDate.now().toString(),
             ),
         )
         return "Ready. The user goes over it with the button on this step, then publishes it." +
             (if (there.isEmpty()) " It has no screenshot, and needs one: take some in the clean copy, or tell the user to add theirs there." else "")
+    }
+
+    /**
+     * What the clean copy's page keeps in its own storage: read by an empty page at the same address, as the copy may
+     * not be open any more. (What a page keeps in IndexedDB isn't read.)
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun pageStorage(): Map<String, String> = withContext(Dispatchers.Main) {
+        val w = WebView(Files.context)
+        try {
+            val read = CompletableDeferred<String?>()
+            w.settings.javaScriptEnabled = true
+            w.settings.domStorageEnabled = true
+            w.settings.blockNetworkLoads = true
+            w.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    view.evaluateJavascript("JSON.stringify(Object.entries(localStorage))") { read.complete(it) }
+                }
+            }
+            w.loadDataWithBaseURL("https://${Files.PUBLISH_HOST}/", "<!doctype html><title></title>", "text/html", "utf-8", null)
+            entries(withTimeoutOrNull(5_000) { read.await() })
+        } finally {
+            w.destroy()
+        }
+    }
+
+    /** The names and texts in [json]: evaluateJavascript's answer, a list of pairs written as a string. */
+    fun entries(json: String?): Map<String, String> = runCatching {
+        val l = JSONArray(JSONTokener(json!!).nextValue() as String)
+        (0 until l.length()).associate { l.getJSONArray(it).let { e -> e.getString(0) to e.getString(1) } }
+    }.getOrDefault(emptyMap())
+
+    /** The made-up data of the clean copy, for the website; null when it has none. */
+    fun sample(a: Artifact): JSONObject? {
+        val d = draft(a.id) ?: return null
+        val dir = Files.local(home(a))
+        return sampleData(d.day, d.storage, files(a).filter { !it.second }.associate { (path, _) -> path to File(dir, path).readText() })
     }
 
     private fun line(s: String) = s.replace(Regex("\\s+"), " ").trim()
@@ -125,13 +191,15 @@ object Publish {
         runCatching {
             val j = JSONObject(it)
             fun <T> list(key: String, one: (JSONArray, Int) -> T) = j.getJSONArray(key).let { l -> (0 until l.length()).map { i -> one(l, i) } }
-            Draft(id, j.getString("page"), list("made", JSONArray::getString), j.getString("name"), j.optString("description"), j.optString("category"), j.optString("changes"), list("shots", JSONArray::getInt))
+            Draft(id, j.getString("page"), list("made", JSONArray::getString), j.getString("name"), j.optString("description"), j.optString("category"), j.optString("changes"), list("shots", JSONArray::getInt),
+                j.optString("tried").takeIf { t -> t in TRIES } ?: "empty", j.optJSONObject("storage")?.let { s -> s.keys().asSequence().associateWith(s::getString) }.orEmpty(), j.optString("day"))
         }.getOrNull()
     }
 
     fun store(d: Draft) {
         val j = JSONObject().put("page", d.page).put("made", JSONArray(d.made)).put("name", d.name).put("description", d.description)
             .put("category", d.category).put("changes", d.changes).put("shots", JSONArray(d.shots))
+            .put("tried", d.tried).put("storage", JSONObject(d.storage)).put("day", d.day)
         Files.local("${root(d.id)}.json").apply { parentFile?.mkdirs() }.writeText(j.toString())
     }
 
@@ -157,9 +225,12 @@ object Publish {
         val info = JSONObject().put("name", d.name).put("icon", a.icon).put("color", "#%06x".format(a.color and 0xffffff)).put("page", d.page)
             .put("folder", folder(a)).put("sites", JSONArray(sites(a))).put("description", d.description).put("category", d.category)
             .put("changes", d.changes).put("license", "MIT")
+        val sample = if (d.tried == "sample") sample(a)?.toString()?.toByteArray() else null
+        if (sample != null && sample.size > MAX_SAMPLE) throw IllegalStateException("its made-up data is ${Files.size(sample.size.toLong())}, and the website takes up to ${Files.size(MAX_SAMPLE.toLong())}: choose Empty")
+        info.put("try", if (d.tried == "sample" && sample == null) "empty" else d.tried)
         val all = files.sorted().map { it to File(dir, it) } + d.shots.mapIndexed { i, n -> "$SHOTS${i + 1}.jpg" to shot(d.id, n) }
         val out = ByteArrayOutputStream()
-        writeArtifactZip(out, fileName(d.name), all, info)
+        writeArtifactZip(out, fileName(d.name), all, info, if (sample != null) mapOf(SAMPLE to sample) else emptyMap())
         if (out.size() > MAX_ZIP) throw IllegalStateException("it's ${Files.size(out.size().toLong())}, and the gallery takes up to ${Files.size(MAX_ZIP.toLong())}")
         return out.toByteArray()
     }

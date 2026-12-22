@@ -67,6 +67,9 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
 - Try 0.4.14 on the phone (2026-12-22, only tested on the PC): install from the gallery by asking the model and from
   its website, add to the home screen, Prayer times from the gallery loading its times (its limits, in the phone's
   own WebView), a game going quiet once closed, and updating an app already in the gallery.
+- Try publishing with made-up data on the phone (branch publish-try, 2026-12-22, only compiled and unit-tested): that
+  the publish screen shows what the clean copy's page kept (Publish.pageStorage reads its localStorage from an empty
+  page at the same address), and that the .zip has llamachat-sample.json.
 - Announce the artifacts gallery (r/LocalLLaMA, say), once that's tried: it needs other people's apps.
 - Desktop app and the gallery: install from it, limits for artifacts from someone else, and publishing.
 - A phone shell for the model through Shizuku (github.com/RikkaApps/Shizuku), which gives apps adb's access without a

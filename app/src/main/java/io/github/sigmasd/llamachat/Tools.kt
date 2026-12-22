@@ -451,8 +451,9 @@ object Tools {
                     .put("description", p("string", "One to three plain sentences: what it does, and what one sees in it"))
                     .put("category", JSONObject().put("type", "string").put("enum", JSONArray(Publish.CATEGORIES)).put("description", "The closest one"))
                     .put("changes", p("string", "Optional: what's new, when it was published before"))
-                    .put("screenshots", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")).put("description", "The numbers of the best 1 to 4, the first one for the gallery's list")),
-                listOf("artifact", "name", "description", "category", "screenshots"),
+                    .put("screenshots", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")).put("description", "The numbers of the best 1 to 4, the first one for the gallery's list"))
+                    .put("try", JSONObject().put("type", "string").put("enum", JSONArray(Publish.TRIES)).put("description", "How it opens on the gallery's website, where people try it without the app: sample, with the data you made up (it shows nothing worth seeing without: a diary, a tracker); empty, as when it's new (a game, a tool); off, when it does nothing without the phone or the model")),
+                listOf("artifact", "name", "description", "category", "screenshots", "try"),
             ),
         )
         put(
@@ -1096,7 +1097,7 @@ object Tools {
             "publish_artifact" -> withContext(Dispatchers.Main) {
                 val art = Artifacts.find(a.optString("artifact"))
                 val shots = a.optJSONArray("screenshots")?.let { l -> (0 until l.length()).map { l.optInt(it) } }.orEmpty()
-                Publish.ready(art, a.optString("name"), a.optString("description"), a.optString("category"), a.optString("changes"), shots)
+                Publish.ready(art, a.optString("name"), a.optString("description"), a.optString("category"), a.optString("changes"), shots, a.optString("try"))
             }
             "open_page" -> {
                 val url = target(a).ifEmpty { throw IllegalStateException("give the page: a web address or your file's path") }

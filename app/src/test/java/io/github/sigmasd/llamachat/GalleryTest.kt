@@ -1,5 +1,6 @@
 package io.github.sigmasd.llamachat
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -35,5 +36,28 @@ class GalleryTest {
         for (said in listOf("pop-games", "Pop Games", "pop games", "${Gallery.SITE}a/pop-games/", "llamachat://gallery/pop-games")) assertEquals(said, "pop-games", meant(all, said)?.slug)
         assertNull(meant(all, "chess"))
         assertNull(meant(all, ""))
+    }
+
+    @Test
+    fun madeUpDataGoesAsTheGalleryReadsIt() {
+        // what evaluateJavascript gives: a JSON list of pairs, inside a string
+        val storage = Publish.entries(JSONObject.quote("""[["cards","[{\"bank\":\"Blue \u2019River\"}]"],["lang","en"]]"""))
+        assertEquals(mapOf("cards" to """[{"bank":"Blue ’River"}]""", "lang" to "en"), storage)
+        for (none in listOf(null, "null", "\"[]\"", "{")) assertEquals(emptyMap<String, String>(), Publish.entries(none))
+        val sample = sampleData("2026-12-22", storage, mapOf("log.csv" to "mon,3"))!!
+        assertEquals(setOf("day", "storage", "files"), sample.keys().asSequence().toSet())
+        assertEquals("en", sample.getJSONObject("storage").getString("lang"))
+        assertEquals("mon,3", sample.getJSONObject("files").getString("log.csv"))
+        assertEquals("lang\nen", sampleText(sampleData("2026-12-22", mapOf("lang" to "en"), emptyMap())!!))
+        assertNull(sampleData("2026-12-22", emptyMap(), emptyMap()))
+    }
+
+    @Test
+    fun madeUpDataIsInTheZipBesideTheArtifact() {
+        val out = java.io.ByteArrayOutputStream()
+        writeArtifactZip(out, "Water", emptyList(), JSONObject().put("try", "sample"), mapOf(Publish.SAMPLE to "{}".toByteArray()))
+        val zip = java.util.zip.ZipInputStream(out.toByteArray().inputStream())
+        val names = generateSequence { zip.nextEntry }.map { it.name }.toList()
+        assertEquals(listOf("Water/${Publish.SAMPLE}", "Water/${Artifacts.SHARED_INFO}"), names)
     }
 }

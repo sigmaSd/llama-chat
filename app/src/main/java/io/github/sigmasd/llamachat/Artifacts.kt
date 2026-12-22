@@ -567,11 +567,16 @@ object Artifacts {
 }
 
 /** A shared artifact's zip: its [files] (path inside its folder, and the file) in folder [top], with [info] as [Artifacts.SHARED_INFO]. */
-fun writeArtifactZip(out: java.io.OutputStream, top: String, files: List<Pair<String, File>>, info: JSONObject) {
+fun writeArtifactZip(out: java.io.OutputStream, top: String, files: List<Pair<String, File>>, info: JSONObject, more: Map<String, ByteArray> = emptyMap()) {
     java.util.zip.ZipOutputStream(out).use { zip ->
         for ((rel, f) in files) {
             zip.putNextEntry(java.util.zip.ZipEntry("$top/$rel"))
             f.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+        }
+        for ((rel, bytes) in more) {
+            zip.putNextEntry(java.util.zip.ZipEntry("$top/$rel"))
+            zip.write(bytes)
             zip.closeEntry()
         }
         zip.putNextEntry(java.util.zip.ZipEntry("$top/${Artifacts.SHARED_INFO}"))

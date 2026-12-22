@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Publishing an artifact: people can try it on the gallery's website. Your model proposes whether it opens there with
+  the data it made up for the pictures, empty, or not at all. You read that data over and change the choice on the
+  publish screen. (What a page keeps in IndexedDB isn't taken.)
+
 ## 0.4.14
 
 - The artifacts gallery, https://sigmasd.github.io/llama-chat-artifacts/: small apps people made with their models.

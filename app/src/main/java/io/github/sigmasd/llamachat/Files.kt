@@ -26,6 +26,7 @@ data class StoredFile(val path: String, val size: Long, val updated: Long) {
 object Files {
     private lateinit var root: File
     private lateinit var app: Context
+    val context: Context get() = app
     private val main = Handler(Looper.getMainLooper())
 
     /** For the Files screen: newest first. */
@@ -194,7 +195,7 @@ object Files {
                     shared = runCatching { JSONObject(b.decodeToString()) }.getOrNull()?.also { file(folder + Outside.INFO).writeText(it.toString()) }
                     return@mapNotNull null
                 }
-                if (rel.startsWith(Publish.SHOTS)) return@mapNotNull null
+                if (rel.startsWith(Publish.SHOTS) || rel == Publish.SAMPLE) return@mapNotNull null
                 val out = file("$folder/$rel")
                 out.parentFile?.mkdirs()
                 out.writeBytes(b)
