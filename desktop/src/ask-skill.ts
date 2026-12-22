@@ -33,6 +33,7 @@ One command asks, waits, and prints the answer (progress goes to stderr):
 |---|---|
 | ask, with the web, the browser and a calculator | \`llama-chat ask --from "<your name>" --model opus "Find the latest news in the USA, use the browser"\` |
 | ask the model the user picked for this | leave \`--model\` out |
+| have it think harder, or less | add \`--effort high\` (\`llama-chat models\` lists each model's levels) |
 | pass a long text or a file | \`cat notes.md \\| llama-chat ask --stdin "Summarize this"\` |
 | go on in the same chat | \`llama-chat ask --chat <id> "And in Tunisia?"\` |
 | get the sources and details too | add \`--json\` (id, status, model, answer, sources, durationMs, toolCalls) |
@@ -48,6 +49,12 @@ One command asks, waits, and prints the answer (progress goes to stderr):
 Browsing takes minutes. The first line on stderr has the id. If your shell cuts the command off, the answer still
 goes on: run \`llama-chat wait <id>\` (again, if that's cut off too). Don't ask the same thing again. If your
 shell has a time limit you can set, give it 10 minutes, or use \`--detach\` then \`wait\`.
+
+## Effort
+
+Pass \`--effort\` when the user says how hard to think: "with high effort", "think hard" → \`high\`, "don't
+think long" → \`low\`. Otherwise leave it out: the user's own choice is used. A level the model doesn't have fails with exit code 2,
+and the message lists the ones it has; some models have none. A follow-up with \`--chat\` keeps the effort.
 
 ## The question
 

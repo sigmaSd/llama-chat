@@ -579,3 +579,39 @@ test("skill: added for Claude Code and the others, never over someone else's", (
 
 // (types only: what the socket takes)
 export type { AskRequest };
+
+test("ask: the effort said, else the chat's own, else the one set for the model in Settings", async () => {
+  const thinker = { ready: true, efforts: ["low", "medium", "high"] };
+  const { c, data } = await core("ask-effort", {
+    models: [
+      { id: "gemma", meta: thinker },
+      { id: "qwen", meta: thinker },
+    ],
+  });
+  const sent = async (r: Partial<AskRequest>) => {
+    const { id } = await c.asks.start({ prompt: "Hi", ...r });
+    const { effort } = await over(c, id);
+    return [id, effort, asked().at(-1)!.body.reasoning_effort];
+  };
+  await c.setSettings({ askModel: "gemma", askServer: fake!.url });
+  await c.setEffort("gemma", "low");
+  expect((await sent({})).slice(1)).toEqual(["", "low"]); // as in the window
+  await c.setSettings({ askEffort: "high" });
+  const [id, ...usual] = await sent({});
+  expect(usual).toEqual(["high", "high"]);
+  expect((await sent({ model: "gemma", effort: "Medium" })).slice(1)).toEqual(["medium", "medium"]);
+  // it's that model's: another keeps its own
+  expect((await sent({ model: "qwen" })).slice(1)).toEqual(["", undefined]);
+  // the window's own choice stays
+  expect(c.settings.efforts.gemma).toBe("low");
+  // going on in a chat thinks as before, whatever the settings say now
+  await c.setSettings({ askEffort: "low" });
+  expect((await sent({ chat: id as string })).slice(1)).toEqual(["high", "high"]);
+  server = await serveAsks(c, socketPath(data));
+  const r = await cli(data, ["ask", "--effort", "high", "Hi"]);
+  expect(r.err).toMatch(/^[0-9a-f]{8} · gemma, effort high \(if/);
+  expect((await cli(data, ["ask", "--effort", "huge", "Hi"])).err).toContain("low, medium, high");
+  // another model: its effort isn't the last one's
+  await c.setSettings({ askModel: "qwen", askServer: fake!.url });
+  expect(c.settings.askEffort).toBe("");
+});

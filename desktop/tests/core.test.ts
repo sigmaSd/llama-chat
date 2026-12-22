@@ -267,6 +267,7 @@ test("settings: a file from before the list (one address and key) reads as a lis
     ask: false,
     askModel: "",
     askServer: "",
+    askEffort: "",
     askFiles: false,
   });
   // the key as it is (no keyring then)

@@ -44,6 +44,8 @@ export interface Settings {
   /** The model that answers them when they name none, and its server; empty: the one picked in the window. */
   askModel: string;
   askServer: string;
+  /** How hard that model thinks for them when they don't say; empty: as picked for it in the window. */
+  askEffort: string;
   /** They may also use the user's files, clipboard and reminders; off by default. */
   askFiles: boolean;
 }
@@ -63,6 +65,7 @@ export const defaults: Settings = {
   ask: false,
   askModel: "",
   askServer: "",
+  askEffort: "",
   askFiles: false,
 };
 
@@ -142,6 +145,7 @@ export async function readSettings(file: string, protect?: Protect): Promise<Set
     ask: raw.ask === true,
     askModel: str("askModel"),
     askServer: str("askServer"),
+    askEffort: str("askEffort"),
     askFiles: raw.askFiles === true,
   };
 }

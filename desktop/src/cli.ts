@@ -52,7 +52,7 @@ const HELP = `Ask your models through Llama Chat.
       --model <name>      opus, claude/opus, gemma… (default: the one picked in Settings)
       --tools <a,b>       web, browser, calculate (the default); files, clipboard, reminders if allowed
       --no-tools          answer from what it knows
-      --effort <level>    how hard it thinks (llama-chat models lists the levels)
+      --effort <level>    how hard it thinks (llama-chat models lists the levels; default: Settings)
       --from <name>       who asks, shown in the app ("Claude Code")
       --chat <id>         go on in the chat of an earlier ask
       --stdin             read text from stdin, after the question
@@ -382,10 +382,10 @@ async function verb(argv: string[], io: Io): Promise<number> {
       if (v.detach) {
         if (how.json) io.out(JSON.stringify(run, null, 2));
         else io.out(run.id);
-        io.err(`${run.model} is on it: llama-chat wait ${run.id}`);
+        io.err(`${who(run)} is on it: llama-chat wait ${run.id}`);
         return EXIT.ok;
       }
-      io.err(`${run.id} · ${run.model} (if this is cut off: llama-chat wait ${run.id})`);
+      io.err(`${run.id} · ${who(run)} (if this is cut off: llama-chat wait ${run.id})`);
       return follow(path, run.id, how, io);
     }
     case "wait": {
@@ -472,8 +472,11 @@ async function verb(argv: string[], io: Io): Promise<number> {
   }
 }
 
+/** The model, with the effort asked for. */
+const who = (r: AskRun) => (r.effort ? `${r.model}, effort ${r.effort}` : r.model);
+
 const line = (r: AskRun) =>
-  `${r.id} ${r.status} · ${r.model} · ${r.toolCalls} step${r.toolCalls === 1 ? "" : "s"}, ${minutes(r.durationMs)} · from ${r.from}${r.error ? ` · ${r.error}` : ""}`;
+  `${r.id} ${r.status} · ${who(r)} · ${r.toolCalls} step${r.toolCalls === 1 ? "" : "s"}, ${minutes(r.durationMs)} · from ${r.from}${r.error ? ` · ${r.error}` : ""}`;
 
 /** Runs the command; its exit code. */
 export async function main(argv: string[], io: Io): Promise<number> {

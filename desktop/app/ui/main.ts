@@ -14,7 +14,7 @@ import { taken } from "../../src/steps.ts";
 import { choiceFor, choices, onOff } from "../../src/thinking.ts";
 import { Picker } from "./picker.ts";
 import { ChatList } from "./chat-list.ts";
-import { type Efforts, EffortMenu } from "./effort.ts";
+import { type Efforts, EffortMenu, nameOf } from "./effort.ts";
 import { Library } from "./library.ts";
 import { Recorder } from "./voice.ts";
 import { browserPanel } from "./browser-panel.ts";
@@ -61,6 +61,7 @@ interface State {
     ask: boolean;
     askModel: string;
     askServer: string;
+    askEffort: string;
     askFiles: boolean;
   };
   /** The skill that tells other AIs of `llama-chat ask` is installed. */
@@ -730,6 +731,10 @@ function openSettings() {
       <div id="set-ask-more">
         <label for="set-ask-model">Model, when they don't name one</label>
         <select id="set-ask-model"></select>
+        <div id="set-ask-effort-row">
+          <label for="set-ask-effort">Thinking, when they don't say</label>
+          <select id="set-ask-effort"></select>
+        </div>
         <label class="switch"><input type="checkbox" id="set-ask-files" /> They can use my files too</label>
         <p class="hint">Your notes and skills, the clipboard, reminders and scheduled tasks, when they ask for them. Nothing asks you first.</p>
         <div class="buttons"><button id="set-ask-skill"></button></div>
@@ -766,6 +771,8 @@ function openSettings() {
     const [askServer, askModel] = JSON.parse((e.target as HTMLSelectElement).value) as [string, string];
     post("settings", { askModel, askServer }).catch(fail);
   };
+  $<HTMLSelectElement>("set-ask-effort").onchange = (e) =>
+    post("settings", { askEffort: (e.target as HTMLSelectElement).value }).catch(fail);
   $("set-ask-skill").onclick = () =>
     post("ask-skill").then(
       () => toast("Added: new sessions of Claude Code, Codex and opencode read it"),
@@ -885,6 +892,18 @@ function renderAsk() {
   if (document.activeElement !== select || select.value !== now) {
     select.replaceChildren(...options);
     select.value = now;
+  }
+  // the chosen model's own levels; "The one I picked" thinks as the window's Thinking menu says
+  const m = state.models.find((m) => m.id === s.askModel && m.server === s.askServer);
+  const e = m ? efforts(m) : null;
+  $("set-ask-effort-row").hidden = !e?.options.length;
+  const effort = $<HTMLSelectElement>("set-ask-effort");
+  if (e && (document.activeElement !== effort || effort.value !== s.askEffort)) {
+    effort.replaceChildren(
+      new Option(`As in the window (${nameOf(e.current, e.onOff)})`, ""),
+      ...e.options.filter(Boolean).map((o) => new Option(nameOf(o, e.onOff), o)),
+    );
+    effort.value = e.options.includes(s.askEffort) ? s.askEffort : "";
   }
   const skill = $<HTMLButtonElement>("set-ask-skill");
   skill.textContent = state.askSkill ? "The skill is added" : "Add the skill";

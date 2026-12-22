@@ -290,6 +290,11 @@ export class Core {
           ? `${m.id} takes these efforts: ${offered.join(", ")}`
           : `${m.id} has no efforts to choose from: leave --effort out`;
       },
+      usualEffort: (m) => {
+        const { askModel, askServer, askEffort } = this.settings;
+        // chosen for that model; it may have stopped offering it
+        return m.id === askModel && m.server === askServer && choices(m).includes(askEffort) ? askEffort : "";
+      },
       list: () => this.history.chats,
       load: (id) => this.#chats.get(id) ?? this.history.load(id),
       put: (old, prompt, ask) => {
@@ -725,8 +730,11 @@ export class Core {
     for (const k of ["model", "server", "instructions", "searxng"] as const)
       if (typeof patch[k] === "string") s[k] = (patch[k] as string).trim();
     if (patch.theme === "auto" || patch.theme === "light" || patch.theme === "dark") s.theme = patch.theme;
-    for (const k of ["askModel", "askServer"] as const)
+    for (const k of ["askModel", "askServer", "askEffort"] as const)
       if (typeof patch[k] === "string") s[k] = (patch[k] as string).trim();
+    // the effort was the other model's
+    const other = s.askModel !== this.settings.askModel || s.askServer !== this.settings.askServer;
+    if (other && typeof patch.askEffort !== "string") s.askEffort = "";
     for (const k of ["cloudFiles", "ask", "askFiles"] as const)
       if (typeof patch[k] === "boolean") s[k] = patch[k] as boolean;
     this.settings = s;

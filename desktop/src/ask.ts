@@ -182,6 +182,8 @@ export interface AskRun {
   status: Ask["status"];
   from: string;
   model: string;
+  /** How hard it was asked to think; "": as picked for the model in the window. */
+  effort: string;
   tools: string[];
   /** The whole answer; what there is of it when cancelled or failed; "" while running. */
   answer: string;
@@ -256,6 +258,8 @@ export interface AskHost {
   cloud: (m: Listed) => boolean;
   /** An effort's fault for this model, or null. */
   effort: (m: Listed, effort: string) => string | null;
+  /** The effort set for this model in Settings → Other AIs, or "": as in the window. */
+  usualEffort: (m: Listed) => string;
   list: () => ChatInfo[];
   load: (id: string) => Chat | null;
   /** A new chat with this request in it, or the request added to [chat]; kept and listed. */
@@ -320,9 +324,11 @@ export class Asks {
           "not-allowed",
           `${model.id} runs in the cloud, and cloud models can't use the user's files (Settings → Privacy in Llama Chat)`,
         );
-      const effort = r.effort?.trim().toLowerCase() ?? "";
-      const fault = effort ? this.#host.effort(model, effort) : null;
+      const said = r.effort?.trim().toLowerCase() ?? "";
+      const fault = said ? this.#host.effort(model, said) : null;
       if (fault) throw new AskError("usage", fault);
+      // going on in a chat with its model: as hard as before
+      const effort = said || (model === before ? old!.ask!.effort : this.#host.usualEffort(model));
       // another request, or the user, may have been quicker while the models were listed
       if (old) this.#free(old);
       const ask: Ask = {
@@ -469,6 +475,7 @@ export class Asks {
       status,
       from: a.from,
       model: a.model,
+      effort: a.effort,
       tools: a.tools,
       answer: over ? (r?.answer ?? "") : "",
       error: cut ? "Llama Chat was closed before it was done" : a.error,
