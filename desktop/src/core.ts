@@ -224,6 +224,8 @@ export class Core {
   #deleted = new Set<string>();
   /** The chats whose answer is being written by the agents' gateway (Stop tells it). */
   #onAgents = new Set<string>();
+  /** The chats whose answer has used the browser so far (their row says so). */
+  #browsing = new Set<string>();
   /** The answers being written, by chat: their stop. */
   #running = new Map<string, AbortController>();
   /** Calls waiting for the user's OK, by "<chat>/<call id>": their answer. */
@@ -276,6 +278,10 @@ export class Core {
     void this.refreshModels();
     if (this.settings.agents) void this.#startAgents();
     this.schedules.start();
+    // chats deleted while the app was closed (moved away, say) leave their tabs behind
+    const listed = new Set(this.history.chats.map((c) => c.id));
+    for (const id of this.shell.browser?.chats?.() ?? [])
+      if (id && !listed.has(id)) this.shell.browser?.forget?.(id);
   }
 
   /**
@@ -373,9 +379,14 @@ export class Core {
     return this.artifacts.list.map((a) => ({ ...a, versions: this.artifacts.versions(a) }));
   }
 
-  /** A browser step's View page: the browser panel on the user's screen, at that step's page. */
-  showBrowser(url?: string) {
-    this.#browser().show(url);
+  /** A browser step's View page, or the top bar's button: the chat's browser panel ("" the new chat's), at [url]. */
+  showBrowser(chat: string, url?: string) {
+    this.#browser().of(chat).show(url);
+  }
+
+  /** The window shows this chat ("" the new one): the browser panel is that chat's. */
+  browserView(chat: string) {
+    this.shell.browser?.view?.(chat);
   }
 
   /** The browser panel as the window draws it; null where there's no browser (the browser mode). */
@@ -384,8 +395,12 @@ export class Core {
   }
 
   /** The browser panel's buttons and address bar, and where the window has room for its page. */
-  browserDo(what: "close" | "back" | "forward" | "reload" | "external") {
+  browserDo(what: "close" | "back" | "forward" | "reload" | "external" | "newTab") {
     this.#browser()[what]?.();
+  }
+
+  browserTab(what: "pickTab" | "closeTab", tab: number) {
+    this.#browser()[what]?.(tab);
   }
 
   browserGo(input: string) {
@@ -404,6 +419,11 @@ export class Core {
   #browser(): Browser {
     if (!this.shell.browser) throw new UserError("There's no browser here");
     return this.shell.browser;
+  }
+
+  /** An answer is being written in the chat. */
+  answering(id: string): boolean {
+    return this.#running.has(id);
   }
 
   /** Opens an artifact, or a page of the files, in a window of its own. */
@@ -545,6 +565,7 @@ export class Core {
       modelsError: this.modelsError,
       chats: this.history.chats satisfies ChatInfo[],
       running: [...this.#running.keys()],
+      browsing: [...this.#browsing],
       /** null where the agents can't run (the browser mode) */
       agents: this.shell.agents?.status() ?? null,
       /** a server lists a speech-to-text model: the composer's microphone works */
@@ -704,7 +725,9 @@ export class Core {
       if (!old || old.role !== "User" || old.auto) throw new UserError("That message is gone");
       chat.messages.splice(from);
     }
-    this.shell.browser?.turn?.();
+    // what the user had open in the new chat's browser is this chat's from now on
+    if (!id) this.shell.browser?.adopt?.(chat.id);
+    this.shell.browser?.turn?.(chat.id);
     this.#chats.set(chat.id, chat);
     // the chat shows what was typed; the model also reads when (stamp) and the files' text
     const m = withAttached(text, attached);
@@ -806,6 +829,7 @@ export class Core {
     this.stop(id);
     this.#chats.delete(id);
     this.history.delete(id);
+    this.shell.browser?.forget?.(id);
     this.#notify({ what: "state" });
   }
 
@@ -911,10 +935,15 @@ export class Core {
         for (const c of answer.toolCalls) c.state = "Waiting"; // they run one after another
         this.#notify({ what: "chat", id: chat.id });
         const shots: string[] = [];
+        const browser = this.shell.browser?.of(chat.id);
         for (const call of answer.toolCalls) {
           if (stop.signal.aborted) break; // the rest get "Stopped by the user." from mend()
           call.state = "Running";
           const shotsBefore = shots.length;
+          if (browser && call.name.startsWith("brows") && !this.#browsing.has(chat.id)) {
+            this.#browsing.add(chat.id);
+            this.#notify({ what: "state" });
+          }
           this.#notify({ what: "chat", id: chat.id });
           call.result = await runTool(call, {
             searxng: this.settings.searxng,
@@ -928,7 +957,7 @@ export class Core {
             artifacts: this.artifacts,
             pages: this.shell.pages,
             unattended: this.#unattended.has(chat.id),
-            browser: this.shell.browser,
+            browser,
             image: (shot) => shots.push(shot),
           });
           const note = repeats.note(call, shots.slice(shotsBefore));
@@ -963,6 +992,7 @@ export class Core {
     } finally {
       if (stop.signal.aborted) mend(chat);
       this.#running.delete(chat.id);
+      this.#browsing.delete(chat.id);
       this.#onAgents.delete(chat.id);
       this.#status.delete(chat.id);
       this.#keep(chat);

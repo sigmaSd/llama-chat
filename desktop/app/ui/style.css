@@ -595,6 +595,43 @@ aside {
   display: flex;
   color: var(--faint);
 }
+/* an answer is being written in it: a dot, or the globe while it browses */
+.chat-item .work-mark {
+  order: 1;
+  flex: none;
+  display: flex;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.chat-item .work-mark.browsing {
+  width: 14px;
+  height: 14px;
+  background: none;
+  color: var(--accent);
+}
+.chat-item .work-mark svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-item .work-mark {
+    animation: none;
+  }
+}
+.chat-item .delete {
+  order: 2;
+}
 .chat-item.open {
   background: var(--accent-soft);
   color: var(--accent);
@@ -696,6 +733,80 @@ aside {
 }
 #browser.resizing {
   user-select: none;
+}
+/* this chat's tabs, over the bar: they share the width, and scroll once too narrow */
+#browser-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  user-select: none;
+}
+.browser-tab {
+  flex: 0 1 180px;
+  min-width: 72px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--faint);
+  outline: none;
+}
+.browser-tab span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.browser-tab:hover {
+  background: var(--hover);
+}
+.browser-tab.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.browser-tab:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.browser-tab.loading span {
+  opacity: 0.6;
+}
+.browser-tab button {
+  flex: none;
+  display: flex;
+  padding: 3px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0;
+}
+.browser-tab:hover button,
+.browser-tab.on button {
+  opacity: 0.8;
+}
+.browser-tab button:hover {
+  background: var(--hover);
+  opacity: 1;
+}
+.browser-tab button svg {
+  width: 12px;
+  height: 12px;
+}
+#browser-tabs .icon-button {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+#browser-tabs .icon-button svg {
+  width: 14px;
+  height: 14px;
 }
 .browser-bar {
   display: flex;

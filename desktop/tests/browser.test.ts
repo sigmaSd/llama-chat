@@ -1,6 +1,14 @@
 import { scratch } from "./_env.ts";
 import { expect, test } from "vite-plus/test";
-import { address, type Browser, type BrowserPage, Numbers } from "../src/browser.ts";
+import {
+  address,
+  type BrowserPage,
+  type ChatBrowser,
+  FRESH,
+  Numbers,
+  remember,
+  remembered,
+} from "../src/browser.ts";
 import { Core } from "../src/core.ts";
 import { fakeServer } from "./_server.ts";
 import type { ToolCallRecord } from "../src/history.ts";
@@ -21,18 +29,24 @@ function fakeBrowser(pages: Record<string, BrowserPage>) {
   const did: string[] = [];
   const followed = { times: 0 };
   const at = (url: string) => pages[url] ?? { url, title: "", text: "", check: false };
-  const b: Browser = {
-    open: async (url) => (did.push(`open ${url}`), at(url)),
+  const b: ChatBrowser = {
+    open: async (url, newTab) => (did.push(`open ${url}${newTab ? " in a new tab" : ""}`), at(url)),
     click: async (n) => (did.push(`click ${n}`), at(`click ${n}`)),
     type: async (n, text, submit) => (did.push(`type ${n} ${text} ${submit}`), at(`type ${n}`)),
     screenshot: async () => (did.push("screenshot"), "data:image/jpeg;base64,AAAA"),
     show: (url) => void did.push(`show ${url ?? ""}`),
     follow: () => void followed.times++,
+    tabs: () => [
+      { id: 1, url: "https://a.example/", title: "A", active: true, loading: false },
+      { id: 3, url: "https://b.example/", title: "B", active: false, loading: false },
+    ],
+    select: async (tab) => (did.push(`select ${tab}`), at(`tab ${tab}`)),
+    close: (tab) => void did.push(`close ${tab}`),
   };
   return { b, did, followed };
 }
 
-const env = (browser: Browser, more: Partial<ToolEnv> = {}): ToolEnv => ({
+const env = (browser: ChatBrowser, more: Partial<ToolEnv> = {}): ToolEnv => ({
   searxng: "",
   confirm: async () => false,
   browser,
@@ -119,7 +133,8 @@ test("browser: through a chat, the screenshot follows the results as an image, a
   });
   try {
     const c = new Core(scratch("browser-shot"));
-    c.shell = { browser: fakeBrowser({}).b };
+    const { b } = fakeBrowser({});
+    c.shell = { browser: { of: () => b } };
     await c.init();
     await c.saveServer({ baseUrl: fake.url });
     const until = async (done: () => boolean) => {
@@ -172,12 +187,43 @@ test("browser: read_page hands a page built by scripts to the browser", async ()
   }
 });
 
-test("browser: the panel comes up beside the chat while the model browses, not for a scheduled task", async () => {
-  const { b, followed } = fakeBrowser({});
+test("browser: the panel comes up beside its chat while the model browses, a scheduled task's too", async () => {
+  const { b, did, followed } = fakeBrowser({});
   await run(call("browse", { url: "https://a.example/" }), env(b));
   expect(followed.times).toBe(1);
+  // it's that chat's own panel: only whoever opens the task's chat sees it, nothing comes up by itself
   await run(call("browse", { url: "https://a.example/" }), env(b, { unattended: true }));
-  expect(followed.times).toBe(1);
+  expect(followed.times).toBe(2);
+  expect(did.filter((d) => d.startsWith("show"))).toEqual([]);
+});
+
+test("browser: the model opens a new tab, lists them, switches and closes", async () => {
+  const { b, did } = fakeBrowser({
+    "tab 3": { url: "https://b.example/", title: "B", text: "Second", check: false, tab: 3 },
+  });
+  await run(call("browse", { url: "https://a.example/", new_tab: true }), env(b));
+  expect(await run(call("browser_tabs", { action: "list" }), env(b))).toBe(
+    "1 (active): A · https://a.example/\n3: B · https://b.example/",
+  );
+  const page = await run(call("browser_tabs", { action: "switch", tab: 3 }), env(b));
+  expect(page).toContain("Tab: 3 (browser_tabs lists the others)");
+  expect(page).toContain("Second");
+  expect(await run(call("browser_tabs", { action: "close", tab: 1 }), env(b))).toMatch(/^Closed\./);
+  expect(await run(call("browser_tabs", { action: "close", tab: 2 }), env(b))).toMatch(
+    /^Failed: there is no tab 2\. The tabs:\n1 \(active\)/,
+  );
+  expect(did).toEqual(["open https://a.example/ in a new tab", "select 3", "close 1"]);
+});
+
+test("browser: a page read stands in for itself for a few minutes, longer to read on, in its own chat only", () => {
+  const one = fakeBrowser({}).b;
+  const other = fakeBrowser({}).b;
+  const news = { url: "https://news.example/", title: "News", text: "Today", check: false };
+  remember(one, news, 1000);
+  expect(remembered(one, news.url, 0, 2000)).toBe(news);
+  expect(remembered(one, news.url, 0, 1000 + FRESH)).toBeUndefined();
+  expect(remembered(one, news.url, 12_000, 1000 + 10 * FRESH)).toBe(news);
+  expect(remembered(other, news.url, 0, 2000)).toBeUndefined();
 });
 
 test("browser: the panel's address bar opens addresses and searches the rest", () => {

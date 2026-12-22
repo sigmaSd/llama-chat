@@ -1,8 +1,9 @@
-// The model's own browser, as the Android app has it (Browser.kt): one window out of sight that runs the pages'
-// scripts, so it reads what plain fetching can't (pages built by scripts, sites behind a browser check). Its
-// links, buttons and fields get [numbers] in the text it gives, for browser_click and browser_type. The window
-// itself is the shell's (shell/electron/browser.ts); what's here has no Electron in it: the script that reads a
-// page, and the page as the model reads it.
+// The model's own browser, as the Android app has it (Browser.kt): pages out of sight whose scripts run, so it
+// reads what plain fetching can't (pages built by scripts, sites behind a browser check). Its links, buttons
+// and fields get [numbers] in the text it gives, for browser_click and browser_type. One browser for the whole
+// app (the same sign-ins everywhere), each chat with tabs of its own in it (src/tabs.ts). The pages themselves
+// are the shell's (shell/electron/browser.ts); what's here has no Electron in it: the script that reads a page,
+// and the page as the model reads it.
 
 /** A page read in the browser. `check`: a site's check for a human is still up. */
 export interface BrowserPage {
@@ -10,10 +11,24 @@ export interface BrowserPage {
   title: string;
   text: string;
   check: boolean;
+  /** Its tab, when the chat has more than one. */
+  tab?: number;
+}
+
+/** A chat's tab, as the model and the panel's strip list it. */
+export interface TabInfo {
+  id: number;
+  url: string;
+  title: string;
+  active: boolean;
+  loading: boolean;
 }
 
 /** The browser panel, as the window draws it: beside the chat, on the right. */
 export interface BrowserState {
+  /** The chat it's about ("" the new one), and its tabs. */
+  chat: string;
+  tabs: TabInfo[];
   /** The panel is open. */
   open: boolean;
   url: string;
@@ -26,23 +41,40 @@ export interface BrowserState {
 /** Where the window has room for the page, in its CSS pixels; null while something covers it (a menu, a sheet). */
 export type BrowserPlace = { x: number; y: number; width: number; height: number } | null;
 
-/** What the shell's browser does for the tools and the window (absent in tests and the browser mode). */
-export interface Browser {
-  /** Opens a page and reads it once it settles; `show` brings the window up on the user's screen. */
-  open: (url: string, show?: boolean) => Promise<BrowserPage>;
-  /** Clicks a numbered link or button, and reads what follows. */
+/** What the tools use: the browser, as one chat has it (its own tabs). */
+export interface ChatBrowser {
+  /** Opens a page in the active tab, or in a new one, and reads it once it settles. */
+  open: (url: string, newTab?: boolean) => Promise<BrowserPage>;
+  /** Clicks a numbered link or button, in whichever tab has it, and reads what follows (a tab it opened too). */
   click: (n: number) => Promise<BrowserPage>;
   /** Types into a numbered field (Enter after it with submit), and reads what follows. */
   type: (n: number, text: string, submit: boolean) => Promise<BrowserPage>;
-  /** The visible part of the page, as a JPEG data URL. */
+  /** The visible part of the active tab, as a JPEG data URL. */
   screenshot: () => Promise<string>;
-  /** The panel opened by the user (a step's card, a site's check): [url] in it when given, else the page it has. */
+  /** Opens the chat's panel (a step's card, a site's check), at [url] when given: the tab that has it, else a new one. */
   show: (url?: string) => void;
   /** The panel comes up beside the chat while the model uses the browser, unless the user just closed it. */
   follow?: () => void;
-  /** The user sent a message: the panel may come up by itself again. */
-  turn?: () => void;
-  /** For the window's panel: its state, where the page goes, and its buttons. */
+  tabs: () => TabInfo[];
+  /** Makes a tab the active one and reads it. */
+  select: (tab: number) => Promise<BrowserPage>;
+  close: (tab: number) => void;
+}
+
+/** What the shell's browser does (absent in tests and the browser mode): each chat's, and the window's panel. */
+export interface Browser {
+  of: (chat: string) => ChatBrowser;
+  /** The chat the window shows ("" the new one): the panel is that chat's. */
+  view?: (chat: string) => void;
+  /** The user sent a message in the chat: its panel may come up by itself again. */
+  turn?: (chat: string) => void;
+  /** The new chat has its id now: what was open in it is the chat's. */
+  adopt?: (chat: string) => void;
+  /** The chat was deleted: its tabs go. */
+  forget?: (chat: string) => void;
+  /** The chats with tabs (to forget those deleted meanwhile). */
+  chats?: () => string[];
+  /** For the window's panel: its state, where the page goes, and its buttons; all about the chat in view. */
   state?: () => BrowserState;
   place?: (at: BrowserPlace) => void;
   close?: () => void;
@@ -52,6 +84,9 @@ export interface Browser {
   reload?: () => void;
   /** The page the panel shows, in the user's own browser. */
   external?: () => void;
+  newTab?: () => void;
+  pickTab?: (tab: number) => void;
+  closeTab?: (tab: number) => void;
 }
 
 /** What the user typed in the panel's address bar: an address opens, anything else is searched. */
@@ -84,8 +119,8 @@ export interface Numbered {
 }
 
 /**
- * The [numbers] of every page the browser read, counted on from one page to the next, and where each link
- * goes: browser_click opens a link's number from a page it has left (the feed's posts, from a post).
+ * The [numbers] of every page a chat read, in all its tabs, counted on from one page to the next, and where each
+ * link goes: browser_click opens a link's number from a page it has left (the feed's posts, from a post).
  */
 export class Numbers {
   next = 0;
@@ -107,17 +142,35 @@ export class Numbers {
   }
 }
 
-/** Pages read in the browser, by address: read_page reads on from them rather than fetching them again. */
-const pages = new Map<string, BrowserPage>();
+/**
+ * Pages read in the browser, by address: read_page reads on from them rather than fetching them again. Each
+ * chat's apart (its browser): the [numbers] in them are the chat's own.
+ */
+const pages = new WeakMap<ChatBrowser, Map<string, { page: BrowserPage; at: number }>>();
 
-export function remember(page: BrowserPage) {
-  pages.delete(page.url);
-  pages.set(page.url, page);
-  while (pages.size > 20) pages.delete(pages.keys().next().value!);
+/** How long a page read stands for itself when it's asked for from the start: past it, it's read again. */
+export const FRESH = 3 * 60_000;
+
+export function remember(by: ChatBrowser, page: BrowserPage, now = Date.now()) {
+  const kept = pages.get(by) ?? new Map<string, { page: BrowserPage; at: number }>();
+  pages.set(by, kept);
+  kept.delete(page.url);
+  kept.set(page.url, { page, at: now });
+  while (kept.size > 20) kept.delete(kept.keys().next().value!);
 }
 
-export function remembered(url: string): BrowserPage | undefined {
-  return pages.get(url);
+/**
+ * The page at [url] as the chat's browser read it: whenever it was, for reading on from [offset] (its parts stay
+ * parts of one text), else only just now (a news site asked for again tomorrow is read again).
+ */
+export function remembered(
+  by: ChatBrowser,
+  url: string,
+  offset = 0,
+  now = Date.now(),
+): BrowserPage | undefined {
+  const kept = pages.get(by)?.get(url);
+  return kept && (offset > 0 || now - kept.at < FRESH) ? kept.page : undefined;
 }
 
 /** One part of a page for the model, ending at a line break when one is near, with how to read on. */
@@ -136,7 +189,7 @@ export function part(page: BrowserPage, offset: number): string {
         ? "\n\n[End of the page.]"
         : "";
   return (
-    `Title: ${page.title}\nAddress: ${page.url}\n(In the browser: browser_click and browser_type take the [numbers].)\n\n` +
+    `Title: ${page.title}\nAddress: ${page.url}\n${page.tab ? `Tab: ${page.tab} (browser_tabs lists the others)\n` : ""}(In the browser: browser_click and browser_type take the [numbers].)\n\n` +
     (text.slice(from, to) || "(The page shows no text.)") +
     more
   );

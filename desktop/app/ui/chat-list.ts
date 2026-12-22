@@ -20,6 +20,9 @@ export interface ChatListActions {
 const svg = (path: string) => `<svg viewBox="0 0 24 24">${path}</svg>`;
 const PIN = svg('<path d="M12 17v5M8.5 3h7l-1 6 3.5 3.5V15h-12v-2.5L9.5 9z"/>');
 const TRASH = svg('<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>');
+const GLOBE = svg(
+  '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+);
 const TYPE = "application/x-llamachat-chat";
 
 /** Where a dragged chat would land. */
@@ -31,11 +34,18 @@ interface Drop {
   after: boolean;
 }
 
+export interface Work {
+  running: string[];
+  browsing: string[];
+}
+
 export class ChatList {
   #side: HTMLElement;
   #do: ChatListActions;
   #chats: ChatInfo[] = [];
   #openId: string | null = null;
+  /** The chats an answer is being written in, and those of them that use the browser: their rows say so. */
+  #work: Work = { running: [], browsing: [] };
   /** A rename under way: the list waits for it before drawing itself again. */
   #editing: string | null = null;
   #pending = false;
@@ -113,7 +123,8 @@ export class ChatList {
     );
   }
 
-  render(chats: ChatInfo[], openId: string | null): void {
+  render(chats: ChatInfo[], openId: string | null, work: Work = this.#work): void {
+    this.#work = work;
     const changed = chats !== this.#chats;
     this.#chats = chats;
     this.#openId = openId;
@@ -178,6 +189,14 @@ export class ChatList {
     name.className = "title";
     name.textContent = c.title;
     name.dir = "auto";
+    if (this.#work.running.includes(c.id)) {
+      const browsing = this.#work.browsing.includes(c.id);
+      const what = browsing ? "Browsing" : "Working";
+      row.insertAdjacentHTML(
+        "beforeend",
+        `<span class="work-mark${browsing ? " browsing" : ""}" role="img" aria-label="${what}" title="${what}">${browsing ? GLOBE : ""}</span>`,
+      );
+    }
     const del = document.createElement("button");
     del.className = "delete";
     del.tabIndex = -1;

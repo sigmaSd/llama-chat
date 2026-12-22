@@ -63,6 +63,8 @@ interface State {
   modelsError: string | null;
   chats: { id: string; title: string; updated: number; pinned: boolean }[];
   running: string[];
+  /** Of those, the ones whose answer uses the browser. */
+  browsing: string[];
   /** The agents' gateway (src/agents.ts AgentsStatus); null in the browser mode. */
   agents: Agents | null;
   /** A server lists a speech-to-text model. */
@@ -193,6 +195,7 @@ function setOpen(id: string | null) {
   renderSide();
   renderMessages();
   if (id) void loadChat();
+  panel.view(id ?? "").catch(fail);
   $("input").focus();
 }
 
@@ -307,7 +310,7 @@ function renderModels() {
 }
 
 function renderSide() {
-  if (state) chatList.render(state.chats, openId);
+  if (state) chatList.render(state.chats, openId, { running: state.running, browsing: state.browsing });
 }
 
 const atBottom = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -419,7 +422,7 @@ function toolView(c: ToolCall): HTMLElement {
   if (c.browser && c.state !== "Running") {
     const row = el("div", "buttons");
     const view = el("button", "", "View page");
-    view.onclick = () => post("browser-show", { url: c.page ?? "" }).catch(fail);
+    view.onclick = () => post("browser-show", { chat: chat?.id ?? "", url: c.page ?? "" }).catch(fail);
     row.append(view);
     card.append(row);
   }
@@ -988,8 +991,8 @@ document.addEventListener("keydown", (e) => {
 });
 
 $("browser-button").innerHTML = icon("globe");
-const panel = browserPanel({ get, post, icon, fail });
-void panel.refresh().catch(fail);
+const panel = browserPanel({ get, post, icon, fail, chat: () => openId ?? "" });
+void panel.view(openId ?? "").catch(fail);
 
 const events = new EventSource("/api/events");
 events.onmessage = (e) => {
