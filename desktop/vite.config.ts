@@ -46,11 +46,13 @@ export default defineConfig({
   },
   pack: {
     // calc-worker: the `calculate` tool's worker thread (src/calc.ts), a file of its own;
-    // agents-host: the agents' gateway, in a utility process of its own (shell/electron/agents.ts)
+    // agents-host: the agents' gateway, in a utility process of its own (shell/electron/agents.ts);
+    // cli: the `llama-chat ask` command, on plain Node (src/cli.ts)
     entry: {
       electron: "shell/electron/main.ts",
       "calc-worker": "src/calc-worker.ts",
       "agents-host": "shell/electron/agents-host.ts",
+      cli: "app/cli.ts",
     },
     outDir: "dist/app",
     format: "esm",

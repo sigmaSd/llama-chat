@@ -38,11 +38,17 @@ export function label(call: ToolCallRecord): string {
     case "open_url":
       return `Open ${short(s("url"))}`;
     case "browse":
-      return `Browse ${short(s("url"))}`;
+      return `Browse ${short(s("url"))}${a.new_tab === true ? " in a new tab" : ""}`;
     case "browser_click":
       return `Click [${String(a.number ?? "")}]`;
     case "browser_type":
       return `Type “${s("text").slice(0, 60)}” into [${String(a.number ?? "")}]`;
+    case "browser_tabs":
+      return s("action") === "switch"
+        ? `Switch to tab ${String(a.tab ?? "")}`
+        : s("action") === "close"
+          ? `Close tab ${String(a.tab ?? "")}`
+          : "List the tabs";
     case "browser_screenshot":
       return "Look at the page";
     case "read_file":

@@ -87,7 +87,11 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     transcribe: async (b) => ({ text: await core.transcribe(Buffer.from(str(b.audio), "base64")) }),
     schedules: () => core.schedulesState(),
     artifacts: () => core.artifactsState(),
-    "browser-show": (b) => core.showBrowser(b.url ? str(b.url) : undefined),
+    "browser-show": (b) => core.showBrowser(str(b.chat), b.url ? str(b.url) : undefined),
+    "browser-view": (b) => core.browserView(str(b.chat)),
+    "browser-tab-new": () => core.browserDo("newTab"),
+    "browser-tab-pick": (b) => core.browserTab("pickTab", Number(b.tab)),
+    "browser-tab-close": (b) => core.browserTab("closeTab", Number(b.tab)),
     "browser-place": (b) => core.browserPlace(place(b.at)),
     "browser-go": (b) => core.browserGo(str(b.input)),
     "browser-close": () => core.browserDo("close"),
@@ -107,6 +111,7 @@ function actions(core: Core): Record<string, (b: Record<string, unknown>) => unk
     agents: (b) => core.setAgents(b),
     // not awaited: the download takes a while, its progress comes with the state
     "agents-install": () => void core.installAdapters().catch(() => {}),
+    "ask-skill": () => core.addAskSkill(),
     update: () => core.takeUpdate(),
   };
 }

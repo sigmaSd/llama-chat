@@ -42,6 +42,29 @@ export interface Message {
   cloud?: boolean;
 }
 
+/**
+ * What a chat made by `llama-chat ask` keeps of its request (src/ask.ts). Android ignores it, and drops it when it
+ * saves the chat: then it's a chat like the others.
+ */
+export interface Ask {
+  /** Who asked: "Claude Code". */
+  from: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
+  model: string;
+  /** The model's server (its address). */
+  server: string;
+  /** The effort asked for, or "". */
+  effort: string;
+  /** Its groups of tools. */
+  tools: string[];
+  started: number;
+  ended: number | null;
+  error: string | null;
+  result?: { answer: string; sources: { title: string; url: string }[]; toolCalls: number };
+  /** The user went on with it themself: no program reaches it any more. */
+  taken?: boolean;
+}
+
 export interface Chat {
   id: string;
   /** Android's task (Chat, Ask, Share…): every desktop chat is "Chat" so far. */
@@ -53,6 +76,8 @@ export interface Chat {
   mailed: boolean;
   /** The answer took many steps and waits for the user to let it go on (src/steps.ts). */
   paused?: boolean;
+  /** Made by another program's request. */
+  ask?: Ask;
   messages: Message[];
 }
 
@@ -62,6 +87,8 @@ export interface ChatInfo {
   updated: number;
   /** In the Pinned group, at the top of the list. */
   pinned: boolean;
+  /** Which program asked for it; absent for the user's own. */
+  from?: string;
 }
 
 export function message(role: Role, content = "", more: Partial<Message> = {}): Message {
@@ -97,6 +124,7 @@ function fromJson(j: Partial<Chat> & { id: string }): Chat {
     named: Boolean(j.named),
     mailed: Boolean(j.mailed),
     paused: Boolean(j.paused),
+    ...(j.ask && typeof j.ask === "object" ? { ask: j.ask } : {}),
     messages: (j.messages ?? []).map((m) =>
       message(m.role, m.content ?? "", { ...m, toolCalls: m.toolCalls ?? [] }),
     ),
@@ -121,6 +149,7 @@ export class History {
           title: String(c.title ?? ""),
           updated: Number(c.updated) || 0,
           pinned: c.pinned === true,
+          ...(typeof c.from === "string" ? { from: c.from } : {}),
         }))
         .sort((a, b) => Number(b.pinned) - Number(a.pinned));
     } catch {
@@ -147,6 +176,7 @@ export class History {
       title: title(chat),
       updated: Date.now(),
       pinned: at >= 0 && this.chats[at].pinned,
+      ...(chat.ask ? { from: chat.ask.from } : {}),
     };
     if (at >= 0) this.chats[at] = info;
     else this.chats.splice(this.#pinnedCount(), 0, info);

@@ -10,7 +10,7 @@ import { type ApiMessage, type Event as GatewayEvent, Gateway, GatewayError, typ
 import { cloudOf } from "./cloud.ts";
 import { budget, clearOld, contextFull, CUT_NOTE, cutResults } from "./context.ts";
 import { ALONE, LAST_NOTE, NOT_RUN, PAUSE, Repeats } from "./steps.ts";
-import { choiceFor, requestFor } from "./thinking.ts";
+import { choiceFor, choices, requestFor } from "./thinking.ts";
 import { type Chat, type ChatInfo, History, message, type Message, type ToolCallRecord } from "./history.ts";
 import {
   defaults,
@@ -34,8 +34,10 @@ import {
   message as skillMessage,
   prompt as skillsPrompt,
 } from "./skills.ts";
+import { askNote, Asks, toolsOf } from "./ask.ts";
+import { install as installAskSkill, installed as skillInstalled } from "./ask-skill.ts";
 import type { Browser, BrowserPlace } from "./browser.ts";
-import { definitions, run as runTool, TOOL_NOTE } from "./tools.ts";
+import { definitions, run as runTool, TOOL_NOTE, type ToolEnv } from "./tools.ts";
 
 /** What the shell does for the core (absent in tests and the browser mode). */
 export interface Shell {
@@ -49,6 +51,8 @@ export interface Shell {
   /** The model's browser, a window out of sight (src/browser.ts, shell/electron/browser.ts). */
   browser?: Browser;
   /** Windows for the model's pages and the user's artifacts (shell/electron/pages.ts). */
+  /** Brings the app's window up (opening it if it's closed), at this chat. */
+  front?: (chat: string) => void;
   pages?: {
     open: (target: { path: string } | { artifact: string }) => void;
     check: (path: string) => Promise<string>;
@@ -96,14 +100,19 @@ const NAMING = `You give chats short titles, like “Fajr times in Tunis” or �
 
 /**
  * The system prompt as sent: the user's own instructions on top, what the tools are for below, and the user's
- * skills at the end (null: the model doesn't get the user's files, so it isn't told of skills either).
+ * skills at the end (null: the model doesn't get the user's files, so it isn't told of skills either). [note]:
+ * what's said of the tools (another program's request has its own, src/ask.ts).
  */
-export function systemPrompt(instructions: string, skills: string | null = null): string {
+export function systemPrompt(
+  instructions: string,
+  skills: string | null = null,
+  note: string = TOOL_NOTE,
+): string {
   const own = instructions.trim();
   const flat = (s: string) => s.replace(/\n/g, " ");
   return (
     (own ? `The user's own instructions:\n${own}\n\n` : "") +
-    `${flat(SYSTEM)}\n\n${flat(TOOL_NOTE)}` +
+    `${flat(SYSTEM)}\n\n${flat(note)}` +
     (skills === null ? "" : `\n\n${flat(SKILLS_HOW)}${skills ? `\n\n${skills}` : ""}`)
   );
 }
@@ -177,7 +186,7 @@ export function mend(chat: Chat) {
     for (const c of m.toolCalls) {
       if (chat.messages.slice(i + 1, end).some((t) => t.toolCallId === c.id)) continue;
       if (c.state !== "Done" && c.state !== "Failed") c.state = "Declined";
-      c.result ||= "Stopped by the user.";
+      c.result ||= STOPPED;
       chat.messages.splice(end++, 0, message("Tool", c.result, { toolCallId: c.id }));
     }
   }
@@ -194,6 +203,18 @@ export function cleanTitle(reply: string): string | null {
     ?.slice(0, 60);
   if (!t || !/^[\p{L}\p{N}]/u.test(t) || /^(the )?(assistant|user|ai)\b/i.test(t)) return null;
   return t;
+}
+
+const STOPPED = "Stopped by the user.";
+
+/** What it gives, or null as soon as the user presses Stop. */
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  return new Promise((done, fail) => {
+    const stop = () => done(null);
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(done, fail).finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 export class Core {
@@ -213,7 +234,9 @@ export class Core {
   artifacts: Artifacts;
   /** Scheduled tasks and reminders; their clock starts with init(). */
   schedules: Schedules;
-  /** Chats a scheduled task answers, with no one there: what asks the user is declined. */
+  /** Other programs' requests (`llama-chat ask`). */
+  asks: Asks;
+  /** Chats a scheduled task or a program's request answers, with no one there: what asks the user is declined. */
   #unattended = new Set<string>();
 
   #dir: string;
@@ -224,6 +247,8 @@ export class Core {
   #deleted = new Set<string>();
   /** The chats whose answer is being written by the agents' gateway (Stop tells it). */
   #onAgents = new Set<string>();
+  /** The chats whose answer has used the browser so far (their row says so). */
+  #browsing = new Set<string>();
   /** The answers being written, by chat: their stop. */
   #running = new Map<string, AbortController>();
   /** Calls waiting for the user's OK, by "<chat>/<call id>": their answer. */
@@ -232,6 +257,8 @@ export class Core {
   #status = new Map<string, string>();
   #listeners = new Set<(c: Change) => void>();
   #pending = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The servers were asked for their models, and answered or not. */
+  #listedOnce = false;
   /** Which listing is the latest: an older one finishing late (the servers changed meanwhile) is dropped. */
   #listing = 0;
   /** The settings' writes, one after the other (the key is encrypted on the way: a later write can't overtake). */
@@ -250,6 +277,109 @@ export class Core {
       remind: (r) => this.shell.notify?.({ title: r.group || "Reminder", body: r.text, urgent: r.alarm }),
       changed: () => this.#notify({ what: "library" }),
     });
+    this.asks = new Asks({
+      settings: () => this.settings,
+      models: () => this.#allListed(),
+      usual: () => this.askModel(),
+      missing: () => this.missing(),
+      cloud: (m) => Boolean(cloudOf(m)),
+      effort: (m, effort) => {
+        const offered = choices(m).filter(Boolean);
+        if (offered.includes(effort) || (effort === "none" && offered.includes("off"))) return null;
+        return offered.length
+          ? `${m.id} takes these efforts: ${offered.join(", ")}`
+          : `${m.id} has no efforts to choose from: leave --effort out`;
+      },
+      usualEffort: (m) => {
+        const { askModel, askServer, askEffort } = this.settings;
+        // chosen for that model; it may have stopped offering it
+        return m.id === askModel && m.server === askServer && choices(m).includes(askEffort) ? askEffort : "";
+      },
+      list: () => this.history.chats,
+      load: (id) => this.#chats.get(id) ?? this.history.load(id),
+      put: (old, prompt, ask) => {
+        const chat = old ?? { id: this.#newId(), task: "Chat", name: null, mailed: false, messages: [] };
+        chat.ask = ask;
+        // the shown text is the prompt: no "/skill" here, that's the user's
+        chat.messages.push(message("User", `${stamp()}\n${prompt}`, { shown: prompt }));
+        this.#chats.set(chat.id, chat);
+        this.#keep(chat);
+        this.#notify({ what: "state" });
+        return chat;
+      },
+      answer: async (chat) => {
+        this.#unattended.add(chat.id);
+        try {
+          return await this.#answer(chat);
+        } finally {
+          this.#unattended.delete(chat.id);
+        }
+      },
+      stop: (id) => this.stop(id),
+      changed: (chat) => {
+        // deleted meanwhile: not written back
+        if (this.history.chats.some((c) => c.id === chat.id)) this.#keep(chat);
+        this.#notify({ what: "chat", id: chat.id });
+        this.#notify({ what: "state" });
+      },
+      show: (id) => this.shell.front?.(id),
+    });
+  }
+
+  /** A chat's id whose start no other has: `llama-chat ask` calls it by that (src/ask.ts shortId). */
+  #newId(): string {
+    for (;;) {
+      const id = crypto.randomUUID();
+      if (!this.history.chats.some((c) => c.id.startsWith(id.slice(0, 8)))) return id;
+    }
+  }
+
+  /**
+   * The models once they're all listed: after a start, the agents take a while to list theirs (up to 45 s here),
+   * and a name could mean another model meanwhile.
+   */
+  async #allListed(): Promise<Listed[]> {
+    const end = Date.now() + 45_000;
+    const coming = () => {
+      if (!this.#listedOnce) return true;
+      const host = this.shell.agents;
+      if (!this.settings.agents || !host) return false;
+      const { state, agents } = host.status();
+      if (state === "failed") return false;
+      if (state !== "on") return true;
+      return agents.some((a) => a.ready) && !this.models.some((m) => m.where === AGENTS_SERVER);
+    };
+    while (coming() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+    return this.models;
+  }
+
+  /** The models, all listed, and the one a program's request gets when it names none. */
+  listedModels() {
+    return this.#allListed();
+  }
+
+  askModel(): Listed | null {
+    const { askModel, askServer, model, server } = this.settings;
+    const at = (id: string, address: string) =>
+      id ? this.models.find((m) => m.id === id && m.server === address) : undefined;
+    const chat = this.models.filter((m) => m.kind !== "transcribe");
+    return at(askModel, askServer) ?? at(model, server) ?? chat.find((m) => m.ready) ?? chat[0] ?? null;
+  }
+
+  /** Why some models aren't listed: what the servers, or the agents, said. */
+  missing(): string {
+    const agents = this.settings.agents ? this.shell.agents?.status().error : null;
+    return [this.modelsError, agents].filter(Boolean).join("\n");
+  }
+
+  /** What a chat's answer waits for ("Starting the model…"), if anything. */
+  statusOf(id: string): string | null {
+    return this.#status.get(id) ?? null;
+  }
+
+  /** Something is being answered: the app stays until it's done, even with no window. */
+  get busy(): boolean {
+    return this.#running.size > 0 || this.asks.busy || this.schedules.running.size > 0;
   }
 
   async init() {
@@ -276,6 +406,10 @@ export class Core {
     void this.refreshModels();
     if (this.settings.agents) void this.#startAgents();
     this.schedules.start();
+    // chats deleted while the app was closed (moved away, say) leave their tabs behind
+    const listed = new Set(this.history.chats.map((c) => c.id));
+    for (const id of this.shell.browser?.chats?.() ?? [])
+      if (id && !listed.has(id)) this.shell.browser?.forget?.(id);
   }
 
   /**
@@ -373,9 +507,14 @@ export class Core {
     return this.artifacts.list.map((a) => ({ ...a, versions: this.artifacts.versions(a) }));
   }
 
-  /** A browser step's View page: the browser panel on the user's screen, at that step's page. */
-  showBrowser(url?: string) {
-    this.#browser().show(url);
+  /** A browser step's View page, or the top bar's button: the chat's browser panel ("" the new chat's), at [url]. */
+  showBrowser(chat: string, url?: string) {
+    this.#browser().of(chat).show(url);
+  }
+
+  /** The window shows this chat ("" the new one): the browser panel is that chat's. */
+  browserView(chat: string) {
+    this.shell.browser?.view?.(chat);
   }
 
   /** The browser panel as the window draws it; null where there's no browser (the browser mode). */
@@ -384,8 +523,12 @@ export class Core {
   }
 
   /** The browser panel's buttons and address bar, and where the window has room for its page. */
-  browserDo(what: "close" | "back" | "forward" | "reload" | "external") {
+  browserDo(what: "close" | "back" | "forward" | "reload" | "external" | "newTab") {
     this.#browser()[what]?.();
+  }
+
+  browserTab(what: "pickTab" | "closeTab", tab: number) {
+    this.#browser()[what]?.(tab);
   }
 
   browserGo(input: string) {
@@ -404,6 +547,11 @@ export class Core {
   #browser(): Browser {
     if (!this.shell.browser) throw new UserError("There's no browser here");
     return this.shell.browser;
+  }
+
+  /** An answer is being written in the chat. */
+  answering(id: string): boolean {
+    return this.#running.has(id);
   }
 
   /** Opens an artifact, or a page of the files, in a window of its own. */
@@ -545,6 +693,9 @@ export class Core {
       modelsError: this.modelsError,
       chats: this.history.chats satisfies ChatInfo[],
       running: [...this.#running.keys()],
+      browsing: [...this.#browsing],
+      /** the skill that tells other AIs of `llama-chat ask` is installed */
+      askSkill: skillInstalled(),
       /** null where the agents can't run (the browser mode) */
       agents: this.shell.agents?.status() ?? null,
       /** a server lists a speech-to-text model: the composer's microphone works */
@@ -579,7 +730,13 @@ export class Core {
     for (const k of ["model", "server", "instructions", "searxng"] as const)
       if (typeof patch[k] === "string") s[k] = (patch[k] as string).trim();
     if (patch.theme === "auto" || patch.theme === "light" || patch.theme === "dark") s.theme = patch.theme;
-    if (typeof patch.cloudFiles === "boolean") s.cloudFiles = patch.cloudFiles;
+    for (const k of ["askModel", "askServer", "askEffort"] as const)
+      if (typeof patch[k] === "string") s[k] = (patch[k] as string).trim();
+    // the effort was the other model's
+    const other = s.askModel !== this.settings.askModel || s.askServer !== this.settings.askServer;
+    if (other && typeof patch.askEffort !== "string") s.askEffort = "";
+    for (const k of ["cloudFiles", "ask", "askFiles"] as const)
+      if (typeof patch[k] === "boolean") s[k] = patch[k] as boolean;
     this.settings = s;
     this.shell.setTheme?.(s.theme);
     this.#notify({ what: "state" });
@@ -658,6 +815,7 @@ export class Core {
       return [];
     });
     this.modelsError = errors.length ? errors.join("\n") : null;
+    this.#listedOnce = true;
     this.#notify({ what: "state" });
   }
 
@@ -704,7 +862,11 @@ export class Core {
       if (!old || old.role !== "User" || old.auto) throw new UserError("That message is gone");
       chat.messages.splice(from);
     }
-    this.shell.browser?.turn?.();
+    // what the user had open in the new chat's browser is this chat's from now on
+    if (!id) this.shell.browser?.adopt?.(chat.id);
+    this.shell.browser?.turn?.(chat.id);
+    // another program's request the user goes on with is theirs now
+    this.asks.taken(chat);
     this.#chats.set(chat.id, chat);
     // the chat shows what was typed; the model also reads when (stamp) and the files' text
     const m = withAttached(text, attached);
@@ -763,6 +925,7 @@ export class Core {
     const last = chat.messages.findLastIndex((m) => m.role === "User" && !m.auto);
     if (last < 0) return;
     chat.messages.splice(last + 1);
+    if (chat.ask && !chat.ask.taken) return this.asks.again(chat);
     void this.#answer(chat);
   }
 
@@ -804,16 +967,20 @@ export class Core {
   deleteChat(id: string) {
     if (this.#running.has(id)) this.#deleted.add(id);
     this.stop(id);
+    this.asks.forget(id);
     this.#chats.delete(id);
     this.history.delete(id);
+    this.shell.browser?.forget?.(id);
     this.#notify({ what: "state" });
   }
 
   /**
    * Streams an answer; when it calls tools, runs them (a link opened once the user allows it) and streams
-   * the next answer with their results, until one calls none. As on Android (Conversation.answer).
+   * the next answer with their results, until one calls none. As on Android (Conversation.answer). Another
+   * program's request has a model and tools of its own (chat.ask). True when it was stopped.
    */
-  async #answer(chat: Chat) {
+  async #answer(chat: Chat): Promise<boolean> {
+    const ask = chat.ask && !chat.ask.taken ? chat.ask : null;
     const stop = new AbortController();
     this.#running.set(chat.id, stop);
     chat.paused = false;
@@ -825,12 +992,17 @@ export class Core {
     // the model and server stay the same for the whole answer and its title, whatever is picked meanwhile
     let picked: { model: string; server: Server } | null = null;
     try {
-      picked = await this.#model();
+      picked = ask
+        ? { model: ask.model, server: this.#serverOf(ask.model, ask.server) }
+        : await this.#model();
       const { model, server } = picked;
       const listed = this.models.find((m) => m.id === model && m.server === server.baseUrl);
       const cloud = Boolean(cloudOf(listed ?? { id: model, server: server.baseUrl }));
       // the user's files and skills: for their own computers' models, and the cloud's when they allow it
-      const own = !cloud || this.settings.cloudFiles;
+      const lets = !cloud || this.settings.cloudFiles;
+      const allow = ask ? toolsOf(ask.tools, lets) : undefined;
+      const own = allow ? allow.has("read_file") : lets;
+      const offered = definitions(lets).filter((d) => !allow || allow.has(d.function.name));
       answer.model = model;
       answer.cloud = cloud;
       if (server.name === AGENTS_SERVER && !this.settings.servers.includes(server))
@@ -840,7 +1012,11 @@ export class Core {
       this.#notify({ what: "chat", id: chat.id });
       const { thinking, effort } = requestFor(
         listed ?? { id: model },
-        choiceFor(listed ?? { id: model }, this.settings.efforts[model], this.settings.thinking),
+        choiceFor(
+          listed ?? { id: model },
+          ask?.effort || this.settings.efforts[model],
+          this.settings.thinking,
+        ),
       );
       // the model's context: as listed, else as the server said when it refused a request
       let size = listed?.context || 0;
@@ -864,6 +1040,7 @@ export class Core {
         const system = systemPrompt(
           this.settings.instructions,
           own ? (skillsPrompt(this.files) ?? "") : null,
+          ask && allow ? askNote(ask.from, allow) : undefined,
         );
         const messages = apiMessages(system, chat.messages.slice(0, -1));
         const stream = this.#gateway.stream(
@@ -874,7 +1051,7 @@ export class Core {
             thinking,
             effort,
             conversation: chat.id,
-            tools: last ? undefined : definitions(own),
+            tools: last || !offered.length ? undefined : offered,
           },
           stop.signal,
         );
@@ -911,12 +1088,18 @@ export class Core {
         for (const c of answer.toolCalls) c.state = "Waiting"; // they run one after another
         this.#notify({ what: "chat", id: chat.id });
         const shots: string[] = [];
+        // a request without the browser's tools doesn't reach it through read_page either
+        const browser = !allow || allow.has("browse") ? this.shell.browser?.of(chat.id) : undefined;
         for (const call of answer.toolCalls) {
           if (stop.signal.aborted) break; // the rest get "Stopped by the user." from mend()
           call.state = "Running";
           const shotsBefore = shots.length;
+          if (browser && call.name.startsWith("brows") && !this.#browsing.has(chat.id)) {
+            this.#browsing.add(chat.id);
+            this.#notify({ what: "state" });
+          }
           this.#notify({ what: "chat", id: chat.id });
-          call.result = await runTool(call, {
+          const env: ToolEnv = {
             searxng: this.settings.searxng,
             copy: this.shell.copy,
             openExternal: this.shell.openExternal,
@@ -924,13 +1107,20 @@ export class Core {
             confirm: (c) => this.#ask(chat, c, stop.signal),
             // a cloud model calling a file tool it wasn't given (the chat had a local model before) gets none
             files: own ? this.files : undefined,
+            allow,
             schedules: this.schedules,
             artifacts: this.artifacts,
             pages: this.shell.pages,
             unattended: this.#unattended.has(chat.id),
-            browser: this.shell.browser,
+            browser,
             image: (shot) => shots.push(shot),
-          });
+          };
+          // Stop doesn't wait for a page: a copy of the call goes on, and nobody reads it
+          if (browser && call.name.startsWith("brows")) {
+            const c = { ...call };
+            const result = await untilStopped(runTool(c, env), stop.signal);
+            Object.assign(call, result === null ? { state: "Failed", result: STOPPED } : { ...c, result });
+          } else call.result = await runTool(call, env);
           const note = repeats.note(call, shots.slice(shotsBefore));
           chat.messages.push(
             message("Tool", note ? `${call.result}\n\n${note}` : call.result, { toolCallId: call.id }),
@@ -963,15 +1153,18 @@ export class Core {
     } finally {
       if (stop.signal.aborted) mend(chat);
       this.#running.delete(chat.id);
+      this.#browsing.delete(chat.id);
       this.#onAgents.delete(chat.id);
       this.#status.delete(chat.id);
       this.#keep(chat);
       this.#notify({ what: "chat", id: chat.id });
       this.#notify({ what: "state" });
     }
-    if (picked && !chat.name && answer.content && !answer.error && !this.#deleted.has(chat.id))
+    // (a program's request keeps the start of its text as its title: another call isn't worth it)
+    if (!ask && picked && !chat.name && answer.content && !answer.error && !this.#deleted.has(chat.id))
       void this.#name(chat, answer.content, picked);
     this.#deleted.delete(chat.id);
+    return stop.signal.aborted;
   }
 
   /** Reads one answer's stream into [answer]: its text and thinking, the tools it calls, the server's numbers. */
@@ -1056,6 +1249,16 @@ export class Core {
   /** Saves the chat, unless it was deleted while its answer ran. */
   #keep(chat: Chat) {
     if (!this.#deleted.has(chat.id)) this.history.save(chat);
+  }
+
+  /** Settings → Other AIs → Add the skill: Claude Code, Codex and opencode learn of `llama-chat ask`. */
+  addAskSkill() {
+    try {
+      installAskSkill();
+    } catch (e) {
+      throw new UserError(e instanceof Error ? e.message : String(e));
+    }
+    this.#notify({ what: "state" });
   }
 
   /** Stops every answer being written (quitting). */

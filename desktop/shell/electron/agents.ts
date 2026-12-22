@@ -6,6 +6,7 @@
 import { type UtilityProcess, utilityProcess } from "electron";
 import { fileURLToPath } from "node:url";
 import type { AgentsHost, AgentsStatus } from "../../src/agents.ts";
+import { INSIDE } from "../../src/cli.ts";
 import { agentsStatus } from "./agents-status.ts";
 
 /** What the host process says: its status, a line for the journal, or the end of a request. */
@@ -50,7 +51,12 @@ export function agentsHost(dir: string): AgentsHost {
   function spawn(): UtilityProcess {
     if (child) return child;
     const file = fileURLToPath(new URL("./agents-host.mjs", import.meta.url));
-    const c = utilityProcess.fork(file, [], { serviceName: "Llama Chat agents", stdio: "pipe" });
+    const c = utilityProcess.fork(file, [], {
+      serviceName: "Llama Chat agents",
+      stdio: "pipe",
+      // an agent run here can't ask Llama Chat in turn (`llama-chat ask` refuses): it could go round forever
+      env: { ...process.env, [INSIDE]: "1" },
+    });
     c.stdout?.on("data", (b: Buffer) => console.log(`[agents] ${b.toString().trimEnd()}`));
     c.stderr?.on("data", (b: Buffer) => console.error(`[agents] ${b.toString().trimEnd()}`));
     c.on("message", (m: FromHost) => {

@@ -13,7 +13,7 @@ import { DAY_NAMES, fromArguments, localTime, type Schedules, shortTime, whenTex
 import { install } from "./skills.ts";
 import { args } from "./tool-labels.ts";
 import {
-  type Browser,
+  type ChatBrowser,
   CHECK_NOTE,
   CHECK_NOTE_UNATTENDED,
   type BrowserPage,
@@ -40,8 +40,10 @@ export interface ToolEnv {
   pages?: { open: (target: { path: string }) => void; check: (path: string) => Promise<string> };
   /** No one is there (a scheduled task): a page isn't brought up on screen. */
   unattended?: boolean;
-  /** The model's browser (src/browser.ts), a window out of sight. */
-  browser?: Browser;
+  /** The model's browser (src/browser.ts), with this chat's tabs. */
+  browser?: ChatBrowser;
+  /** The only tools this request may run, when it doesn't have them all (src/ask.ts), whatever it was offered. */
+  allow?: ReadonlySet<string>;
   /** An image for the model to see after the results (a screenshot of the browser's page). */
   image?: (dataUrl: string) => void;
 }
@@ -77,7 +79,13 @@ export const DEFINITIONS = [
   fn(
     "browse",
     "Open a page in the app's browser, which runs its scripts: for shops and sites that build pages with JavaScript, block plain reading, or need clicking through (search boxes, filters, next pages). Its links, buttons and fields come numbered, as [12]: to follow a link, click its number rather than typing an address you guess.",
-    { url: p("string", "The page's address") },
+    {
+      url: p("string", "The page's address"),
+      new_tab: p(
+        "boolean",
+        "Open it in a new tab, keeping the page you're on (to compare pages); default false",
+      ),
+    },
     ["url"],
   ),
   fn(
@@ -97,6 +105,15 @@ export const DEFINITIONS = [
     ["number", "text"],
   ),
   fn("browser_screenshot", "See the browser's page as an image (for pictures, charts, layouts).", {}, []),
+  fn(
+    "browser_tabs",
+    "This chat's browser tabs: list them, switch to one (and read it), or close one you're done with. A link may open a tab by itself.",
+    {
+      action: { type: "string", enum: ["list", "switch", "close"], description: "list, switch or close" },
+      tab: p("integer", "For switch and close: the tab's number, from list"),
+    },
+    ["action"],
+  ),
   fn(
     "calculate",
     "Run JavaScript for exact arithmetic, dates, unit conversions and the like: the value of the last expression comes back, with anything console.log printed. No web, no files.",
@@ -307,7 +324,7 @@ function needSchedules(env: ToolEnv): Schedules {
   return env.schedules;
 }
 
-function needBrowser(env: ToolEnv): Browser {
+function needBrowser(env: ToolEnv): ChatBrowser {
   if (!env.browser) throw new Error("there's no browser here");
   return env.browser;
 }
@@ -319,14 +336,23 @@ function needBrowser(env: ToolEnv): Browser {
 function browsed(call: ToolCallRecord, env: ToolEnv, page: BrowserPage): BrowserPage | null {
   call.browser = true;
   call.page = page.url;
-  // the user sees what the model does, in the panel beside the chat
-  if (!env.unattended) env.browser?.follow?.();
+  // whoever opens the chat sees what the model does, in the panel beside it (another chat's stays as it is)
+  env.browser?.follow?.();
   if (page.check) {
     if (!env.unattended) env.browser?.show();
     return null;
   }
-  remember(page);
+  if (env.browser) remember(env.browser, page);
   return page;
+}
+
+/** The chat's tabs, as the model reads them. */
+function tabList(b: ChatBrowser): string {
+  const tabs = b.tabs();
+  if (!tabs.length) return "No tab is open: browse opens a page.";
+  return tabs
+    .map((t) => `${t.id}${t.active ? " (active)" : ""}: ${t.title || "Untitled"} · ${t.url || "empty"}`)
+    .join("\n");
 }
 
 const checkNote = (env: ToolEnv) => (env.unattended ? CHECK_NOTE_UNATTENDED : CHECK_NOTE);
@@ -344,6 +370,10 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
     call.state = "Failed";
     return `There is no tool called ${call.name}.`;
   }
+  if (env.allow && !env.allow.has(call.name)) {
+    call.state = "Failed";
+    return `Failed: ${call.name} isn't one of the tools of this request.`;
+  }
   try {
     let result: string;
     switch (call.name) {
@@ -354,8 +384,8 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
       case "read_page": {
         call.state = "Running";
         const offset = typeof a.offset === "number" ? a.offset : 0;
-        // a page the browser read is read on from there
-        const known = remembered(s("url"));
+        // a page the browser read is read on from there (not for a request without the browser)
+        const known = env.browser && remembered(env.browser, s("url"), offset);
         if (known) {
           call.browser = true;
           call.page = known.url;
@@ -380,7 +410,7 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
       case "browse": {
         call.state = "Running";
         const url = checkUrl(s("url")).href;
-        const page = browsed(call, env, await needBrowser(env).open(url));
+        const page = browsed(call, env, await needBrowser(env).open(url, a.new_tab === true));
         result = page ? part(page, 0) : checkNote(env);
         break;
       }
@@ -408,6 +438,25 @@ export async function run(call: ToolCallRecord, env: ToolEnv): Promise<string> {
         result = env.image
           ? "The screenshot follows. The user sees the page with View page on this step."
           : "Taken, but it can't be shown to you here.";
+        break;
+      }
+      case "browser_tabs": {
+        call.state = "Running";
+        const b = needBrowser(env);
+        const tab = Number(a.tab);
+        if (s("action") === "switch" || s("action") === "close") {
+          if (!b.tabs().some((t) => t.id === tab))
+            throw new Error(`there is no tab ${String(a.tab ?? "")}. The tabs:\n${tabList(b)}`);
+          if (s("action") === "switch") {
+            const page = browsed(call, env, await b.select(tab));
+            result = page ? part(page, 0) : checkNote(env);
+            break;
+          }
+          b.close(tab);
+          result = `Closed. ${b.tabs().length ? `The tabs now:\n${tabList(b)}` : "No tab is open now."}`;
+          break;
+        }
+        result = tabList(b);
         break;
       }
       case "calculate":

@@ -15,7 +15,7 @@ export interface Efforts {
 }
 
 /** A choice as the menu names it. */
-const nameOf = (o: string, onOff: boolean) =>
+export const nameOf = (o: string, onOff: boolean) =>
   o === "" ? (onOff ? "On" : "Default") : o === "off" ? "Off" : effortName(o);
 
 const chevron = '<svg viewBox="0 0 24 24" class="chevron"><path d="m6 9 6 6 6-6"/></svg>';
