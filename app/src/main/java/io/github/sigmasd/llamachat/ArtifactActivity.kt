@@ -82,6 +82,10 @@ class ArtifactActivity : ComponentActivity() {
 
     /** Websites asked about since it was opened: once each, and not without end. */
     private val asked = HashSet<String>()
+
+    /** Addresses it asked to ping since it was opened, and those the user said yes to. */
+    private val pingsAsked = HashSet<String>()
+    private val pings = HashSet<String>()
     private var linkOpen = false
 
     private suspend fun want(title: String, text: String, always: Boolean = false): Boolean? {
@@ -156,6 +160,18 @@ class ArtifactActivity : ComponentActivity() {
             val always = want("Use your model?", "“${a.name}” wants to ask the model you use here. What it asks goes to your server, and counts there.", always = true) ?: return false
             modelOk = true
             if (always) Artifacts.allow(a, Outside.MODEL)
+            true
+        }
+
+        override suspend fun ping(host: String): Boolean = oneAtATime.withLock {
+            val a = Artifacts.get(id) ?: return false
+            if (host in pings || Outside.ping(host) in a.allowed) return true
+            // (a no holds until it's opened again: a graph asks every second)
+            if (host in pingsAsked || pingsAsked.size >= MAX_SITES) return false
+            pingsAsked += host
+            val always = want("Ping $host?", "“${a.name}” is from someone else, and wants to ping this address as often as it likes while it's open.", always = true) ?: return false
+            pings += host
+            if (always) Artifacts.allow(a, Outside.ping(host))
             true
         }
 

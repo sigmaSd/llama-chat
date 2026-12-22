@@ -382,6 +382,7 @@ ask:function(prompt,o){o=o||{};var l=[].concat(o.images||[],o.image!=null?[o.ima
 model:function(o){return call(function(id){n.model(id,!!(o&&o.local))}).then(function(x){return json(x,null)})},
 tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.tool(id,String(name),JSON.stringify(args||{}))})},
 notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))},
+ping:function(host,o){return call(function(id){n.ping(id,String(host),Math.ceil(+(o&&o.timeout)||2))}).then(function(x){return json(x,null)})},
 unlock:function(reason){return call(function(id){n.unlock(id,String(reason==null?'':reason))}).then(function(x){return x==='true'})},
 hidden:n.hidden(),onWake:function(f){wakeFn=f},
 wake:{daily:function(t){return wake('',t)},weekly:function(d,t){return wake(String(d),t)},status:function(){return json(n.wakeStatus(),null)}},
@@ -439,6 +440,9 @@ $SHIM_AWAY
 
             /** The user's OK for a page from someone else to ask their model. */
             suspend fun model(): Boolean
+
+            /** The user's OK for a page from someone else to ping [host]. */
+            suspend fun ping(host: String): Boolean
 
             /** A page from someone else was refused [site]: the user may allow it, and the page loads again. */
             fun blocked(site: String)
@@ -581,6 +585,34 @@ $SHIM_AWAY
                     throw e
                 } catch (e: Exception) {
                     answer(id, null, e.message ?: e.toString())
+                }
+            }
+        }
+
+        /**
+         * One ping, for a live graph: the time in ms goes to the page's Promise, or "null" when nothing answered in
+         * [wait] seconds. The `ping` tool's switches hold here too, but there's no card for each one: a page
+         * from someone else asks once for each address it isn't already allowed to contact.
+         */
+        @JavascriptInterface
+        fun ping(id: String, host: String, wait: Int) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            if (hidden) return answer(id, null, HIDDEN)
+            scope.launch {
+                try {
+                    Tools.refusal("ping", this@Bridge.host != null || Local.only())?.let { return@launch answer(id, null, it) }
+                    val to = Ping.host(host)
+                    val limits = limits()?.takeIf { !it.trusted }
+                    if (limits != null && to !in limits.sites) {
+                        val h = this@Bridge.host ?: return@launch answer(id, null, "Not while it's checked in the chat: the page is from someone else, and asks the user once it's installed")
+                        if (!h.ping(to)) return@launch answer(id, null, "The user said no.")
+                    }
+                    if ("ping" in Prefs.current.toolsLocal) keptLocal = true
+                    answer(id, Ping.run(to, 1, wait).times.firstOrNull()?.toString() ?: "null", null)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    answer(id, null, "llamachat.ping: ${e.message ?: e}")
                 }
             }
         }

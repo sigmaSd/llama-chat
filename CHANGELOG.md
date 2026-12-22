@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Ping: the model can ping a computer, a router or a site, and a page it makes can too (`llamachat.ping`), for a live
+  graph. An artifact from someone else asks once for each address. Settings → Tools turns it off.
+
 ## 0.4.14
 
 - The artifacts gallery, https://sigmasd.github.io/llama-chat-artifacts/: small apps people made with their models.

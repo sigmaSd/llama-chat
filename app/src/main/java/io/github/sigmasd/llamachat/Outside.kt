@@ -153,14 +153,14 @@ object Outside {
     val TOOLS = setOf(
         "calculate", "web_search", "read_page", "open_url", "open_app", "set_alarm", "set_timer", "add_calendar_event", "draft_message",
         "draft_email", "call", "directions", "get_location", "flashlight", "remind", "read_calendar", "read_contacts",
-        "read_notifications", "media", "do_not_disturb", "copy_text",
+        "read_notifications", "media", "do_not_disturb", "copy_text", "ping",
     )
 
     /** Of those, what needs no OK. */
     val FREE = setOf("calculate")
 
     /** Of those, what can carry something out, so there is no "don't ask again": what it says is new each time. */
-    val EACH_TIME = setOf("web_search", "read_page", "open_url", "draft_message", "draft_email", "call", "directions", "copy_text")
+    val EACH_TIME = setOf("web_search", "read_page", "open_url", "draft_message", "draft_email", "call", "directions", "copy_text", "ping")
 
     /** Of those, what gives the page something private. */
     val PRIVATE = mapOf(
@@ -170,4 +170,7 @@ object Outside {
 
     /** What [Artifacts.allow] keeps for a page that may use the user's model. */
     const val MODEL = "model"
+
+    /** What it keeps for one that may ping [host] (`llamachat.ping`): each address on its own, as its name can carry something out. */
+    fun ping(host: String) = "ping $host"
 }
