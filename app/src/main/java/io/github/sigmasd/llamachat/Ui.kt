@@ -693,6 +693,13 @@ fun ToolCard(call: ToolCall) {
                 }
             }
         }
+        if (call.name == "artifacts" && call.state == ToolCall.State.Done && call.args.optString("action") == "offer") Offers(remember(call.arguments) { Tools.offered(call.args) })
+        if (call.name == "publish_artifact" && call.state == ToolCall.State.Done) {
+            val art = remember(call.arguments) { runCatching { Artifacts.find(call.args.optString("artifact")) }.getOrNull() }
+            art?.takeIf { Publish.draft(it.id) != null }?.let { a ->
+                Row(Modifier.padding(start = 28.dp, top = 8.dp)) { Pill("Review and publish", filled = true) { Publish.reviewing = a.id } }
+            }
+        }
         call.agent?.let { AgentSteps(it, call.state == ToolCall.State.Running) }
         if (call.state == ToolCall.State.Waiting) Text("Waiting", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
@@ -912,6 +919,21 @@ fun CloudNotice(c: Conversation, modifier: Modifier = Modifier) {
                 if (c.held) Pill(if (leaving) "Send to the cloud" else "Answer", filled = !leaving) { if (leaving) c.sendToCloud() else c.answerNow() }
             }
         }
+    }
+}
+
+/** The answer took many steps and waits ([Conversation.paused]): how many, and the button that lets it go on. */
+@Composable
+fun PausedNotice(c: Conversation, modifier: Modifier = Modifier) {
+    if (c.busy || !c.paused || c.held) return
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp)).padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Paused after ${Steps.taken(c.messages)} steps. It isn't done yet.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Pill("Continue", filled = true, onClick = c::goOn)
     }
 }
 

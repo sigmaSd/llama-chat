@@ -23,9 +23,9 @@ object Rereads {
                     "read_file" -> {
                         // a part further on, or only some lines: not what's asked now
                         if (a.optString("find").isNotBlank() || a.optInt("offset") != 0) continue
-                        // a budget note may follow the text
+                        // a note may follow the text (the budget's, a repeated call's)
                         val r = results[c.id]?.content
-                        "read".takeIf { r == reading || r?.startsWith("$reading\n\n[Context:") == true }
+                        "read".takeIf { r == reading || r?.startsWith("$reading\n\n[Context:") == true || r?.startsWith("$reading\n\n${Repeats.NOTE}") == true }
                     }
                     "edit_file", "delete_file" -> null
                     else -> continue

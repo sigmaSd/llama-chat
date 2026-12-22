@@ -50,7 +50,22 @@ data class Artifact(
     val runs: List<PageRun> = emptyList(),
     /** Files in its folder its page wrote (llamachat.write), by path inside the folder: the user's data, left out when it's shared. */
     val data: Set<String> = emptySet(),
-)
+    /** It goes on when the user leaves it (music, a timer that rings); otherwise it's paused until they're back. */
+    val background: Boolean = false,
+    /** Someone else made it ([Outside]): its files are its own ([Artifacts.limits]), and it's held to [sites] unless [trusted]. */
+    val outside: Boolean = false,
+    /** The user lifted its limits. */
+    val trusted: Boolean = false,
+    /** The websites it may contact while limited. */
+    val sites: Set<String> = emptySet(),
+    /** The folder it was last saved from, when that isn't [source]. */
+    val from: String = "",
+    /** Its name in the gallery when it was installed from there ([Gallery]), and the version it had. */
+    val gallery: String = "",
+    val galleryVersion: Int = 0,
+) {
+    val limited get() = outside && !trusted
+}
 
 object Artifacts {
     private lateinit var app: Context
@@ -90,6 +105,10 @@ object Artifacts {
                     (0 until l.length()).map { k -> l.getJSONObject(k).let { r -> PageRun(r.getLong("at"), r.optLong("ms"), r.optBoolean("ok"), r.optString("text")) } }
                 } ?: emptyList(),
                 j.optJSONArray("data")?.let { l -> (0 until l.length()).map(l::getString).toSet() } ?: emptySet(),
+                j.optBoolean("background"),
+                j.optBoolean("outside"), j.optBoolean("trusted"),
+                j.optJSONArray("sites")?.let { l -> (0 until l.length()).map(l::getString).toSet() } ?: emptySet(),
+                j.optString("from"), j.optString("gallery"), j.optInt("galleryVersion"),
             )
         }
     }
@@ -100,9 +119,11 @@ object Artifacts {
             a.put(
                 JSONObject().put("id", it.id).put("name", it.name).put("icon", it.icon).put("color", it.color).put("source", it.source)
                     .put("entry", it.entry).put("version", it.version).put("latest", it.latest).put("updated", it.updated)
-                    .put("allowed", JSONArray(it.allowed.sorted())).put("fullScreen", it.fullScreen)
+                    .put("allowed", JSONArray(it.allowed.sorted())).put("fullScreen", it.fullScreen).put("background", it.background)
                     .put("runs", JSONArray(it.runs.map { r -> JSONObject().put("at", r.at).put("ms", r.ms).put("ok", r.ok).put("text", r.text) }))
-                    .put("data", JSONArray(it.data.sorted())),
+                    .put("data", JSONArray(it.data.sorted()))
+                    .put("outside", it.outside).put("trusted", it.trusted).put("sites", JSONArray(it.sites.sorted())).put("from", it.from)
+                    .put("gallery", it.gallery).put("galleryVersion", it.galleryVersion),
             )
         }
         val tmp = File(root, "index.json.tmp")
@@ -113,13 +134,54 @@ object Artifacts {
     fun get(id: String) = list.firstOrNull { it.id == id }
 
     /** The artifact saved from the folder of [page] (a save_artifact card's), if any. */
-    fun forPage(page: String): Artifact? = runCatching { sourceOf(Files.clean(page)).first }.getOrNull()?.let { s -> list.firstOrNull { it.source == s } }
+    fun forPage(page: String): Artifact? = runCatching { sourceOf(Files.clean(page)).first }.getOrNull()?.let(::savedFrom)
 
-    /** A page's folder and its path inside it; a page outside any folder is saved alone. */
+    private fun savedFrom(folder: String) = list.firstOrNull { it.source == folder } ?: list.firstOrNull { it.from == folder }
+
+    /** What its page is held to, by the artifact as it is now; null for one the user's model made. */
+    fun limits(a: Artifact): Limits? = (get(a.id) ?: a).let { if (it.outside) Limits("${Outside.DIR}/${it.id}", sites = it.sites, trusted = it.trusted) else null }
+
+    /** Whether [page] (about to be saved) came from someone else: shared here, or mostly copied from what was. Reads files. */
+    private fun outside(page: String, old: Artifact?): Boolean {
+        val (source) = sourceOf(page)
+        if (Outside.root(page) != null) return true
+        // (saved before from this copy)
+        if (old?.outside == true) return true
+        val theirs = listOf(Files.CHATS, Outside.DIR, "mail").map(Files::local).filter { it.isDirectory }.flatMap(Outside::code)
+        if (theirs.isEmpty()) return false
+        return Outside.copied(Outside.code(Files.local(source)), theirs, old?.let { Outside.code(dir(it.id, it.version)) }.orEmpty())
+    }
+
+    /** What the user is asked before [page] is saved: for one from someone else, when it's new or wants more websites. */
+    suspend fun install(page: String, name: String, update: String?): Install? {
+        val p = Files.clean(page)
+        val (source) = sourceOf(p)
+        val old = update?.takeIf { it.isNotBlank() }?.let(::find) ?: savedFrom(source)
+        return withContext(Dispatchers.IO) {
+            if (!Files.exists(p) || !outside(p, old)) return@withContext null
+            val root = Outside.root(p).orEmpty()
+            val sites = Outside.sites((Outside.code(Files.local(source)) + root.takeIf { it.isNotEmpty() }?.let(Outside::info)?.optJSONArray("sites").siteList()).joinToString("\n"))
+            // The user's model changing one they have isn't a new version from that person, unless it's a copy of one.
+            val shared = Outside.root(p) != null && !root.startsWith(Outside.DIR + "/")
+            val theirs = old == null || !old.outside || shared ||
+                Outside.copied(Outside.code(Files.local(source)), listOf(Files.CHATS, "mail").map(Files::local).filter { it.isDirectory }.flatMap(Outside::code), Outside.code(dir(old.id, old.version)))
+            val more = if (old?.outside == true) sites - old.sites else sites
+            if (!theirs && (old?.trusted == true || more.isEmpty())) null
+            else Install(name.trim().ifBlank { old?.name ?: source.substringAfterLast('/') }.take(40), old != null, theirs, if (theirs) sites else more)
+        }
+    }
+
+    private fun JSONArray?.siteList(): List<String> = this?.let { l -> (0 until minOf(l.length(), 100)).map { "https://${l.optString(it)} " } }.orEmpty()
+
+    /** A page's folder and its path inside it; a page outside any folder is saved alone, as is one shared here without a folder of its own. */
     private fun sourceOf(page: String): Pair<String, String> =
-        if ('/' in page) page.substringBeforeLast('/') to page.substringAfterLast('/') else page to page
+        if (Outside.root(page) == "") page to page.substringAfterLast('/')
+        else if ('/' in page) page.substringBeforeLast('/') to page.substringAfterLast('/') else page to page
 
     private fun dir(id: String, version: Int) = File(root, "$id/$version")
+
+    /** The files of the version in use. */
+    fun folder(a: Artifact): File = dir(a.id, a.version)
 
     fun versions(a: Artifact): List<Int> =
         File(root, a.id).listFiles()?.mapNotNull { it.name.toIntOrNull() }?.sortedDescending().orEmpty()
@@ -140,23 +202,41 @@ object Artifacts {
      * Saves [page]'s folder as it is now: a new artifact, or the next version of the one saved from that
      * folder, or with [update] (its name or id) the next version of that one, from wherever the page is (one
      * shared into a chat, say). Returns it, and whether it's new. The copying is done off the main thread, the list on it.
+     * One from someone else goes to a folder of its own under [Outside.DIR], and is limited to the websites of
+     * [install], which the user said yes to.
      */
-    suspend fun save(page: String, name: String, icon: String, color: String?, update: String? = null): Pair<Artifact, Boolean> = withContext(Dispatchers.Main) {
+    suspend fun save(page: String, name: String, icon: String, color: String?, update: String? = null, install: Install? = null, example: Boolean = false): Pair<Artifact, Boolean> = withContext(Dispatchers.Main) {
         val p = Files.clean(page)
         if (!p.endsWith(".html", true) && !p.endsWith(".htm", true)) throw IllegalStateException("give the HTML page that opens first, like tasbih/index.html")
         if (!Files.exists(p)) throw IllegalStateException("there is no file “$p”: write it first")
+        if (Publish.of(p) != null) throw IllegalStateException("that's the clean copy for the gallery: publish_artifact is next")
         val (pageSource, entry) = sourceOf(p)
         val from = Files.local(pageSource)
-        val old = update?.takeIf { it.isNotBlank() }?.let(::find) ?: list.firstOrNull { it.source == pageSource }
+        val old = update?.takeIf { it.isNotBlank() }?.let(::find) ?: savedFrom(pageSource)
+        val outside = !example && withContext(Dispatchers.IO) { outside(p, old) }
         // An update keeps the folder where its changes are made, and gets the new files there too (data its page
         // wrote there stays), so a later change starts from this version. A lone page can't hold a folder: it moves.
-        val source = if (old != null && old.source != pageSource && old.source != old.entry) old.source else pageSource
         val id = old?.id ?: java.util.UUID.randomUUID().toString().replace("-", "").take(10)
+        val source = when {
+            outside && old?.outside != true -> {
+                // The folder its page knows: the zip says which, or it's that of the user's version, or of the copy.
+                val folder = Outside.root(p).orEmpty().let { r -> if (r.isEmpty()) "" else Outside.folder(Outside.info(r)) }
+                    .ifEmpty { old?.source?.takeIf { it != old.entry && Outside.root(it) == null }.orEmpty() }
+                    .ifEmpty { pageSource.takeIf { it != entry && Outside.root(it) == null && Outside.root(p) == null }.orEmpty() }
+                listOf(Outside.DIR, id, folder).filter { it.isNotEmpty() }.joinToString("/")
+            }
+            old != null && old.source != pageSource && old.source != old.entry -> old.source
+            else -> pageSource
+        }
         val version = (old?.latest ?: 0) + 1
         withContext(Dispatchers.IO) {
             copy(from, pageSource, id, version)
             if (source != pageSource) {
                 val to = Files.local(source)
+                // The user's own artifact, updated by someone else's version: what its page kept goes along.
+                if (outside && old != null && !old.outside && old.source != old.entry) {
+                    old.data.forEach { d -> File(Files.local(old.source), d).takeIf { it.isFile }?.copyTo(File(to, d), overwrite = true) }
+                }
                 if (from.isDirectory) from.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { it.copyTo(File(to, it.relativeTo(from).path), overwrite = true) }
                 else from.copyTo(File(to, from.name), overwrite = true)
             }
@@ -167,10 +247,17 @@ object Artifacts {
             icon.trim().ifBlank { old?.icon ?: "" }.take(16),
             parseColor(color) ?: old?.color ?: palette(id),
             source, entry, version, version, System.currentTimeMillis(),
-            old?.allowed ?: emptySet(), // like an app's permissions after an update
+            if (outside && old?.outside != true) emptySet() else old?.allowed ?: emptySet(), // like an app's permissions after an update
             old?.fullScreen ?: false,
             old?.runs ?: emptyList(),
             old?.data ?: emptySet(),
+            old?.background ?: false,
+            outside,
+            // Lifted limits hold for the user's own changes to it, not for the next version someone sends.
+            old?.trusted == true && install?.fresh != true,
+            if (outside) old?.takeIf { it.outside }?.sites.orEmpty() + install?.sites.orEmpty() else emptySet(),
+            if (source != pageSource) pageSource else old?.from.orEmpty(),
+            old?.gallery.orEmpty(), old?.galleryVersion ?: 0,
         )
         list.removeAll { it.id == id }
         list.add(0, a)
@@ -209,7 +296,7 @@ object Artifacts {
             val page = app.assets.open(EXAMPLE).use { it.readBytes().decodeToString() }
             Files.write(EXAMPLE, page)
         }
-        return save(EXAMPLE, "Flashcards", "🃏", "#6A1B9A").first
+        return save(EXAMPLE, "Flashcards", "🃏", "#6A1B9A", example = true).first
     }
 
     /** Switches to another kept version (back to an earlier one, or forward again). */
@@ -231,6 +318,33 @@ object Artifacts {
     fun setFullScreen(a: Artifact, on: Boolean) {
         val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
         list[i] = list[i].copy(fullScreen = on)
+        store()
+    }
+
+    /** Lifts the limits of one from someone else, or puts them back (it then asks for everything again). */
+    fun trust(a: Artifact, on: Boolean) {
+        val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
+        list[i] = list[i].copy(trusted = on, allowed = if (on) list[i].allowed else emptySet())
+        store()
+    }
+
+    /** It came from the gallery, as [slug]'s [version]. */
+    fun fromGallery(a: Artifact, slug: String, version: Int) {
+        val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
+        list[i] = list[i].copy(gallery = slug, galleryVersion = version)
+        store()
+    }
+
+    /** Its page may contact [site] while limited ([allow] false: no more). */
+    fun allowSite(a: Artifact, site: String, allow: Boolean = true) {
+        val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
+        list[i] = list[i].copy(sites = if (allow) list[i].sites + site else list[i].sites - site)
+        store()
+    }
+
+    fun setBackground(a: Artifact, on: Boolean) {
+        val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
+        list[i] = list[i].copy(background = on)
         store()
     }
 
@@ -270,6 +384,9 @@ object Artifacts {
             File(dir, rel).takeIf { it.isFile && it.canonicalPath.startsWith(dir.canonicalPath + File.separator) }?.let { rel to it }
         }
         val info = JSONObject().put("name", a.name).put("icon", a.icon).put("color", "#%06x".format(a.color and 0xffffff)).put("page", a.entry)
+            // Where it's installed: the folder its page keeps its files in, and the websites to ask about.
+            .put("folder", if (a.source == a.entry) "" else Outside.plain(a.source.removePrefix("${Outside.DIR}/${a.id}").trimStart('/')))
+            .put("sites", JSONArray((a.sites + Outside.sites(Outside.code(dir).joinToString("\n"))).sorted()))
         out.outputStream().use { writeArtifactZip(it, top, chosen, info) }
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", out)
         val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
@@ -309,6 +426,7 @@ object Artifacts {
     /** Deletes it, its versions and what it kept in its own storage; its folder in the files stays. */
     fun delete(a: Artifact) {
         Schedules.forgetPage(a.id)
+        Publish.forget(a.id)
         File(root, a.id).deleteRecursively()
         list.removeAll { it.id == a.id }
         store()
@@ -320,8 +438,19 @@ object Artifacts {
 
     fun url(a: Artifact) = "https://${host(a)}/" + a.entry.split('/').joinToString("/") { Uri.encode(it) }
 
+    /**
+     * What its WebView gets for [url]: its own files and the storage's (only its folder's, for one from someone
+     * else), or null to let the request out to the web.
+     */
+    fun answer(a: Artifact, url: Uri): WebResourceResponse? {
+        serve(a, url)?.let { return it }
+        val l = limits(a)
+        if (url.host == Files.HOST) return Files.serve(url.toString(), l)
+        return if (l == null || l.lets(url.toString())) null else Files.refused()
+    }
+
     /** The artifact's answer for an address of its host (null for any other address). */
-    fun serve(a: Artifact, url: Uri): WebResourceResponse? {
+    private fun serve(a: Artifact, url: Uri): WebResourceResponse? {
         if (url.host != host(a)) return null
         val base = dir(a.id, a.version)
         val path = url.path.orEmpty().trimStart('/').ifEmpty { a.entry }
@@ -329,7 +458,7 @@ object Artifacts {
         if (!f.canonicalPath.startsWith(base.canonicalPath + File.separator) || !f.isFile) {
             return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, "Not found".byteInputStream())
         }
-        return Files.response(f, Files.mime(f))
+        return Files.response(f, Files.mime(f), limits(a))
     }
 
     /** Opens it full screen, as a task of its own (the same one the home-screen icon opens). */
@@ -346,6 +475,10 @@ object Artifacts {
             .setIcon(Icon.createWithAdaptiveBitmap(icon(a, 432, adaptive = true)))
             .setIntent(intent(context, a))
             .build()
+
+    /** Whether it has an icon on the home screen. */
+    fun pinned(context: Context, a: Artifact) =
+        runCatching { context.getSystemService(ShortcutManager::class.java).pinnedShortcuts.any { it.id == shortcutId(a) } }.getOrDefault(false)
 
     /**
      * Asks the launcher to put its icon on the home screen (Android, and on some phones its maker, ask the
@@ -419,6 +552,9 @@ object Artifacts {
         c.drawText(glyph, size / 2f, y, p)
         return b
     }
+
+    /** One that isn't installed yet, for its icon. */
+    fun preview(name: String, icon: String, color: String) = Artifact("", name, icon, parseColor(color) ?: palette(name), "", "", 0, 0, 0)
 
     private fun parseColor(s: String?): Int? =
         s?.trim()?.takeIf { Regex("^#?[0-9a-fA-F]{6}$").matches(it) }?.let { 0xFF000000.toInt() or it.removePrefix("#").toInt(16) }

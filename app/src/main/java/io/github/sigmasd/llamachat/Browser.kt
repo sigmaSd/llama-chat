@@ -97,6 +97,7 @@ object Browser {
         addJavascriptInterface(Files.Bridge({ Files.Bridge.onPage }).also { it.web = this }, "llamachatNative")
         webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (leaving != null) return
                 Files.Bridge.onPage = Files.pathOf(url) != null
                 if (url.startsWith("http")) this@Browser.url = url
             }
@@ -104,12 +105,33 @@ object Browser {
             // The model's files, at their own address.
             // (A page's scripts may run before onPageStarted gets here: the bridge is opened as the page is served.)
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
-                val ours = request.url.host == Files.HOST
-                if (request.isForMainFrame) Files.Bridge.onPage = ours
-                return if (ours) Files.serve(request.url.toString()) else null
+                val ours = request.url.host in Files.HOSTS
+                val held = Files.Bridge.limits
+                val path = Files.pathOf(request.url.toString())
+                if (request.isForMainFrame) {
+                    // From a page of someone else's, only on to its own: the rest goes through load, once it's gone.
+                    if (held != null && (path == null || !held.serves(path))) return Files.refused()
+                    if (held == null && path != null) Files.Bridge.limits = Outside.limits(path)
+                    Files.Bridge.onPage = ours
+                }
+                val limits = Files.Bridge.limits
+                if (ours) return Files.serve(request.url.toString(), limits)
+                return if (limits == null || limits.lets(request.url.toString())) null else Files.refused()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                leaving?.let { next ->
+                    if (url != BLANK) return
+                    leaving = null
+                    Files.Bridge.limits = null
+                    forget = true
+                    view.loadUrl(next)
+                    return
+                }
+                if (forget && url != BLANK) {
+                    forget = false
+                    view.clearHistory() // back would load the page it was refused to leave from
+                }
                 Files.Bridge.onPage = Files.pathOf(url) != null
                 loads++
                 if (!url.startsWith("http")) return // the start page
@@ -118,8 +140,18 @@ object Browser {
             }
 
             // Links that leave the web (intent:, mailto:, market:) stay unopened.
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                request.url.scheme !in setOf("http", "https")
+            // A page from someone else opens only its own: an address can carry out what it read.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val held = Files.Bridge.limits
+                if (held == null) {
+                    // The gallery's Install button, for a user looking at it here.
+                    if (shown) Gallery.slug(request.url)?.let { shown = false; Gallery.open(it) }
+                    return request.url.scheme !in setOf("http", "https")
+                }
+                if (Files.pathOf(request.url.toString())?.let(held::serves) == true) return false
+                note("It tried to open ${request.url.toString().take(120)}, refused here: " + if (held.demo) "links stay shut in the clean copy" else "it's from someone else (as an artifact, it asks the user)")
+                return true
+            }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                 if (!request.isForMainFrame) error("Couldn't load ${where(request.url.toString())} (${response.statusCode} ${response.reasonPhrase.orEmpty()})".trim())
@@ -152,6 +184,27 @@ object Browser {
         }
         web = this
         offscreen()
+    }
+
+    private const val BLANK = "about:blank"
+
+    /** Where the browser goes once a page from someone else is gone (it's on its way to [BLANK]). */
+    private var leaving: String? = null
+    private var forget = false
+
+    /**
+     * Opens [url]. From a page of someone else's, by way of a blank one: its scripts run until the next page is
+     * there, and must not find the limits lifted ([Files.Bridge.limits]) while they do.
+     */
+    private fun load(url: String) {
+        val v = view()
+        val held = Files.Bridge.limits
+        if (held == null || Files.pathOf(url)?.let(held::serves) == true) {
+            leaving = null
+            return v.loadUrl(url)
+        }
+        leaving = url
+        v.loadUrl(BLANK)
     }
 
     /** Lays the page out as a phone screen while nothing shows it, so scripts and layout run as usual. */
@@ -203,13 +256,13 @@ object Browser {
             !t.contains(' ') && Regex("^[^/]+\\.[a-z]{2,}(:\\d+)?(/.*)?$", RegexOption.IGNORE_CASE).matches(t) -> "https://$t"
             else -> "https://duckduckgo.com/?q=" + java.net.URLEncoder.encode(t, "UTF-8")
         }
-        url.also { this.url = it }.let { view().loadUrl(it) }
+        url.also { this.url = it }.let(::load)
     }
 
     /** Shows the user a page: an address, or one of the model's files by its path. */
     fun show(page: String) {
         val u = if (Regex("^[a-z]+:", RegexOption.IGNORE_CASE).containsMatchIn(page)) page else Files.url(page)
-        if (web?.url != u) view().loadUrl(u)
+        if (web?.url != u) load(u)
         url = u
         shown = true
     }
@@ -233,15 +286,24 @@ object Browser {
     }
 
     /** Goes back a page, if there is one. */
-    fun back(): Boolean = web?.takeIf { it.canGoBack() }?.let { it.goBack(); true } ?: false
+    fun back(): Boolean {
+        val v = web?.takeIf { it.canGoBack() } ?: return false
+        val held = Files.Bridge.limits
+        if (held != null) {
+            val before = v.copyBackForwardList().let { it.getItemAtIndex(it.currentIndex - 1)?.url } ?: return false
+            if (Files.pathOf(before)?.let(held::serves) != true) return false
+        }
+        v.goBack()
+        return true
+    }
 
     /** Opens a page and reads it once it settles. */
     suspend fun open(url: String, show: Boolean = false): Page = withContext(Dispatchers.Main) { work {
-        val v = view()
+        view()
         val before = loads
         errors.clear()
         notes.clear()
-        v.loadUrl(url)
+        load(url)
         // Shown as it loads, with its address in the bar (an empty bar would take the keyboard).
         if (show) {
             this@Browser.url = url
@@ -260,7 +322,7 @@ object Browser {
             // a link from a page left behind: opened from where it goes
             val to = elements[n]?.href?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
                 ?: throw IllegalStateException("there is no [$n] on the page any more: read it again")
-            v.loadUrl(to)
+            load(to)
             settle(before)
         } else settle(before, navigation = false)
         read()

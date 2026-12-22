@@ -53,13 +53,15 @@ import java.util.Locale
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
+fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit, publish: (Artifact) -> Unit) {
     val context = LocalContext.current
     val pin = rememberPin()
     var deleting by remember { mutableStateOf<Artifact?>(null) }
     var allowedOf by remember { mutableStateOf<String?>(null) }
     var runsOf by remember { mutableStateOf<String?>(null) }
     var sharing by remember { mutableStateOf<String?>(null) }
+    var publishing by remember { mutableStateOf<Artifact?>(null) }
+    var limitsOf by remember { mutableStateOf<String?>(null) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -78,6 +80,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                     color = MaterialTheme.colorScheme.outline,
                 )
             }
+            Row { Pill("Browse the gallery") { Browser.show(Gallery.SITE) } }
             if (!Artifacts.hasExample) Example()
             val date = remember { SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()) }
             Artifacts.list.forEach { a ->
@@ -95,6 +98,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                         Text(a.name, style = MaterialTheme.typography.titleMedium)
                         Text(
                             "Version ${a.version}" + (if (a.version < a.latest) " of ${a.latest}" else "") + " · ${date.format(Date(a.updated))}" +
+                                (if (a.outside) " · from someone else" else "") +
                                 (Schedules.wakeOf(a.id)?.takeIf { it.enabled }?.let { " · wakes " + wakeText(it.days, it.hour, it.minute) } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline,
@@ -109,11 +113,42 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                             })
                             DropdownMenuItem(text = { Text("Change with Llama Chat") }, onClick = { menu = false; change(a) })
                             DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; sharing = a.id })
+                            if (!a.outside) DropdownMenuItem(text = { Text("Publish in the gallery") }, onClick = { menu = false; publishing = a })
+                            if (a.gallery.isNotEmpty()) DropdownMenuItem(text = { Text("Update from the gallery") }, onClick = { menu = false; Gallery.open(a.gallery) })
                             DropdownMenuItem(
                                 text = { Text("Full screen") },
                                 trailingIcon = { Checkbox(checked = a.fullScreen, onCheckedChange = null) },
                                 onClick = { menu = false; Artifacts.setFullScreen(a, !a.fullScreen) },
                             )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Keep running in the background")
+                                        Text(
+                                            if (a.background) "Goes on when you leave it" else "Paused when you leave it",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
+                                },
+                                trailingIcon = { Checkbox(checked = a.background, onCheckedChange = null) },
+                                onClick = { menu = false; Artifacts.setBackground(a, !a.background) },
+                            )
+                            if (a.outside) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text("Limits")
+                                            Text(
+                                                if (a.trusted) "Lifted" else "It's from someone else",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.outline,
+                                            )
+                                        }
+                                    },
+                                    onClick = { menu = false; limitsOf = a.id },
+                                )
+                            }
                             if (a.allowed.isNotEmpty()) {
                                 DropdownMenuItem(text = { Text("Allowed without asking") }, onClick = { menu = false; allowedOf = a.id })
                             }
@@ -153,6 +188,21 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
     }
     runsOf?.let(Artifacts::get)?.let { a -> Runs(a) { runsOf = null } }
     sharing?.let(Artifacts::get)?.let { a -> Share(a) { sharing = null } }
+    publishing?.let { a ->
+        AlertDialog(
+            onDismissRequest = { publishing = null },
+            title = { Text("Publish “${a.name}”?") },
+            text = {
+                Text(
+                    "Your model gets it ready in a clean copy, without your data: it writes the description and takes screenshots with made-up data.\n\n" +
+                        "Then you go over it. Nothing is public until you send it on GitHub, where you need an account.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { publishing = null; publish(a) }) { Text("Get it ready") } },
+            dismissButton = { TextButton(onClick = { publishing = null }) { Text("Cancel") } },
+        )
+    }
+    limitsOf?.let(Artifacts::get)?.let { a -> Limits(a) { limitsOf = null } }
     allowedOf?.let(Artifacts::get)?.let { a ->
         AlertDialog(
             onDismissRequest = { allowedOf = null },
@@ -162,7 +212,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit) {
                     if (a.allowed.isEmpty()) Text("Nothing: it asks each time.")
                     a.allowed.sorted().forEach { tool ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(Tools.title(tool), Modifier.weight(1f))
+                            Text(if (tool == Outside.MODEL) "Use your model" else Tools.title(tool), Modifier.weight(1f))
                             TextButton(onClick = { Artifacts.allow(a, tool, false) }) { Text("Ask again") }
                         }
                     }
@@ -229,6 +279,52 @@ private fun Share(a: Artifact, close: () -> Unit) {
             ) { Text("Share") }
         },
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
+}
+
+/** What an artifact from someone else is held to, the websites it may contact, and lifting it all. */
+@Composable
+private fun Limits(a: Artifact, close: () -> Unit) {
+    var lifting by remember(a.id) { mutableStateOf(false) }
+    if (lifting) {
+        AlertDialog(
+            onDismissRequest = { lifting = false },
+            title = { Text("Lift the limits of “${a.name}”?") },
+            text = {
+                Text(
+                    "It's then treated like one your model made: it can read and change all your files here, contact any website, " +
+                        "and use your model and some tools without asking.\n\nOnly do this if you trust who made it.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { Artifacts.trust(a, true); close() }) { Text("Lift limits") } },
+            dismissButton = { TextButton(onClick = { lifting = false }) { Text("Cancel") } },
+        )
+        return
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("“${a.name}” is from someone else") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (a.trusted) {
+                    Text("You lifted its limits: it's treated like one your model made.")
+                } else {
+                    Text("It sees only its own files, and asks before it uses your model, calendar, contacts, location, notifications or other tools.")
+                    Text(if (a.sites.isEmpty()) "It can't contact any website." else "It can contact:", Modifier.padding(top = 12.dp))
+                    a.sites.sorted().forEach { site ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(site, Modifier.weight(1f))
+                            TextButton(onClick = { Artifacts.allowSite(a, site, false) }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Close") } },
+        dismissButton = {
+            if (a.trusted) TextButton(onClick = { Artifacts.trust(a, false) }) { Text("Put limits back") }
+            else TextButton(onClick = { lifting = true }) { Text("Lift limits") }
+        },
     )
 }
 

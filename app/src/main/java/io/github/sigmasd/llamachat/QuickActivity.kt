@@ -340,7 +340,7 @@ class QuickActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         vm.start(this, intent)
-        setContent { AppTheme { Sheet(vm, this); BrowserView() } }
+        setContent { AppTheme { Sheet(vm, this); BrowserView(); PublishView(); InstallView() } }
     }
 
     override fun onResume() {
@@ -470,6 +470,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     attach.images += taken.flatMap { it.images }
                 }
                 CloudNotice(c)
+                PausedNotice(c)
                 QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(bottom = 6.dp))
                 Composer(
                     text = text,

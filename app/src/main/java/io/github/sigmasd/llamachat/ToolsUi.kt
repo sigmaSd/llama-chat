@@ -78,7 +78,8 @@ object ToolList {
         ),
         "Artifacts, skills and agents" to listOf(
             "save_artifact" to "Keep a page it made as an artifact",
-            "artifacts" to "List your artifacts, and open one to change it",
+            "artifacts" to "List your artifacts, change or publish one, and look in the gallery",
+            "publish_artifact" to "Get an artifact ready for the gallery (you publish it)",
             "install_skill" to "Add a skill (you confirm)",
             "agent" to "Hand a task to an agent",
             "new_chat" to "Go on in a new chat",

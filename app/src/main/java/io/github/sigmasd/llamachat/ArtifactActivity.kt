@@ -28,8 +28,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
@@ -69,6 +72,28 @@ class ArtifactActivity : ComponentActivity() {
     private var asking by mutableStateOf<Asking?>(null)
     /** The page asked for these ([MICROPHONE], [CAMERA]): the answer is no (null), once (false), or always (true). */
     private var askingFor by mutableStateOf<Pair<List<String>, CompletableDeferred<Boolean?>>?>(null)
+    /** A page from someone else wants something ([title] and why), with an "Allow"; [always] offers not to ask again. */
+    private class Wanting(val title: String, val text: String, val always: Boolean, val answer: CompletableDeferred<Boolean?>)
+
+    private var wanting by mutableStateOf<Wanting?>(null)
+
+    /** Said yes to its model since it was opened. */
+    private var modelOk = false
+
+    /** Websites asked about since it was opened: once each, and not without end. */
+    private val asked = HashSet<String>()
+    private var linkOpen = false
+
+    private suspend fun want(title: String, text: String, always: Boolean = false): Boolean? {
+        val d = CompletableDeferred<Boolean?>()
+        wanting = Wanting(title, text, always, d)
+        return try {
+            d.await()
+        } finally {
+            wanting = null
+        }
+    }
+
     /** The page asked to wake on a schedule: when (as said), and the answer. */
     private var askingWake by mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null)
     private val oneAtATime = Mutex()
@@ -89,7 +114,7 @@ class ArtifactActivity : ComponentActivity() {
         override suspend fun ask(call: ToolCall): Context? = oneAtATime.withLock {
             val a = Artifacts.get(id) ?: return null
             val p = Tools.permission(call)
-            if (call.name !in a.allowed || p != null) {
+            if (call.name !in a.allowed || p != null || (a.limited && call.name in Outside.EACH_TIME)) {
                 val d = CompletableDeferred<Boolean?>()
                 asking = Asking(call, d)
                 val always = try {
@@ -125,10 +150,61 @@ class ArtifactActivity : ComponentActivity() {
             true
         }
 
+        override suspend fun model(): Boolean = oneAtATime.withLock {
+            val a = Artifacts.get(id) ?: return false
+            if (modelOk || Outside.MODEL in a.allowed) return true
+            val always = want("Use your model?", "“${a.name}” wants to ask the model you use here. What it asks goes to your server, and counts there.", always = true) ?: return false
+            modelOk = true
+            if (always) Artifacts.allow(a, Outside.MODEL)
+            true
+        }
+
+        override fun blocked(site: String) {
+            if (site in asked || asked.size >= MAX_SITES) return
+            asked += site
+            scope.launch {
+                oneAtATime.withLock {
+                    val a = Artifacts.get(id)?.takeIf { it.limited && site !in it.sites } ?: return@launch
+                    want("Contact $site?", "“${a.name}” is from someone else, and wants to reach this website. It could send there anything it knows or you type in it.\n\nThe page loads again if you allow it.") ?: return@launch
+                    Artifacts.allowSite(a, site)
+                }
+                network()
+                web?.reload()
+            }
+        }
+
         override fun notify(title: String, text: String) {
             val a = Artifacts.get(id) ?: return
             if (Schedules.canNotify() || Build.VERSION.SDK_INT < 33) return Artifacts.notify(a, title, text)
             scope.launch { if (oneAtATime.withLock { permitted(android.Manifest.permission.POST_NOTIFICATIONS) }) Artifacts.notify(a, title, text) }
+        }
+    }
+
+    /** One from someone else that may contact nobody has no network at all. */
+    private fun network() {
+        web?.settings?.blockNetworkLoads = Artifacts.get(id)?.let { it.limited && it.sites.isEmpty() } == true
+    }
+
+    /** A link of a page from someone else: its address can carry something out, so the user sees it whole first. */
+    private fun openLink(url: Uri) {
+        if (linkOpen) return
+        linkOpen = true
+        scope.launch {
+            try {
+                val u = url.toString()
+                val shown = if (u.length > 400) u.take(400) + "… (${u.length} characters)" else u
+                oneAtATime.withLock { want("Open this link?", shown) } ?: return@launch
+                open(url)
+            } finally {
+                linkOpen = false
+            }
+        }
+    }
+
+    private fun open(url: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
         }
     }
 
@@ -226,7 +302,7 @@ class ArtifactActivity : ComponentActivity() {
         w.addJavascriptInterface(bridge!!, "llamachatNative")
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                Artifacts.serve(a, request.url) ?: if (request.url.host == Files.HOST) Files.serve(request.url.toString()) else null
+                Artifacts.answer(a, request.url)
 
             // Its own pages open here; links to the web open in the phone's browser.
             override fun onPageFinished(view: WebView, url: String) {
@@ -239,10 +315,7 @@ class ArtifactActivity : ComponentActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.url.host == Artifacts.host(a)) return false
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (_: ActivityNotFoundException) {
-                }
+                if (Artifacts.get(a.id)?.limited == true) openLink(request.url) else open(request.url)
                 return true
             }
         }
@@ -264,8 +337,9 @@ class ArtifactActivity : ComponentActivity() {
         }
         frame.addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
-        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask(); AskFor(); AskWake() } } })
+        frame.addView(ComposeView(this).apply { setContent { AppTheme { Ask(); AskFor(); AskWake(); Want() } } })
         web = w
+        network()
         if (savedInstanceState == null || w.restoreState(savedInstanceState) == null) w.loadUrl(Artifacts.url(a))
         onBackPressedDispatcher.addCallback(this) {
             if (w.canGoBack()) w.goBack() else finish()
@@ -277,20 +351,58 @@ class ArtifactActivity : ComponentActivity() {
     private fun Ask() {
         val q = asking ?: return
         var always by remember(q) { mutableStateOf(false) }
+        val a = Artifacts.get(id)
+        val limited = a?.limited == true
+        val private = Outside.PRIVATE[q.call.name]?.takeIf { limited }
         AlertDialog(
             onDismissRequest = { q.answer.complete(null) },
             title = { Text(Artifacts.get(id)?.name.orEmpty()) },
             text = {
                 Column {
-                    Text(Tools.describe(q.call))
-                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(always, { always = it })
-                        Text("Don't ask again for “${Tools.title(q.call.name)}” in this page")
+                    Text(private ?: Tools.describe(q.call))
+                    // (the line above shortens an address)
+                    q.call.args.optString("url").takeIf { limited && it.isNotBlank() && it.substringAfter("://") !in Tools.describe(q.call) }?.let { Text(if (it.length > 400) it.take(400) + "… (${it.length} characters)" else it, Modifier.padding(top = 8.dp)) }
+                    if (limited) {
+                        val sites = a.sites.sorted().joinToString(", ")
+                        Text(
+                            "It's from someone else." + (if (private == null) "" else if (sites.isEmpty()) " It can't contact any website." else " It could send this to: $sites"),
+                            Modifier.padding(top = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (!limited || q.call.name !in Outside.EACH_TIME) {
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(always, { always = it })
+                            Text("Don't ask again for “${Tools.title(q.call.name)}” in this page")
+                        }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { q.answer.complete(always) }) { Text(Tools.verb(q.call)) } },
+            confirmButton = { TextButton(onClick = { q.answer.complete(always) }) { Text(if (private != null) "Allow" else Tools.verb(q.call)) } },
             dismissButton = { TextButton(onClick = { q.answer.complete(null) }) { Text("Cancel") } },
+        )
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun Want() {
+        val q = wanting ?: return
+        var always by remember(q) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { q.answer.complete(null) },
+            title = { Text(q.title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(q.text)
+                    if (q.always) {
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(always, { always = it })
+                            Text("Don't ask again in this page")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { q.answer.complete(always) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { q.answer.complete(null) }) { Text("Don't allow") } },
         )
     }
 
@@ -359,6 +471,22 @@ class ArtifactActivity : ComponentActivity() {
         setTaskDescription(ActivityManager.TaskDescription(a.name, Artifacts.icon(a, 192)))
     }
 
+    override fun onStart() {
+        super.onStart()
+        bridge?.back()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) bridge?.leave() // closed: quiet at once, as Android may destroy it later
+    }
+
+    /** Out of sight (another app, the screen off): the page waits, unless its menu says to keep it running. */
+    override fun onStop() {
+        super.onStop()
+        if (Artifacts.get(id)?.background != true) bridge?.leave()
+    }
+
     override fun onResume() {
         super.onResume()
         // Read each time: the switch may have changed while it was in the background.
@@ -406,6 +534,9 @@ fun wakeText(days: Set<Int>, hour: Int, minute: Int): String {
         else -> "on " + days.sorted().joinToString(" ") { names[it - 1].getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) } + " $at"
     }
 }
+
+/** The most websites one page asks about each time it's opened. */
+private const val MAX_SITES = 6
 
 /** What [Artifacts.allow] keeps for a page that may record or see without asking (and what the dialog calls them). */
 private const val MICROPHONE = "microphone"

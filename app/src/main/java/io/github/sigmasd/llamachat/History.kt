@@ -46,6 +46,7 @@ object History {
         .apply { if (c.named) put("named", true) }
         .put("mailed", c.mailed)
         .apply { if (c.fromLocal) put("fromLocal", true) }
+        .apply { if (c.paused) put("paused", true) }
         .put("messages", JSONArray().apply { c.messages.forEach { put(json(it)) } })
 
     private fun json(m: Msg): JSONObject = JSONObject()
@@ -96,6 +97,7 @@ object History {
             named = j.optBoolean("named") && name != null
             mailed = j.optBoolean("mailed")
             fromLocal = j.optBoolean("fromLocal")
+            paused = j.optBoolean("paused")
             val a = j.getJSONArray("messages")
             for (i in 0 until a.length()) {
                 val m = a.getJSONObject(i)

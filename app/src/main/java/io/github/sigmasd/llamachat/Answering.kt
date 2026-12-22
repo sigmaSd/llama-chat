@@ -30,7 +30,7 @@ object Answering {
         // Whether any of the app's screens shows: a step waiting for a tap is told when none does.
         (app as android.app.Application).registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
-                shown++
+                if (shown++ == 0 && waiting == null) app.getSystemService(NotificationManager::class.java).cancel(TAP_ID)
             }
 
             override fun onActivityStopped(activity: android.app.Activity) {
@@ -58,10 +58,15 @@ object Answering {
         if (shown == 0) notifyTap(what)
     }
 
-    private fun notifyTap(what: String) {
+    /** An answer paused after [steps] steps, in [chat] (null: not one the history has): said like a step waiting for a tap. */
+    fun paused(chat: String?, steps: Int) {
+        if (shown == 0) notifyTap("$steps steps so far: tap Continue in the chat to let it go on.", chat)
+    }
+
+    private fun notifyTap(what: String, chat: String? = null) {
         val nm = app.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val open = PendingIntent.getActivity(app, TAP_ID, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(app, TAP_ID, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.EXTRA_CHAT, chat), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         nm.notify(
             TAP_ID,
             NotificationCompat.Builder(app, CHANNEL_TAP)

@@ -129,6 +129,12 @@ class ChatModel : ViewModel() {
         changing = a
     }
 
+    /** A new chat where the model gets [a] ready for the gallery. */
+    fun publish(a: Artifact) {
+        startNew()
+        conversation.send(Msg(Role.User, "Publish my artifact “${a.name}” (id ${a.id}) in the gallery. Start with artifacts, action publish.", shown = "Publish “${a.name}” in the gallery"))
+    }
+
     fun open(id: String) {
         if (id != conversation.id) (Live.find(id) ?: Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
     }
@@ -170,7 +176,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         takeHandoff()
         openChat()
-        setContent { AppTheme { Main(vm); BrowserView() } }
+        setContent { AppTheme { Main(vm); BrowserView(); PublishView(); InstallView() } }
     }
 
     override fun onResume() {
@@ -187,6 +193,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openChat() {
+        // The gallery's Install button (once: a turn of the phone gives the same intent again).
+        intent.data?.let(Gallery::slug)?.let {
+            intent.data = null
+            Gallery.open(it)
+        }
         intent.getStringExtra(EXTRA_CHAT)?.let {
             intent.removeExtra(EXTRA_CHAT)
             vm.open(it)
@@ -230,7 +241,7 @@ private fun Main(vm: ChatModel) {
                 Skills.message("/${s.name}")?.let { vm.conversation.send(Msg(Role.User, it, shown = "/${s.name}")) }
                 screen = "chat"
             }
-            "artifacts" -> ArtifactsScreen(close = { screen = "chat" }, change = { vm.change(it); screen = "chat" })
+            "artifacts" -> ArtifactsScreen(close = { screen = "chat" }, change = { vm.change(it); screen = "chat" }, publish = { vm.publish(it); screen = "chat" })
             else -> ChatScreen(vm, openSettings = { screen = "settings" }, openReminders = { screen = "reminders" }, openNotes = { screen = "files" }, openArtifacts = { screen = "artifacts" }, openSkills = { screen = "skills" })
         }
     }
@@ -448,6 +459,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 }
             }
             CloudNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
+            PausedNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             Composer(
                 text = text,
@@ -1113,6 +1125,7 @@ private fun SettingsScreen(vm: ChatModel, openTools: () -> Unit, close: () -> Un
             Text("Llama Chat ${BuildConfig.VERSION_NAME} · GPL-3.0-or-later", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL))) }) { Text("Source code") }
+                OutlinedButton(onClick = { Browser.show(Gallery.SITE) }) { Text("Artifacts gallery") }
             }
             Spacer(Modifier.height(24.dp))
         }

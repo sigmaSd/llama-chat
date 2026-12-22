@@ -56,6 +56,8 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var guarded by mutableStateOf(false)
     /** The browser's page when it was done, which its card's button opens (the browser may be elsewhere by then). */
     var page by mutableStateOf<String?>(null)
+    /** A save_artifact of a page from someone else: what the user is asked first. */
+    var install by mutableStateOf<Install?>(null)
     private var decision = CompletableDeferred<Context?>()
 
     /** Its arguments; while they're still coming, as much as has come (so a file's card shows its name and size). */
@@ -372,7 +374,7 @@ object Tools {
                     "the user can switch models, so get it again before each ask. A page can also fetch the web. " +
                     "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
                     "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
-                    "the web's Notification doesn't exist here, and a page's timers stop when it's closed, so for later use the remind tool. " +
+                    "the web's Notification doesn't exist here, and an artifact is paused, its sound too, when the user leaves it or the screen turns off (unless they tick Keep running in the background in its menu on the Artifacts screen), so for later use the remind tool. " +
                     "The camera and the microphone (navigator.mediaDevices.getUserMedia) and <input type=file> work only once the page is saved as an artifact, where the user is asked. " +
                     "For a page's lock, await llamachat.unlock(reason) shows the phone's fingerprint (or screen lock) prompt: true once passed, false if cancelled (the web's passkeys don't work here). " +
                     "A saved artifact can also run by itself, hidden, to plan reminders whose times change (prayer times, a medicine course): " +
@@ -427,12 +429,30 @@ object Tools {
         put(
             fn(
                 "artifacts",
-                "The artifacts the user kept (their small apps). list: each one's name, icon, version and page. change: puts the files of the one named back in its folder, " +
+                "The artifacts the user kept (their small apps), and the public gallery of those people made. list: each one's name, icon, version and page. change: puts the files of the one named back in its folder, " +
                     "as the user has it now, so you can change them (read_file, edit_file), check the page with open_page, and save it again with save_artifact from the same page: a new version of it, never a second artifact. " +
-                    "Use it when the user asks to change, fix or improve one of their apps.",
-                JSONObject().put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("list", "change"))).put("description", "list, or change"))
-                    .put("name", p("string", "For change: the artifact's name (or id), as list gives it")),
+                    "Use it when the user asks to change, fix or improve one of their apps. publish: when they ask to share one in the public gallery, makes a clean copy of it, without their data, " +
+                    "and says how to write its description and take its screenshots there. " +
+                    "gallery: what's in the gallery, for when the user wants an app to install, something new, or a ready one rather than one you'd make. offer: shows the user an Install button for those you suggest from it (apps).",
+                JSONObject().put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("list", "change", "publish", "gallery", "offer"))).put("description", "What to do"))
+                    .put("name", p("string", "For change and publish: the artifact's name (or id), as list gives it"))
+                    .put("search", p("string", "For gallery, optional: English words to look for (kids game). Without them, everything there"))
+                    .put("apps", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "For offer: their names in the gallery (pop-games), the best 1 to 4")),
                 listOf("action"),
+            ),
+        )
+        put(
+            fn(
+                "publish_artifact",
+                "The last step of publishing an artifact in the gallery, once artifacts with action publish made its clean copy and you took screenshots there: its text and screenshots, which the user goes over, changes and publishes. " +
+                    "Write for people who don't know it, in English unless the user says otherwise, with nothing about the user.",
+                JSONObject().put("artifact", p("string", "The artifact's name (or id)"))
+                    .put("name", p("string", "Its name in the gallery: short, says what it is (Water tracker)"))
+                    .put("description", p("string", "One to three plain sentences: what it does, and what one sees in it"))
+                    .put("category", JSONObject().put("type", "string").put("enum", JSONArray(Publish.CATEGORIES)).put("description", "The closest one"))
+                    .put("changes", p("string", "Optional: what's new, when it was published before"))
+                    .put("screenshots", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")).put("description", "The numbers of the best 1 to 4, the first one for the gallery's list")),
+                listOf("artifact", "name", "description", "category", "screenshots"),
             ),
         )
         put(
@@ -530,7 +550,7 @@ object Tools {
 
     /** One line for the card (with why it asks, when it's only because the chat read email). */
     fun describe(call: ToolCall): String =
-        line(call) + if (call.guarded && call.state == ToolCall.State.Confirm) "\nThis chat read your email: check that nothing private goes out." else ""
+        (call.install?.text?.takeIf { call.state == ToolCall.State.Confirm } ?: line(call)) + if (call.guarded && call.state == ToolCall.State.Confirm) "\nThis chat read your email: check that nothing private goes out." else ""
 
     private fun line(call: ToolCall): String {
         val a = call.args
@@ -606,7 +626,14 @@ object Tools {
             "open_page" -> target(a).let { u -> "Open " + (Files.pathOf(u) ?: short(u)) }
             "save_artifact" -> a.optString("update").takeIf { it.isNotBlank() }?.let { "Update artifact “$it”" }
                 ?: "Save artifact “${a.optString("name").ifBlank { a.optString("page") }}”"
-            "artifacts" -> if (a.optString("action") == "change") "Open artifact “${a.optString("name")}” to change it" else "List artifacts"
+            "artifacts" -> when (a.optString("action")) {
+                "change" -> "Open artifact “${a.optString("name")}” to change it"
+                "publish" -> "Make a clean copy of “${a.optString("name")}” for the gallery"
+                "gallery" -> "Look in the gallery" + a.optString("search").trim().let { if (it.isEmpty()) "" else " for “$it”" }
+                "offer" -> "From the gallery"
+                else -> "List artifacts"
+            }
+            "publish_artifact" -> "Get “${a.optString("name")}” ready for the gallery"
             else -> call.name
         }
     }
@@ -620,7 +647,7 @@ object Tools {
         "web_search" -> "Search"
         "read_page", "browse", "open_page" -> "Open"
         "browser_type" -> "Type it"
-        "save_artifact" -> "Save"
+        "save_artifact" -> call.install?.let { if (it.update) "Update" else "Install" } ?: "Save"
         "call" -> "Open dialer"
         "directions" -> "Open maps"
         "open_url" -> "Open"
@@ -637,7 +664,7 @@ object Tools {
     }
 
     /** Tools that belong to a chat: a page's `llamachat.tool` can't use them. */
-    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "artifacts", "open_page", "browser_screenshot", "search_email", "read_email")
+    private val chatOnly = setOf("agent", "new_chat", "save_artifact", "artifacts", "publish_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
 
     /** The tools that read email, which anyone can have written to steer the model. */
     val mailReading = setOf("search_email", "read_email")
@@ -664,20 +691,23 @@ object Tools {
      * A call from a page's script (`llamachat.tool`), with what the model has. What needs the user's OK goes
      * through [ask] (the artifact's dialog: the context to run it with, or null when they said no); without
      * one (the model checking its page in the browser) it isn't done. The call's state says how it went.
+     * [limited]: someone else's page, which gets only [Outside.TOOLS] and asks for nearly all of them.
      */
-    suspend fun fromPage(name: String, arguments: String, ask: (suspend (ToolCall) -> Context?)?): ToolCall {
+    suspend fun fromPage(name: String, arguments: String, limited: Boolean, ask: (suspend (ToolCall) -> Context?)?): ToolCall {
         val call = ToolCall("page", name, arguments)
         fun not(state: ToolCall.State, why: String) = call.also { it.state = state; it.result = why }
         if (name in chatOnly || name !in names) return not(ToolCall.State.Failed, "Pages can't use “$name”.")
+        if (limited && name !in Outside.TOOLS) return not(ToolCall.State.Failed, "“$name” isn't for an artifact from someone else. Its files are in llamachat.read, write, list and remove.")
+        val asks = needsConfirm(call) || (limited && name !in Outside.FREE)
         // While the model checks the page it reads what the page shows; an artifact the user opened shows it to them
         // (and what it asks the model after that goes to a local one: Files.Bridge.ask).
         val local = ask != null || Local.only()
         refusal(name, local)?.let { return not(ToolCall.State.Declined, it) }
         if (runCatching { JSONObject(arguments.ifBlank { "{}" }) }.isFailure) return not(ToolCall.State.Failed, "The arguments aren't a JSON object.")
-        if (ask == null && (needsConfirm(call) || name in browsing)) {
+        if (ask == null && (asks || name in browsing)) {
             return not(ToolCall.State.Declined, "Not done while the page is checked in the chat: it runs when the user opens the artifact.")
         }
-        call.result = if (needsConfirm(call)) {
+        call.result = if (asks) {
             val context = ask!!(call) ?: return not(ToolCall.State.Declined, "The user said no.")
             run(call, confirmed = context, local = local)
         } else {
@@ -707,8 +737,12 @@ object Tools {
             return it
         }
         val context: Context
+        if (call.name == "save_artifact") {
+            // (a page that isn't there, say: saving it tells the model)
+            call.install = runCatching { call.args.let { Artifacts.install(it.optString("page"), it.optString("name"), it.optString("update")) } }.getOrNull()
+        }
         call.guarded = mail && call.name in outward && !needsConfirm(call)
-        val ask = needsConfirm(call) || call.guarded
+        val ask = needsConfirm(call) || call.guarded || call.install != null
         if (confirmed != null) {
             context = confirmed
         } else if (call.guarded && unattended) {
@@ -797,12 +831,15 @@ object Tools {
             "browser_screenshot" -> {
                 call.browser = true
                 call.page = Browser.url.takeIf { it.isNotBlank() }
-                call.images = listOf(Browser.screenshot())
-                "The screenshot follows. The user sees it as a small picture on this step."
+                val path = Files.pathOf(Browser.url)
+                val picture = Browser.screenshot()
+                call.images = listOf(picture)
+                val kept = Publish.keep(path?.takeIf { it == Files.pathOf(Browser.url) }, picture)
+                "The screenshot follows. The user sees it as a small picture on this step." + (kept?.let { " It's kept for the gallery as screenshot $it." } ?: "")
             }
             "open_url" -> {
                 val url = a.optString("url").let { if (it.startsWith("http")) it else "https://$it" }
-                if (Uri.parse(url).host == Uri.parse(Files.BASE).host) {
+                if (Uri.parse(url).host in Files.HOSTS) {
                     throw IllegalStateException("that's the app's own address for your files: other apps can't open it. To show the user your page, use open_page with show")
                 }
                 start(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -1043,11 +1080,24 @@ object Tools {
                 "Added the skill ${s.name} (${s.path}): ${s.description}" + if (s.manual) " It runs only when the user types /${s.name}." else ""
             }
             "save_artifact" -> {
-                val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null }, a.optString("update").ifBlank { null })
+                val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null }, a.optString("update").ifBlank { null }, call.install)
                 (if (new) "Saved “${art.name}” as an artifact." else "Saved version ${art.version} of the artifact “${art.name}”.") +
+                    (if (art.limited) " It's from someone else, so it's limited: its page sees only its own files (kept in ${Outside.DIR}/${art.id}, which its llamachat.read takes for all there is), asks before it uses the model or a tool, and contacts ${art.sites.sorted().joinToString().ifEmpty { "no website" }}. The user can change that in its menu, under Limits." else "") +
                     " The user opens it from this step's card or from Artifacts in the menu, where they can also put it on their home screen."
             }
-            "artifacts" -> withContext(Dispatchers.Main) { artifacts(a.optString("action"), a.optString("name")) }
+            "artifacts" -> withContext(Dispatchers.Main) {
+                when (a.optString("action")) {
+                    "publish" -> Publish.prepare(Artifacts.find(a.optString("name")))
+                    "gallery" -> Gallery.list(a.optString("search"))
+                    "offer" -> Gallery.offer(offered(a))
+                    else -> artifacts(a.optString("action"), a.optString("name"))
+                }
+            }
+            "publish_artifact" -> withContext(Dispatchers.Main) {
+                val art = Artifacts.find(a.optString("artifact"))
+                val shots = a.optJSONArray("screenshots")?.let { l -> (0 until l.length()).map { l.optInt(it) } }.orEmpty()
+                Publish.ready(art, a.optString("name"), a.optString("description"), a.optString("category"), a.optString("changes"), shots)
+            }
             "open_page" -> {
                 val url = target(a).ifEmpty { throw IllegalStateException("give the page: a web address or your file's path") }
                 Files.pathOf(url)?.let { path ->
@@ -1118,6 +1168,11 @@ object Tools {
 
     /** A schedule_task call's schedule, or null when its time doesn't parse. */
     /** The artifacts tool: the list, or one's files put back in its folder for a change. */
+    /** The gallery's artifacts an offer is of; some models give the one in name. */
+    fun offered(a: JSONObject): List<String> =
+        (a.optJSONArray("apps")?.let { l -> (0 until l.length()).map { l.optString(it) } } ?: listOf(a.optString("apps"), a.optString("name")))
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4)
+
     private fun artifacts(action: String, name: String): String {
         val all = Artifacts.list
         val page = { x: Artifact -> if (x.source == x.entry) x.source else "${x.source}/${x.entry}" }
@@ -1125,14 +1180,15 @@ object Tools {
             if (all.isEmpty()) return "The user has no artifacts yet: save_artifact keeps a page you made as one."
             val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
             return "The user's artifacts:\n" + all.joinToString("\n") { x ->
-                "- “${x.name}” ${x.icon} (id ${x.id}): version ${x.version}" + (if (x.version != x.latest) " of ${x.latest}" else "") +
+                "- “${x.name}” ${x.icon} (id ${x.id}): version ${x.version}" + (if (x.version != x.latest) " of ${x.latest}" else "") + (if (x.limited) ", from someone else (limited)" else "") +
                     ", saved ${f.format(java.util.Date(x.updated))}, page ${page(x)}"
             } + "\nTo change one: artifacts with action change and its name."
         }
         val x = Artifacts.find(name)
         Artifacts.prepareChange(x)
         return "The files of “${x.name}” (version ${x.version}) are in ${x.source}, its page ${page(x)}. Change them (read_file, edit_file), check the page with open_page, " +
-            "then save_artifact with page ${page(x)}, name “${x.name}” and icon ${x.icon} for version ${x.latest + 1}."
+            "then save_artifact with page ${page(x)}, name “${x.name}” and icon ${x.icon} for version ${x.latest + 1}." +
+            if (x.limited) " It's from someone else, so it's limited: its page takes ${Outside.DIR}/${x.id} for all the files there are, and contacts ${x.sites.sorted().joinToString().ifEmpty { "no website" }} (saving a version that wants another asks the user)." else ""
     }
 
     private fun setUp() = Schedules.list.size.let { t ->

@@ -47,11 +47,12 @@ object PageRuns {
         try {
             w.settings.javaScriptEnabled = true
             w.settings.domStorageEnabled = true // its localStorage, as when it's open (its settings)
+            Artifacts.limits(a)?.let { w.settings.blockNetworkLoads = !it.trusted && it.sites.isEmpty() }
             w.addJavascriptInterface(bridge, "llamachatNative")
             var woken = false
             w.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    Artifacts.serve(a, request.url) ?: if (request.url.host == Files.HOST) Files.serve(request.url.toString()) else null
+                    Artifacts.answer(a, request.url)
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.host != Artifacts.host(a)
 
