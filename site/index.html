@@ -6,14 +6,14 @@
     <title>Llama Chat: an Android app for your own AI models</title>
     <meta
       name="description"
-      content="Llama Chat is an Android app for your own AI models, on any OpenAI-compatible server. It searches the web, drives a browser, uses your phone's tools, keeps files and writes pages it opens on your screen. Free and open source."
+      content="Llama Chat is an Android app for your own AI models, on any OpenAI-compatible server. It searches the web, drives a browser, uses your phone's tools, keeps files, and writes small apps you keep or share in a gallery. Free and open source."
     />
     <link rel="icon" href="icon.png" />
     <link rel="stylesheet" href="style.css" />
     <meta property="og:title" content="Llama Chat" />
     <meta
       property="og:description"
-      content="An Android app for your own AI models: web, phone tools, files and pages, scheduled tasks."
+      content="An Android app for your own AI models: web, phone tools, small apps you keep or install from a gallery."
     />
     <meta property="og:image" content="https://sigmasd.github.io/llama-chat/screenshots/1-chat.webp" />
   </head>
@@ -21,7 +21,8 @@
     <header class="top">
       <a class="brand" href="#"><img src="icon.png" alt="" width="32" height="32" />Llama Chat</a>
       <nav>
-        <a href="#features">Features</a><a href="#llamatop">Your own PC</a><a href="#download">Download</a
+        <a href="#features">Features</a
+        ><a href="#gallery">Gallery</a><a href="#llamatop">Your own PC</a><a href="#download">Download</a
         ><a href="https://github.com/sigmaSd/llama-chat">GitHub</a>
       </nav>
     </header>
@@ -39,8 +40,30 @@
           <a class="button primary" id="primary" href="https://github.com/sigmaSd/llama-chat/releases/latest"
             >Download the APK</a
           >
+          <a class="button" href="https://sigmasd.github.io/llama-chat-artifacts/">Browse the gallery</a>
           <span class="note" id="primaryNote">Free and open source · Android 10 and newer</span>
         </div>
+      </section>
+
+      <section id="gallery" class="gallery">
+        <div>
+          <h2>A gallery of apps people made</h2>
+          <p>
+            Your model writes small apps you keep on your phone. In the
+            <a href="https://sigmasd.github.io/llama-chat-artifacts/">artifacts gallery</a>, people share theirs: games
+            for toddlers, prayer times, a vault for your cards. Ask your model what's there, or tap Install on a page.
+          </p>
+          <p>
+            An app from someone else sees only its own files, and asks before it uses a website, your model or your
+            phone. To share yours, the model writes the description and takes the screenshots with made-up data. You
+            check everything before you send it.
+          </p>
+          <p><a class="button primary" href="https://sigmasd.github.io/llama-chat-artifacts/">Browse the gallery</a></p>
+        </div>
+        <a href="https://sigmasd.github.io/llama-chat-artifacts/"
+          ><img src="screenshots/1-gallery.webp" alt="The artifacts gallery" width="720" height="1640" loading="lazy"
+        /></a>
+        <img src="screenshots/1-install.webp" alt="Installing an app from the gallery: who made it and what it can reach" width="720" height="1640" loading="lazy" />
       </section>
 
       <div class="phones">
@@ -100,7 +123,8 @@
             <h3>Artifacts</h3>
             <p>
               Keep a small app the model made. It opens full screen, can go on your home screen, keeps its
-              data, and can ask your model things, like the Flashcards example whose cards your model writes.
+              data, and can ask your model things. Install
+              ones other people made from the <a href="https://sigmasd.github.io/llama-chat-artifacts/">gallery</a>.
             </p>
           </div>
           <div>

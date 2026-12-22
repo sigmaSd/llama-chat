@@ -255,3 +255,25 @@ footer {
 code.wrap {
   word-break: break-all;
 }
+
+.gallery {
+  display: grid;
+  grid-template-columns: 1fr 210px 210px;
+  gap: 24px 28px;
+  align-items: center;
+}
+.gallery img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .gallery {
+    grid-template-columns: 1fr 1fr;
+  }
+  .gallery > div {
+    grid-column: 1 / -1;
+  }
+}

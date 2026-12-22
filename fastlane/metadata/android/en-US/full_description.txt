@@ -1,4 +1,4 @@
-<p>Llama Chat is an Android app for your own AI models. It works with any OpenAI-compatible server, such as llama-server, Ollama, vLLM or a hosted API.</p>
+<p>Llama Chat is an Android app for your own AI models. It works with any OpenAI-compatible server (llama-server, Ollama, vLLM, a hosted API…).</p>
 
 <p>It talks to models on your own PC over your Tailscale network:</p>
 
@@ -11,16 +11,17 @@
 <p>Every server's models show up in one picker.</p>
 
 <ul>
-<li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the selected text, or ask about it. Rewrite and Translate can replace the selection.</li>
+<li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the selected text, or ask about it.</li>
 <li><b>Share to it</b>: text, links (it reads the page), images and PDFs.</li>
 <li><b>Assistant</b>: make it your phone's digital assistant, and a long-press opens it over any app with the screen as context. Another long-press within 10 minutes goes on with the same chat.</li>
 <li><b>Voice</b>: your server writes down what you say, as you speak (the speech-to-text API; llamatop runs Cohere Transcribe on your PC, so your voice doesn't leave it), or the phone's own recognizer does.</li>
-<li><b>Web</b>: the model searches the web (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by scripts, it drives a built-in browser (search boxes, links, screenshots) that you can watch.</li>
+<li><b>Web</b>: the model searches the web (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by scripts, it drives a built-in browser that you can watch.</li>
 <li><b>Gmail</b>: the model searches and reads your mail and saves attachments, read only, with an app password from your Google account. It drafts emails for you to send. Once a chat has read email, what it sends to the web waits for your tap.</li>
 <li><b>Phone tools</b>: alarms, timers and reminders, calendar events, message drafts, the dialer and maps, apps, music, Do Not Disturb, the flashlight, your calendar, your contacts, your notifications (with your permission) and your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
 <li><b>Local and cloud</b>: each model says where it runs. Turn any tool off, or keep it for local models only. A chat that ran on a local model asks you before it goes to a cloud one.</li>
-<li><b>Files and pages</b>: the model keeps notes and data between chats, and writes web pages (a chart, a checklist, a small app or game) that it opens on your screen. A Files screen lists them.</li>
-<li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, can ask your model things, and can use the camera and the microphone once you allow it. Ask in any chat to change or improve one: each change is a new version, and you can go back. Flashcards, whose cards your model writes, comes as an example.</li>
+<li><b>Files and pages</b>: the model keeps notes and data between chats, and writes web pages (a chart, a checklist, a small app) that it opens on your screen.</li>
+<li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, can ask your model things, and can use the camera and the microphone once you allow it. Ask in any chat to change one, and go back to an older version.</li>
+<li><b>Artifacts gallery</b>: install small apps people made with their models, or publish yours: https://sigmasd.github.io/llama-chat-artifacts/. They see only their own files, and ask before they use a website, your model or your phone.</li>
 <li><b>Scheduled tasks</b>: requests that run by themselves daily, weekly or monthly (a morning brief, a notification digest), answered as a notification. Reminders can ring like an alarm.</li>
 <li><b>Chat</b> with a searchable history, Markdown, photos from the camera, the model's thinking shown separately, and a gauge of how full the context is. Edit a message you sent to take the chat another way.</li>
 <li>A quick-settings tile and a home-screen widget.</li>

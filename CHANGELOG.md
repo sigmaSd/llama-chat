@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.14
+
+- The artifacts gallery, https://sigmasd.github.io/llama-chat-artifacts/: small apps people made with their models.
+  Install one from its page, from Artifacts → Browse the gallery, or by asking your model what's there: it shows
+  the ones it suggests with an Install button. The app says who made it and which websites it can contact, and asks
+  you. Then it can go on your home screen, and be updated from its menu.
+- Publish an artifact of yours (its menu → Publish in the gallery). Your model works in a clean copy without your
+  data: it writes the description and takes screenshots with made-up data. You go over the text, pictures and files,
+  then send the .zip in an issue on GitHub, where it's checked and read before it's published.
+- Artifacts from someone else, from the gallery or a shared .zip, are limited: they see only their own files, contact
+  only the websites you agreed to, and ask before they use your model or a tool. The artifact's menu → Limits shows
+  this and changes it. Those installed before this version stay as they were until they're updated.
+- An artifact stops when you leave it, so it doesn't go on playing or working behind your back. A switch in its
+  menu lets one run in the background.
+- A long answer isn't cut short after a set number of tools any more: after 100 steps it pauses and asks whether to
+  go on, with its tools. A model that repeats the same call with the same result is told so.
+
 ## 0.4.13
 
 - Each model says where it runs, local or cloud: a house or a cloud on the model button, and a tag in the

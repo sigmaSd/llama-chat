@@ -7,10 +7,13 @@ It talks to models on your own PC over [Tailscale](https://tailscale.com): local
 [llamatop](https://github.com/sigmaSd/llamatop), or Claude Code, Codex and opencode on your own subscription
 through the Llama Chat desktop app.
 
-**New in 0.4.13:** keep tools for local models only, and be warned before a local chat goes to a cloud model. All
-changes: [CHANGELOG.md](CHANGELOG.md).
+**New in 0.4.14: the [artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/).** Small apps people made
+with their models, to install on your phone. Ask your model "what can I install from the gallery?", or publish an
+app of your own. All changes: [CHANGELOG.md](CHANGELOG.md).
 
 <p>
+<a href="https://sigmasd.github.io/llama-chat-artifacts/"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-gallery.png" width="200" alt="The artifacts gallery: small apps to install"></a>
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-install.png" width="200" alt="Installing an app from the gallery: who made it and what it can reach">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-chat.png" width="200" alt="An answer with a table, from pages the model read">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-browse.png" width="200" alt="The model searches a shop with the built-in browser and sorts by price">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-actions.png" width="200" alt="An alarm, a week of reminders and Do Not Disturb, each waiting for a tap">
@@ -21,7 +24,7 @@ changes: [CHANGELOG.md](CHANGELOG.md).
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8-skills.png" width="200" alt="Typing / lists the skills">
 </p>
 
-Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). It has also been submitted to F-Droid. Website: [sigmasd.github.io/llama-chat](https://sigmasd.github.io/llama-chat/).
+Get it from [GitHub releases](https://github.com/sigmaSd/llama-chat/releases). It has also been submitted to F-Droid. Website: [sigmasd.github.io/llama-chat](https://sigmasd.github.io/llama-chat/). Apps to install in it: [the gallery](https://sigmasd.github.io/llama-chat-artifacts/).
 
 ## Getting started
 
@@ -60,8 +63,10 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 - **Artifacts**: a small app the model made can be kept. It opens full screen, can go on your home screen,
   keeps its data, can ask your model things (with pictures), and can use its tools (reminders, notifications, the
   calendar…) and, once you allow it, the camera and the microphone.
-  It can also wake by itself on a schedule to plan its own reminders, like prayer times for the week ahead,
-  and be shared as a .zip that Llama Chat on another phone installs.
+  It can also wake by itself on a schedule to plan its own reminders, like prayer times for the week ahead.
+- **[Artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/)**: install apps other people made. They see
+  only their own files, and ask before they use a website, your model or your phone. To publish yours, the model
+  writes the description and takes screenshots with made-up data, and you check it all before you send it.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
 - **Backup**: everything you made in one file, now or every day, restored on a new phone. One chat can be exported
