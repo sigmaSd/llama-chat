@@ -68,5 +68,11 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   its website, add to the home screen, Prayer times from the gallery loading its times (its limits, in the phone's
   own WebView), a game going quiet once closed, and updating an app already in the gallery.
 - Announce the artifacts gallery (r/LocalLLaMA, say), once that's tried: it needs other people's apps.
-- Desktop app and the gallery: install from it, limits for artifacts from someone else, and publishing. Its fix for
-  "that's enough tools" (100 steps, then it asks) is written in the desktop worktree, not committed.
+- Desktop app and the gallery: install from it, limits for artifacts from someone else, and publishing.
+- A phone shell for the model through Shizuku (github.com/RikkaApps/Shizuku), which gives apps adb's access without a
+  PC: other apps' logs, battery use, why Android stopped a task, calendar sync. It runs outside the app, so it can't
+  read the chats or files, unlike a shell of our own, which would see little of Android and all of ours. Rules
+  agreed on 2026-12-22: off until turned on in Settings → Tools; every command shown whole and waiting for a tap, no
+  "always allow"; never for artifacts, agents or scheduled tasks; once a chat ran one, what reaches the web asks
+  first, as after email. The user installs Shizuku and starts it through wireless debugging, again after each restart.
+  Termux (Python, git, ssh; it takes commands from other apps once allowed) could come later.
