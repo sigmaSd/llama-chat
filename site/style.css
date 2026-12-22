@@ -269,9 +269,19 @@ code.wrap {
   border-radius: var(--radius);
   border: 1px solid var(--line);
 }
+.gallery.one {
+  grid-template-columns: 1fr 240px;
+}
 @media (max-width: 760px) {
   .gallery {
     grid-template-columns: 1fr 1fr;
+  }
+  .gallery.one {
+    grid-template-columns: 1fr;
+  }
+  .gallery.one img {
+    max-width: 260px;
+    margin: 0 auto;
   }
   .gallery > div {
     grid-column: 1 / -1;

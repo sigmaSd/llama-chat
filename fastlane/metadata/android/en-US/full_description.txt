@@ -3,7 +3,7 @@
 <p>It talks to models on your own PC over your Tailscale network:</p>
 
 <ul>
-<li><b>Local models</b>: install <a href="https://github.com/sigmaSd/llamatop">llamatop</a> (Linux) on the PC, turn on Settings → Gateway → Reachable from your tailnet, and scan its two QR codes (the address and the key) in Llama Chat's Settings. It also writes down your speech on the PC, with Cohere Transcribe running locally.</li>
+<li><b>Local models</b>: install <a href="https://github.com/sigmaSd/llamatop">llamatop</a> (Linux) on the PC, turn on Settings → Gateway → Reachable from your tailnet, and scan its two QR codes (the address and the key) in Llama Chat's Settings. It also writes down your speech on the PC.</li>
 <li><b>Claude Code, Codex or opencode</b>, on your own subscription: install one on the PC and sign in, then turn on Settings → Agents and "Share them with my devices on my tailnet" in the Llama Chat desktop app (Linux, Windows and macOS: https://github.com/sigmaSd/llama-chat/releases?q=desktop), and add the server http://&lt;your PC's name&gt;:9932/v1 on the phone. While the agent works, the chat shows what it's doing.</li>
 <li><b>Any other server</b>: type its address and key.</li>
 </ul>
@@ -13,11 +13,12 @@
 <ul>
 <li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the selected text, or ask about it.</li>
 <li><b>Share to it</b>: text, links (it reads the page), images and PDFs.</li>
-<li><b>Assistant</b>: make it your phone's digital assistant, and a long-press opens it over any app with the screen as context. Another long-press within 10 minutes goes on with the same chat.</li>
-<li><b>Voice</b>: your server writes down what you say, as you speak (the speech-to-text API; llamatop runs Cohere Transcribe on your PC, so your voice doesn't leave it), or the phone's own recognizer does.</li>
+<li><b>Assistant</b>: make it your phone's digital assistant, and a long-press opens it over any app with the screen as context.</li>
+<li><b>Voice</b>: your server writes down what you say, as you speak (llamatop does it on your PC, so your voice doesn't leave it), or the phone's own recognizer does.</li>
 <li><b>Web</b>: the model searches the web (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by scripts, it drives a built-in browser that you can watch.</li>
 <li><b>Gmail</b>: the model searches and reads your mail and saves attachments, read only, with an app password from your Google account. It drafts emails for you to send. Once a chat has read email, what it sends to the web waits for your tap.</li>
 <li><b>Phone tools</b>: alarms, timers and reminders, calendar events, message drafts, the dialer and maps, apps, music, Do Not Disturb, the flashlight, your calendar, your contacts, your notifications (with your permission) and your approximate location. Anything that leaves the app or changes the phone waits for your tap.</li>
+<li><b>Terminal</b>: the model runs commands in the Termux app (nmap, python, git, ssh). Off until you turn it on, and you OK each command.</li>
 <li><b>Local and cloud</b>: each model says where it runs. Turn any tool off, or keep it for local models only. A chat that ran on a local model asks you before it goes to a cloud one.</li>
 <li><b>Files and pages</b>: the model keeps notes and data between chats, and writes web pages (a chart, a checklist, a small app) that it opens on your screen.</li>
 <li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, can ask your model things, and can use the camera and the microphone once you allow it. Ask in any chat to change one, and go back to an older version.</li>

@@ -6,7 +6,7 @@
     <title>Llama Chat: an Android app for your own AI models</title>
     <meta
       name="description"
-      content="Llama Chat is an Android app for your own AI models, on any OpenAI-compatible server. It searches the web, drives a browser, uses your phone's tools, keeps files, and writes small apps you keep or share in a gallery. Free and open source."
+      content="Llama Chat is an Android app for your own AI models, on any OpenAI-compatible server. It searches the web, drives a browser, runs commands in Termux, uses your phone's tools, keeps files, and writes small apps you keep or share in a gallery. Free and open source."
     />
     <link rel="icon" href="icon.png" />
     <link rel="stylesheet" href="style.css" />
@@ -22,7 +22,7 @@
       <a class="brand" href="#"><img src="icon.png" alt="" width="32" height="32" />Llama Chat</a>
       <nav>
         <a href="#features">Features</a
-        ><a href="#gallery">Gallery</a><a href="#llamatop">Your own PC</a><a href="#download">Download</a
+        ><a href="#termux">Terminal</a><a href="#gallery">Gallery</a><a href="#llamatop">Your own PC</a><a href="#download">Download</a
         ><a href="https://github.com/sigmaSd/llama-chat">GitHub</a>
       </nav>
     </header>
@@ -43,6 +43,23 @@
           <a class="button" href="https://sigmasd.github.io/llama-chat-artifacts/">Browse the gallery</a>
           <span class="note" id="primaryNote">Free and open source · Android 10 and newer</span>
         </div>
+      </section>
+
+      <section id="termux" class="gallery one">
+        <div>
+          <h2>New: a Linux terminal for your model</h2>
+          <p>
+            Ask "what's on my Wi-Fi?" or "is my site up?", and the model runs the commands itself in
+            <a href="https://f-droid.org/packages/com.termux/">Termux</a>, a Linux terminal for Android. It has nmap,
+            python, git, ssh and thousands of other packages, and needs no root.
+          </p>
+          <p>
+            You see each command before it runs, and say yes to one or to all of a chat's. Termux is a separate app, so
+            commands can't reach your chats. It's off until you turn it on in Settings → Tools, which walks you through
+            the setup.
+          </p>
+        </div>
+        <img src="screenshots/0-termux.webp" alt="The model scans the Wi-Fi with nmap in Termux, and asks before the next command" width="720" height="1640" loading="lazy" />
       </section>
 
       <section id="gallery" class="gallery">
@@ -133,6 +150,13 @@
               Alarms, timers, reminders, your calendar and contacts, message and email drafts, maps, music, Do
               Not Disturb and your notifications. Anything that leaves the app or changes the phone waits for
               your tap.
+            </p>
+          </div>
+          <div>
+            <h3>Terminal</h3>
+            <p>
+              Commands in the Termux app, for what no other tool does: checking your network, scripts, git, ssh.
+              It can ping too, and so can the pages it makes, for a live graph.
             </p>
           </div>
           <div>

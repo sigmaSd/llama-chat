@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.15
 
+- Termux: the model can run commands in the Termux app, a Linux terminal on your phone: nmap, python, git, ssh. Off until
+  you turn it on in Settings → Tools, which walks you through the setup. You see each command before it runs, or say
+  yes to all of a chat's. Agents, scheduled tasks and artifacts can't use it, and it can't reach your chats.
 - Publishing an artifact: people can try it on the gallery's website. Your model proposes whether it opens there with
   the data it made up for the pictures, empty, or not at all. You read that data over and change the choice on the
   publish screen. (What a page keeps in IndexedDB isn't taken.)

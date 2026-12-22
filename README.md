@@ -7,11 +7,16 @@ It talks to models on your own PC over [Tailscale](https://tailscale.com): local
 [llamatop](https://github.com/sigmaSd/llamatop), or Claude Code, Codex and opencode on your own subscription
 through the Llama Chat desktop app.
 
-**New in 0.4.14: the [artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/).** Small apps people made
-with their models, to install on your phone. Ask your model "what can I install from the gallery?", or publish an
-app of your own. All changes: [CHANGELOG.md](CHANGELOG.md).
+**New in 0.4.15: your model gets a Linux terminal.** It runs commands in [Termux](https://f-droid.org/packages/com.termux/)
+on your phone (nmap, python, git, ssh), and you see each one before it runs. Ask it "what's on my Wi-Fi?"
+
+**The [artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/)** has small apps people made with their
+models. Ask yours "what can I install from the gallery?", or publish an app of your own.
+
+All changes: [CHANGELOG.md](CHANGELOG.md).
 
 <p>
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/0-termux.png" width="200" alt="The model scans the Wi-Fi with nmap in Termux, and asks before the next command">
 <a href="https://sigmasd.github.io/llama-chat-artifacts/"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-gallery.png" width="200" alt="The artifacts gallery: small apps to install"></a>
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-install.png" width="200" alt="Installing an app from the gallery: who made it and what it can reach">
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-chat.png" width="200" alt="An answer with a table, from pages the model read">
@@ -56,6 +61,8 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 - **Web**: the model searches and reads pages, and drives a built-in browser for shops and script-built sites.
 - **Phone tools**: alarms, reminders, calendar, contacts, messages, maps, music, Do Not Disturb, notifications and your
   location. Actions that change something wait for you to tap.
+- **Terminal**: the model runs commands in the Termux app, a Linux terminal kept apart from your chats. Off until you
+  turn it on in Settings → Tools. You OK each command, or all of a chat's.
 - **Local and cloud**: each model says where it runs. Turn any tool off, or keep it for local models only. A chat
   that ran on a local model asks you before it goes to a cloud one.
 - **Files and pages**: the model keeps notes between chats and writes web pages (a chart, a checklist, a

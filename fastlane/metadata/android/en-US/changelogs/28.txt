@@ -1,0 +1,5 @@
+Your model gets a Linux terminal: it runs commands in the Termux app (nmap, python, git, ssh), and you see each one before it runs. Turn it on in Settings → Tools, which walks you through the setup.
+
+It can also ping a computer or a site, and so can the pages it makes, for a live graph.
+
+When you publish an artifact, people can try it on the gallery's website, with data your model made up.
