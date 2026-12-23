@@ -86,6 +86,8 @@ object ToolList {
             "publish_artifact" to "Get an artifact ready for the gallery (you publish it)",
             "install_skill" to "Add a skill (you confirm)",
             "agent" to "Hand a task to an agent",
+            "list_models" to "See which models there are, to hand work to one",
+            "wait" to "Wait a moment, or for background work",
             "new_chat" to "Go on in a new chat",
             "calculate" to "Run a calculation",
         ),

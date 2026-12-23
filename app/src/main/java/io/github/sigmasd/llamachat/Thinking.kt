@@ -52,6 +52,28 @@ object Thinking {
         return ""
     }
 
+    /** The choice of [m] that [effort] says ("high", "extra high", "highest", "none"); fails with what it takes. */
+    fun said(m: Model, effort: String): String {
+        val e = effort.lowercase().filter { it.isLetterOrDigit() }.removeSuffix("effort")
+        val l = levels(m)
+        val choice = when (e) {
+            in OFF, "no", "false", "nothinking" -> "off"
+            "", "default", "on", "true" -> ""
+            "extrahigh", "veryhigh" -> "xhigh"
+            "med", "mid" -> "medium"
+            "highest", "maximum", "most" -> l.lastOrNull()
+            "lowest", "minimum", "least" -> l.firstOrNull()
+            "min" -> if ("minimal" in l) "minimal" else l.firstOrNull()
+            // (its top level, by whatever name the model has for it)
+            "max" -> if ("max" in l) "max" else l.lastOrNull()
+            else -> l.firstOrNull { it.filter(Char::isLetterOrDigit) == e } ?: e
+        }
+        val offered = choices(m)
+        if (choice == "" || choice != null && choice in offered) return choice
+        val takes = offered.filter { it.isNotEmpty() }
+        throw IllegalStateException(if (takes.isEmpty()) "${m.id} has no effort to choose: leave effort out" else "${m.id} doesn't take the effort “$effort”; it takes ${takes.joinToString(", ")}")
+    }
+
     /** What a request sends for [choice]: enable_thinking only to a model whose template reads it, the effort for a level (its off level for Off). */
     fun request(m: Model, choice: String): Request {
         if (choice == "off" && canStop(m)) return Request(false, offLevel(m))

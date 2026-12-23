@@ -41,6 +41,10 @@ class OutsideTest {
         assertTrue(one.getValue("Content-Security-Policy").contains("https://api.example.com wss://api.example.com"))
         assertTrue(one.getValue("Connection-Allowlist").contains("\"https://api.example.com/*\""))
         assertTrue(Limits("r", trusted = true).headers.isEmpty())
+        // Hugging Face sends big files from servers of another name
+        val hub = Limits("r", sites = setOf("huggingface.co"))
+        assertTrue(hub.headers.values.count { "https://*.hf.co" in it } == 2 && hub.lets("https://us.aws.cdn.hf.co/x?y"))
+        assertFalse(hub.lets("https://evilhf.co/") || hub.lets("https://hf.co.example.com/") || Limits("r").lets("https://us.aws.cdn.hf.co/"))
     }
 
     @Test

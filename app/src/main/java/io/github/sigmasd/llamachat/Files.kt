@@ -377,15 +377,26 @@ catch(e){if(x.src)return picture(x.src);return Promise.reject(e)}}
 return Promise.reject(new Error('llamachat.ask: not an image (give a data URL, a URL, a Blob or File, a canvas, an <img> or a <video>)'))};
 window.__llamachatWake=function(){var tries=0;(function go(){if(!wakeFn){if(++tries<30)return setTimeout(go,100);return n.woke(false,'The page has no llamachat.onWake(…)')}
 Promise.resolve().then(function(){return wakeFn()}).then(function(r){n.woke(true,r==null?'':String(r))},function(e){n.woke(false,String(e&&e.message||e))})})()};
+var shareFn=null,sharing=false;
+var pull=window.__llamachatShare=function(){if(!shareFn||sharing||!n.shared||window.top!==window)return;var s=json(n.shared(),null);if(!s)return;sharing=true;
+Promise.all(s.files.map(function(f){return fetch(f.url).then(function(r){if(!r.ok)throw new Error("couldn't read "+f.name);return r.blob()})
+.then(function(b){return new File([b],f.name,{type:f.type})})})).then(function(l){hand({title:s.title,text:s.text,url:s.url,files:l})})
+.catch(function(e){console.error('llamachat.onShare: '+(e&&e.message||e))}).then(function(){n.gotShare(s.key);sharing=false;pull()})};
+var hand=function(x){Promise.resolve().then(function(){return shareFn(x)}).catch(function(e){console.error('llamachat.onShare: '+(e&&e.stack||e))})};
 window.llamachat={read:function(p){return n.read(String(p))},write:function(p,t){return n.write(String(p),String(t))},
 list:function(){return n.list()},remove:function(p){return n.remove(String(p))},
-ask:function(prompt,o){o=o||{};var l=[].concat(o.images||[],o.image!=null?[o.image]:[]);return Promise.all(l.map(picture)).then(function(u){return call(function(id){n.ask(id,String(prompt),String(o.system||''),JSON.stringify(u),!!o.local)})})},
-model:function(o){return call(function(id){n.model(id,!!(o&&o.local))}).then(function(x){return json(x,null)})},
+ask:function(prompt,o){o=o||{};var l=[].concat(o.images||[],o.image!=null?[o.image]:[]);return Promise.all(l.map(picture)).then(function(u){return call(function(id){n.ask(id,String(prompt),String(o.system||''),JSON.stringify(u),!!o.local,String(o.model||''),String(o.effort||''))})})},
+model:function(o){return call(function(id){n.model(id,!!(o&&o.local),String(o&&o.model||''))}).then(function(x){return json(x,null)})},
+models:function(o){return call(function(id){n.models(id,!!(o&&o.local))}).then(function(x){return json(x,[])})},
 tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.tool(id,String(name),JSON.stringify(args||{}))})},
 notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))},
 ping:function(host,o){return call(function(id){n.ping(id,String(host),Math.ceil(+(o&&o.timeout)||2))}).then(function(x){return json(x,null)})},
 unlock:function(reason){return call(function(id){n.unlock(id,String(reason==null?'':reason))}).then(function(x){return x==='true'})},
 hidden:n.hidden(),onWake:function(f){wakeFn=f},
+onShare:function(f){shareFn=f;pull()},
+testShare:function(x){x=x||{};if(!shareFn)throw new Error('llamachat.testShare: call llamachat.onShare(…) first');
+if(!document.querySelector('meta[name="llamachat-share" i]'))throw new Error('llamachat.testShare: the page\'s head has no <meta name="llamachat-share" content="…"> that says what it takes');
+hand({title:String(x.title||''),text:String(x.text||''),url:String(x.url||''),files:[].concat(x.files||[])})},
 wake:{daily:function(t){return wake('',t)},weekly:function(d,t){return wake(String(d),t)},status:function(){return json(n.wakeStatus(),null)}},
 reminders:{list:function(){return json(n.reminders(),[])},
 replace:function(l){var r=(l||[]).map(function(x){return{at:x.at instanceof Date?x.at.getTime():x.at,text:String(x.text==null?'':x.text),ring:!!(x.ring||x.alarm)}});
@@ -441,6 +452,9 @@ $SHIM_AWAY
 
             /** The user's OK for a page from someone else to ask their model. */
             suspend fun model(): Boolean
+
+            /** The user's OK for a page to ask [model], a cloud one it names, when their pages ask a local one. */
+            suspend fun cloud(model: String): Boolean
 
             /** The user's OK for a page from someone else to ping [host]. */
             suspend fun ping(host: String): Boolean
@@ -511,13 +525,13 @@ $SHIM_AWAY
         }
 
         /**
-         * Asks the model (without thinking, for speed); the answer goes to the page's Promise for [id]. [images] is a
+         * Asks the model (without thinking, for speed, unless it gives an [effort]), or the [model] it names; the answer goes to the page's Promise for [id]. [images] is a
          * JSON list of data URLs (the shim reads Blobs, canvases and the like into them), or web addresses the page
          * couldn't fetch itself; each is scaled down like an attached picture. [local]: only a local model answers
          * ([Local.pick]), as always once the page got something from a tool kept for local models.
          */
         @JavascriptInterface
-        fun ask(id: String, prompt: String, system: String, images: String, local: Boolean) {
+        fun ask(id: String, prompt: String, system: String, images: String, local: Boolean, model: String, effort: String) {
             if (!allowed()) return answer(id, null, "not allowed here")
             if (hidden) return answer(id, null, HIDDEN)
             scope.launch {
@@ -534,11 +548,15 @@ $SHIM_AWAY
                         if (!host.model()) return@launch answer(id, null, "The user said no.")
                     }
                     val pictures = (0 until list.length()).map { Attach.picture(list.getString(it)) }
-                    val to = answering(local)
+                    val (to, chosen) = answering(local, model, effort)
+                    if (chosen != null && !Local.of(to) && runCatching { Local.of(Local.forPages(only = false)) }.getOrDefault(false)) {
+                        if (host == null) return@launch answer(id, null, "Not while it's checked in the chat: the user's pages ask a local model, so they're asked first, in the artifact, before this one asks ${chosen.text}")
+                        if (!host.cloud(Local.name(to))) return@launch answer(id, null, "The user said no.")
+                    }
                     val note = if (Local.of(to)) "\n\n" + Local.PRIVATE else ""
                     val b = StringBuilder()
-                    Gateway.stream(system.ifBlank { ASK_SYSTEM } + note, listOf(Msg(Role.User, prompt, pictures)), quick = true, oneShot = true, to = to)
-                        .collect { if (it is Event.Text) it.content?.let(b::append) }
+                    Gateway.stream(system.ifBlank { ASK_SYSTEM } + note, listOf(Msg(Role.User, prompt, pictures)), quick = true, oneShot = true, to = to, effort = chosen?.effort)
+                        .collect { if (it is Event.Text) it.content?.let(b::append) else if (it is Event.Lost) b.clear() }
                     answer(id, b.toString().trim(), null)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -548,22 +566,45 @@ $SHIM_AWAY
             }
         }
 
-        /** The model a page's [ask] goes to now, and its server. */
-        private suspend fun answering(local: Boolean) = Local.forPages(only = local || keptLocal)
+        /** The model a page's [ask] goes to now, and its server; with what it chose, when it did. */
+        private suspend fun answering(local: Boolean, model: String, effort: String): Pair<Pair<Server, String>, Chosen?> {
+            val only = local || keptLocal
+            val chosen = Named.find(model, effort, only) { Local.forPages(only) }
+            return (chosen?.to ?: Local.forPages(only)) to chosen
+        }
+
+        /** The models a page can name in [ask], as JSON, for it to offer: only the local ones once only they may answer it. */
+        @JavascriptInterface
+        fun models(id: String, local: Boolean) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            if (hidden) return answer(id, null, HIDDEN)
+            scope.launch {
+                if (limits()?.trusted == false) {
+                    if (host == null) return@launch answer(id, null, "Not while it's checked in the chat: the page is from someone else, and asks the user once it's installed")
+                    if (!host.model()) return@launch answer(id, null, "The user said no.")
+                }
+                if (Models.list.isEmpty()) Models.fresh()
+                answer(id, Named.forPage(only = local || keptLocal), null)
+            }
+        }
 
         /**
          * Which model [ask] would go to now, for the page to show: its name, its id and whether it's local, as JSON;
          * "null" when there is none. Never its server: pages can reach the web.
          */
         @JavascriptInterface
-        fun model(id: String, local: Boolean) {
+        fun model(id: String, local: Boolean, model: String) {
             if (!allowed()) return answer(id, null, "not allowed here")
             if (hidden) return answer(id, null, HIDDEN)
             scope.launch {
                 val to = try {
-                    answering(local)
+                    answering(local, model, "").first
                 } catch (_: GatewayError) {
                     null
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: IllegalStateException) {
+                    null // none by that name
                 }
                 answer(id, to?.let { JSONObject().put("name", Local.name(it)).put("id", it.second).put("local", Local.of(it)).toString() } ?: "null", null)
             }
@@ -678,6 +719,16 @@ $SHIM_AWAY
 
         @JavascriptInterface
         fun hidden(): Boolean = hidden
+
+        /** `llamachat.onShare`: the next thing the user shared to the artifact from another app, once; "" for none. */
+        @JavascriptInterface
+        fun shared(): String = guard { page?.takeIf { !hidden }?.let(Shares::next) } ?: ""
+
+        /** The page has read what [shared] gave it. */
+        @JavascriptInterface
+        fun gotShare(key: String) {
+            page?.let { Shares.done(it, key) }
+        }
 
         /** Called by a page run hidden when its `llamachat.onWake` is done: whether it worked, and what it said. */
         var onWoke: ((Boolean, String) -> Unit)? = null

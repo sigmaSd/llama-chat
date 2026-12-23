@@ -85,7 +85,7 @@ fun RemindersScreen(close: () -> Unit) {
                 free = Schedules.runsFreely()
                 onPauseOrDispose { }
             }
-            if (!free && (Schedules.list.isNotEmpty() || Schedules.reminders.isNotEmpty())) {
+            if (!free && Schedules.needsBackground()) {
                 HorizontalDivider()
                 Text(
                     "Android may hold these back while Llama Chat is in the background, until you open it." +
@@ -286,7 +286,7 @@ private fun SchedulesSection(askNotifications: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(s.whenText + if (s.local) " · local models only" else "", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(s.whenText + (s.modelText?.let { " · $it" } ?: if (s.local) " · local models only" else ""), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text(s.prompt, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
                 }
                 Switch(checked = s.enabled, onCheckedChange = { Schedules.put(s.copy(enabled = it)) })
@@ -325,12 +325,15 @@ private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
     // Once a month on this day; 0 for the days of the week.
     var monthDay by remember { mutableStateOf(start.monthDay) }
     var local by remember { mutableStateOf(start.local) }
+    var model by remember { mutableStateOf(start.model) }
+    // (a cloud one can't run what's for local models)
+    val kept = model?.takeUnless { r -> local && Local.of(r, Prefs.current)?.let(Local::of) != true }
     val time = rememberTimePickerState(start.hour, start.minute, is24Hour = true)
     AlertDialog(
         onDismissRequest = { onDone(null) },
         confirmButton = {
             TextButton(enabled = prompt.isNotBlank(), onClick = {
-                onDone(start.copy(prompt = prompt.trim(), hour = time.hour, minute = time.minute, days = if (monthDay > 0) emptySet() else days, monthDay = monthDay, enabled = true, local = local))
+                onDone(start.copy(prompt = prompt.trim(), hour = time.hour, minute = time.minute, days = if (monthDay > 0) emptySet() else days, monthDay = monthDay, enabled = true, local = local, model = kept, effort = start.effort.takeIf { kept != null && kept == start.model }))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
@@ -378,6 +381,7 @@ private fun ScheduleEditor(start: Schedule, onDone: (Schedule?) -> Unit) {
                     }
                     Switch(checked = local, onCheckedChange = { local = it })
                 }
+                UseModel("Model", "What runs it.", kept, if (local) "A local one" else "The one picked by then", if (local) Models.chat.filter(Local::of) else Models.chat) { model = it }
             }
         },
     )

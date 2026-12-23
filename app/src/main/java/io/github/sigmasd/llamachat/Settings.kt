@@ -117,7 +117,10 @@ class App : Application() {
         Browser.init(this)
         Schedules.init(this)
         Answering.init(this)
+        Background.init(this)
+        Tailscale.init(this)
         Files.init(this)
+        Shares.init(this)
         Artifacts.init(this)
         Backup.keepDaily(this)
         if (restored != null) {

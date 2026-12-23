@@ -46,7 +46,14 @@ data class Schedule(
     val artifact: String = "",
     /** Only a local model runs it ([Local.pick]), whatever is picked by then. */
     val local: Boolean = false,
+    /** The model that runs it, whatever is picked by then, and how hard it thinks; null: the picked one, as picked. */
+    val model: ModelRef? = null,
+    val effort: String? = null,
 ) {
+    /** "Opus (Claude), high", or null when it has none of its own. */
+    val modelText: String?
+        get() = model?.let { r -> (Local.of(r, Prefs.current)?.let { Local.name(it) } ?: shortModel(r.model)) + (effort?.takeIf { it.isNotEmpty() }?.let { ", " + Thinking.name(it).lowercase().let { e -> if (e == "off") "no thinking" else e } }.orEmpty()) }
+
     val isPage get() = artifact.isNotEmpty()
 
     /** The request's start, cut at a word (a page's: its name). */
@@ -135,7 +142,7 @@ object Schedules {
                 for (i in 0 until a.length()) {
                     val s = a.getJSONObject(i)
                     val d = s.optJSONArray("days") ?: JSONArray()
-                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()), s.optInt("monthDay"), s.optString("artifact"), s.optBoolean("local"))
+                    list += Schedule(s.getString("id"), s.getString("prompt"), s.getInt("hour"), s.getInt("minute"), (0 until d.length()).map { d.getInt(it) }.toSet(), s.optBoolean("enabled", true), s.optLong("lastRun", System.currentTimeMillis()), s.optInt("monthDay"), s.optString("artifact"), s.optBoolean("local"), s.optString("model").takeIf { it.isNotEmpty() }?.let { ModelRef(s.optString("server"), it) }, s.opt("effort") as? String)
                 }
             }
             j.optJSONArray("reminders")?.let { a ->
@@ -168,7 +175,7 @@ object Schedules {
         val j = JSONObject()
             .put("schedules", JSONArray().apply {
                 list.forEach { s ->
-                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay).put("artifact", s.artifact).put("local", s.local))
+                    put(JSONObject().put("id", s.id).put("prompt", s.prompt).put("hour", s.hour).put("minute", s.minute).put("days", JSONArray(s.days.sorted())).put("enabled", s.enabled).put("lastRun", s.lastRun).put("monthDay", s.monthDay).put("artifact", s.artifact).put("local", s.local).put("server", s.model?.server).put("model", s.model?.model).put("effort", s.effort))
                 }
             })
             .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("alarm", it.alarm).put("group", it.group).put("page", it.page)) } })
@@ -207,9 +214,16 @@ object Schedules {
             ranToTheEnd(s.id)
             return
         }
+        val own = s.model?.let { Local.of(it, Prefs.current) }
+        if (s.model != null && own == null) {
+            ranToTheEnd(s.id)
+            return notify(CHANNEL_RESULTS, s.id.hashCode(), s.title, "Couldn't run: the server of its model, ${shortModel(s.model.model)}, isn't in the settings any more. Edit the task to pick another.", Intent(app, MainActivity::class.java))
+        }
         val c = Conversation(Task.Chat).apply {
             persist = true
             unattended = true
+            pinned = own
+            effort = s.effort
             localOnly = s.local
             name = "⏰ " + s.title
         }
@@ -363,6 +377,7 @@ object Schedules {
         else notify(CHANNEL_REMINDERS, r.id.hashCode(), "Reminder", r.text, Intent(app, MainActivity::class.java))
         reminders.removeAll { it.id == r.id }
         persist()
+        wakePages()
     }
 
     fun reminder(id: String) = reminders.firstOrNull { it.id == id }
@@ -376,6 +391,25 @@ object Schedules {
     /** Android lets the app set exact alarms: a ringing reminder is then a clock alarm, on time whatever else holds. */
     fun canAlarmExactly() = Build.VERSION.SDK_INT < 31 || alarms().canScheduleExactAlarms()
 
+    /**
+     * Whether what's set here needs the app let run in the background. Reminders that ring don't: they're clock
+     * alarms. Nor do pages' wakes, which plan days ahead and catch up ([wakePages]). Quiet reminders do where exact
+     * alarms are off or the phone's maker freezes apps; scheduled prompts do, for the network.
+     */
+    fun needsBackground() = list.any { it.enabled && !it.isPage } || reminders.any { !it.alarm } && quietHeld()
+
+    /** Whether quiet reminders may be held back while the app is out of sight. */
+    private fun quietHeld() = !canAlarmExactly() || Build.MANUFACTURER.lowercase() in FREEZERS
+
+    /** Makers whose phones freeze apps in the background, beyond what Android does (dontkillmyapp.com). */
+    private val FREEZERS = setOf("xiaomi", "redmi", "poco", "oppo", "realme", "oneplus", "vivo", "huawei", "honor", "samsung")
+
+    /**
+     * Pages whose wake was missed run now: called when a reminder comes, as the phone runs the app for it then, even
+     * one that holds back everything else.
+     */
+    private fun wakePages() = list.filter { it.isPage && it.missed() }.forEach { run(it.id) }
+
     /** A setting that keeps reminders or tasks from coming on time: said to the user, with its screen, and to the model. */
     class Hold(val user: String, val button: String, val model: String, private val action: String, private val fallback: String? = null) {
         fun open(context: Context) {
@@ -386,9 +420,10 @@ object Schedules {
 
     /**
      * What Android still needs for these to come on time: reminders that ring need exact alarms (then nothing
-     * holds them back) and may show full screen; quiet ones and scheduled tasks need to run in the background.
+     * holds them back) and may show full screen; scheduled [tasks] need to run in the background, and on some phones
+     * quiet ones too ([needsBackground]).
      */
-    fun holds(ringing: Boolean, quiet: Boolean): List<Hold> = buildList {
+    fun holds(ringing: Boolean, quiet: Boolean, tasks: Boolean = false): List<Hold> = buildList {
         if (ringing && !canAlarmExactly()) add(
             Hold(
                 "Reminders that ring may come late: Android hasn't let Llama Chat set exact alarms.", "Allow alarms",
@@ -403,7 +438,7 @@ object Schedules {
                 android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             ),
         )
-        if (quiet && !runsFreely()) add(
+        if ((tasks || quiet && quietHeld()) && !runsFreely()) add(
             Hold(
                 "Android may hold these back while Llama Chat is in the background, until you open it." +
                     if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) " On this phone, also turn on Autostart in the app's settings." else "",

@@ -72,6 +72,14 @@ object Browser {
     /** A script's or file's address, as the model's path when it's one of its files. */
     private fun where(url: String) = Files.pathOf(url) ?: url
 
+    /**
+     * Websites that forbid zooming can be zoomed all the same; a page of the model's own (a game) decides for itself.
+     * The browser takes up new limits only when the page's width changes as well: it's a pixel wider for a moment.
+     */
+    internal const val ZOOMABLE = """(function(){var m=[].slice.call(document.querySelectorAll('meta[name="viewport" i]')).pop();if(!m)return;
+var c=m.content,n=c.split(/[,;]/).filter(function(p){return !/^\s*(user-scalable|maximum-scale)\s*=/i.test(p)}).join(',');if(n===c)return;
+var yes=',user-scalable=yes,maximum-scale=10';m.content='width='+(innerWidth+1)+yes;setTimeout(function(){m.content=n+yes},100)})()"""
+
     /** The page shown, for the live view's title bar. */
     var url by mutableStateOf("")
         private set
@@ -93,6 +101,9 @@ object Browser {
         settings.domStorageEnabled = true
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
+        // Two fingers or a double tap zoom, without the old + and - buttons.
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
         // The model's pages keep their data in its files; other sites get nothing from it (Files.Bridge checks).
         addJavascriptInterface(Files.Bridge({ Files.Bridge.onPage }).also { it.web = this }, "llamachatNative")
         webViewClient = object : WebViewClient() {
@@ -133,6 +144,7 @@ object Browser {
                     view.clearHistory() // back would load the page it was refused to leave from
                 }
                 Files.Bridge.onPage = Files.pathOf(url) != null
+                if (!Files.Bridge.onPage) view.evaluateJavascript(ZOOMABLE, null)
                 loads++
                 if (!url.startsWith("http")) return // the start page
                 this@Browser.url = url
@@ -234,6 +246,7 @@ object Browser {
         if (wrapper?.baseContext !== context) return
         (v.parent as? ViewGroup)?.removeView(v)
         wrapper?.baseContext = app
+        v.zoomBy(0.02f) // all the way out: the model's pictures of the page show it as it was
         v.offscreen()
     }
 

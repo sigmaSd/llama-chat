@@ -150,8 +150,57 @@ class QuickModel : ViewModel() {
             QuickActivity.ACTION_QUICK -> use(Task.Chat)
             else -> {
                 use(Task.Share)
-                prepareShare(context.applicationContext, intent)
+                val app = context.applicationContext
+                val picked = Artifacts.ofShortcut(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID))
+                if (picked == null) prepareShare(app, intent) else opening = picked
+                viewModelScope.launch {
+                    val g = withContext(Dispatchers.IO) { Shares.of(app, intent).also { g -> takers = Artifacts.list.toList().filter { g.goesTo(Artifacts.accepts(it)) } } }
+                    given = g
+                    if (picked == null) return@launch
+                    // (its new version may take less than what Android's menu remembers)
+                    if (picked !in takers) shareError = "${picked.name} doesn't take this" else openIn(app, picked)
+                    if (openWith == null) {
+                        opening = null
+                        prepareShare(app, intent)
+                    }
+                }
             }
+        }
+    }
+
+    /** What was shared, as an artifact gets it, and the artifacts that take it. */
+    private var given: Given? = null
+    var takers by mutableStateOf<List<Artifact>>(emptyList())
+        private set
+
+    /** It's being copied for this one. */
+    var opening by mutableStateOf<Artifact?>(null)
+        private set
+
+    /** It's ready: the sheet closes, and this one opens. */
+    var openWith by mutableStateOf<Artifact?>(null)
+        private set
+    var shareError by mutableStateOf<String?>(null)
+        private set
+
+    fun shareTo(context: Context, a: Artifact) {
+        if (opening != null) return
+        opening = a
+        viewModelScope.launch {
+            openIn(context.applicationContext, a)
+            if (openWith == null) opening = null
+        }
+    }
+
+    private suspend fun openIn(context: Context, a: Artifact) {
+        try {
+            Shares.hand(context, a, given ?: return)
+            Artifacts.shared(a)
+            openWith = a
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            shareError = "Couldn't share it to ${a.name}: ${e.message ?: e}"
         }
     }
 
@@ -340,7 +389,14 @@ class QuickActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         vm.start(this, intent)
-        setContent { AppTheme { Sheet(vm, this); BrowserView(); PublishView(); InstallView() } }
+        setContent {
+            AppTheme {
+                vm.openWith?.let { a -> LaunchedEffect(a) { Artifacts.open(this@QuickActivity, a); finish() } }
+                val picked = vm.opening
+                if (picked != null) Opening(picked) else Sheet(vm, this)
+                BrowserView(); PublishView(); InstallView()
+            }
+        }
     }
 
     override fun onResume() {
@@ -377,6 +433,41 @@ class QuickActivity : ComponentActivity() {
         if (vm.conversation.messages.isNotEmpty()) vm.handOff()
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
+    }
+}
+
+/** What was shared is being copied for [a], which opens next. */
+@Composable
+private fun Opening(a: Artifact) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.25f)).navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+        Surface(Modifier.padding(8.dp).fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.background, shadowElevation = 8.dp) {
+            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                ArtifactIcon(a, 36.dp)
+                Text("Opening ${a.name}…", Modifier.weight(1f))
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        }
+    }
+}
+
+/** The user's artifacts that take what was shared: a tap opens one with it, instead of asking the model. */
+@Composable
+private fun Takers(vm: QuickModel, activity: QuickActivity) {
+    if (vm.task != Task.Share || vm.conversation.messages.isNotEmpty()) return
+    vm.shareError?.let { Text(it, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    if (vm.takers.isEmpty()) return
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Open in", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.outline)
+        vm.takers.forEach { a ->
+            Row(
+                Modifier.clip(RoundedCornerShape(20.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                    .clickable { vm.shareTo(activity, a) }.padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ArtifactIcon(a, 24.dp)
+                Text(a.name, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
@@ -420,6 +511,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Source(vm)
+                Takers(vm, activity)
 
                 val list = c.messages.filter { it.role != Role.Tool && !it.auto }
                 // The selected text is shown above; its message would only repeat it.
@@ -469,6 +561,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     text = (taken.map { it.shown ?: it.content } + text).filter { it.isNotBlank() }.joinToString("\n\n")
                     attach.images += taken.flatMap { it.images }
                 }
+                TailscaleNotice(c, Modifier.padding(bottom = 6.dp))
                 CloudNotice(c)
                 PausedNotice(c)
                 QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(bottom = 6.dp))
@@ -552,15 +645,17 @@ private fun ScreenChips(vm: QuickModel, lang: String) {
     ).forEach { (label, request) -> Pill(label) { vm.ask(request) } }
 }
 
-/** The screen, once added: its screenshot (or a note when there's only its text); a tap takes it off. */
+/** The screen, once added: its screenshot (or a note when there's only its text); a tap shows it whole, its ✕ takes it off. */
 @Composable
 private fun ScreenAttachment(vm: QuickModel) {
     if (vm.task != Task.Assist || !vm.withScreen) return
     val sc by ScreenContext.state.collectAsState()
     val shot = remember(sc.screenshot) { sc.screenshot?.asImageBitmap() }
-    Box(Modifier.padding(start = 6.dp, top = 6.dp).clickable { vm.withScreen = false }) {
+    var big by remember { mutableStateOf(false) }
+    if (big && shot != null) Pictures(1, 0, { big = false }) { shot }
+    Box(Modifier.padding(start = 6.dp, top = 6.dp)) {
         if (shot != null) {
-            Image(shot, "The screen", Modifier.height(72.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)))
+            Image(shot, "The screen", Modifier.height(72.dp).clip(RoundedCornerShape(10.dp)).clickable { big = true }.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)))
         } else {
             Text(
                 if (sc.complete) "Screen text" else "Reading the screen…",
@@ -570,7 +665,7 @@ private fun ScreenAttachment(vm: QuickModel) {
         }
         Text(
             "✕",
-            Modifier.align(Alignment.TopEnd).padding(3.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp),
+            Modifier.align(Alignment.TopEnd).clickable(onClickLabel = "Remove it") { vm.withScreen = false }.padding(start = 10.dp, bottom = 10.dp, top = 3.dp, end = 3.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp),
             color = androidx.compose.ui.graphics.Color.White,
             style = MaterialTheme.typography.labelSmall,
         )

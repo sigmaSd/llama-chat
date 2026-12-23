@@ -108,6 +108,10 @@ class ChatModel : ViewModel() {
     var conversation by mutableStateOf(newChat())
         private set
 
+    init {
+        Live.current = conversation
+    }
+
     /** The artifact the next message asks to change (from Artifacts' "Change with Llama Chat"). */
     var changing by mutableStateOf<Artifact?>(null)
 
@@ -117,7 +121,12 @@ class ChatModel : ViewModel() {
         // A scheduled run's chat goes on when the user leaves it, and so does any chat still answering.
         if (conversation !in Schedules.live.values) conversation.leave()
         c.onScreen = true
+        // Answered so far by a model chosen for it (a scheduled task's): what's said here goes to the picked one.
+        c.pinned = null
+        c.effort = null
         conversation = c
+        Live.current = c
+        c.takeWork()
     }
 
     fun startNew() = take(newChat())
@@ -140,6 +149,7 @@ class ChatModel : ViewModel() {
     }
 
     fun delete(id: String) {
+        Background.forget(id)
         Live.find(id)?.takeIf { it !== conversation }?.let { it.persist = false; it.stop(); it.close() }
         History.delete(id)
         if (conversation.id == id) startNew()
@@ -157,6 +167,7 @@ class ChatModel : ViewModel() {
     }
 
     override fun onCleared() {
+        if (Live.current === conversation) Live.current = null
         if (conversation !in Schedules.live.values) conversation.leave()
     }
 }
@@ -183,6 +194,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Checked each time the chat shows: the server or the phone's network may have come or gone meanwhile.
         Models.load()
+        Background.resume()
+        Live.current?.takeWork()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -373,7 +386,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     }
                 }
             } else {
-                val list = c.messages.filter { it.role != Role.Tool && !it.auto }
+                val list = c.messages.filter { it.role != Role.Tool && (!it.auto || it.shown != null) }
                 val listState = androidx.compose.foundation.lazy.rememberLazyListState()
                 FollowsYou(listState, list.size, list.count { it.role == Role.User }, c)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -458,8 +471,10 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                     }
                 }
             }
+            TailscaleNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             CloudNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             PausedNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
+            BackgroundWork(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             Composer(
                 text = text,
@@ -673,6 +688,10 @@ private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -
                         if (Live.find(chat.id)?.busy == true) {
                             androidx.compose.material3.CircularProgressIndicator(Modifier.padding(start = 8.dp).size(14.dp).semantics { contentDescription = "Answering" }, strokeWidth = 2.dp, color = colors.primary)
                         }
+                        else if (Background.list.any { it.chat == chat.id }) {
+                            val ready = Background.ended(chat.id).isNotEmpty()
+                            Text(if (ready) "Result ready" else "Working", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall, color = if (ready) colors.primary else colors.outline)
+                        }
                         if (chat.pinned && found != null) Ic(R.drawable.ic_pin, "Pinned", Modifier.padding(start = 8.dp).size(16.dp), colors.outline)
                     }
                     if (above) HorizontalDivider(Modifier.align(Alignment.TopCenter), thickness = 2.dp, color = colors.primary)
@@ -710,7 +729,7 @@ private fun ChatList(found: List<ChatInfo>?, current: String, onOpen: (String) -
 
 /** A setting for the model of one use: [picked], or [none] (null). */
 @Composable
-private fun UseModel(title: String, about: String, picked: ModelRef?, none: String, models: List<Model>, pick: (ModelRef?) -> Unit) {
+fun UseModel(title: String, about: String, picked: ModelRef?, none: String, models: List<Model>, pick: (ModelRef?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val listed = picked?.let { r -> models.firstOrNull { it.id == r.model && it.server == r.server } }
     Box {
@@ -913,7 +932,7 @@ private fun SettingsScreen(vm: ChatModel, openTools: () -> Unit, close: () -> Un
                 val listed = Models.list.firstOrNull { it.server == server.baseUrl && it.isChat }
                 val local = Local.of(server, listed?.id.orEmpty(), listed)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(if (local) R.drawable.ic_home else R.drawable.ic_cloud, null, Modifier.padding(end = 8.dp).size(18.dp), MaterialTheme.colorScheme.outline)
+                    Ic(if (local) R.drawable.ic_home else R.drawable.ic_cloud, null, Modifier.padding(end = 8.dp).size(18.dp), if (local) homeColor else MaterialTheme.colorScheme.outline)
                     Column(Modifier.weight(1f)) {
                         Text("Local", style = MaterialTheme.typography.bodyMedium)
                         Text(

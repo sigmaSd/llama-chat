@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -49,6 +50,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -64,6 +66,8 @@ class ArtifactActivity : ComponentActivity() {
     private var web: WebView? = null
     private var bridge: Files.Bridge? = null
     private var id = ""
+    /** The artifact as it was when its page was loaded: all its files come from that version ([refresh]). */
+    private lateinit var loaded: Artifact
     private val scope = MainScope()
 
     /** A tool call waiting for the user's OK: its answer is no (null), once (false), or always (true). */
@@ -79,6 +83,9 @@ class ArtifactActivity : ComponentActivity() {
 
     /** Said yes to its model since it was opened. */
     private var modelOk = false
+
+    /** Said yes to the cloud models it names since it was opened. */
+    private var cloudOk = false
 
     /** Websites asked about since it was opened: once each, and not without end. */
     private val asked = HashSet<String>()
@@ -160,6 +167,15 @@ class ArtifactActivity : ComponentActivity() {
             val always = want("Use your model?", "“${a.name}” wants to ask the model you use here. What it asks goes to your server, and counts there.", always = true) ?: return false
             modelOk = true
             if (always) Artifacts.allow(a, Outside.MODEL)
+            true
+        }
+
+        override suspend fun cloud(model: String): Boolean = oneAtATime.withLock {
+            val a = Artifacts.get(id) ?: return false
+            if (cloudOk || Outside.CLOUD in a.allowed) return true
+            val always = want("Use a cloud model?", "“${a.name}” wants to ask $model, which runs in the cloud. Your artifacts ask a local model otherwise: what this one asks would leave your computer.", always = true) ?: return false
+            cloudOk = true
+            if (always) Artifacts.allow(a, Outside.CLOUD)
             true
         }
 
@@ -300,6 +316,7 @@ class ArtifactActivity : ComponentActivity() {
         }
         describe(a)
         id = a.id
+        loaded = a
         val frame = FrameLayout(this)
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val plain = if (night) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
@@ -318,10 +335,12 @@ class ArtifactActivity : ComponentActivity() {
         w.addJavascriptInterface(bridge!!, "llamachatNative")
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                Artifacts.answer(a, request.url)
+                Artifacts.answer(loaded, request.url)
 
             // Its own pages open here; links to the web open in the phone's browser.
             override fun onPageFinished(view: WebView, url: String) {
+                if (fresh) view.clearHistory() // back doesn't go to the version before
+                fresh = false
                 view.evaluateJavascript(PAGE_COLORS) { json ->
                     val colors = runCatching { org.json.JSONArray(org.json.JSONTokener(json).nextValue() as String) }.getOrNull() ?: return@evaluateJavascript
                     val top = parse(colors.optString(0)) ?: return@evaluateJavascript
@@ -360,6 +379,28 @@ class ArtifactActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) {
             if (w.canGoBack()) w.goBack() else finish()
         }
+        // Changed while it shows (the screen split with the chat).
+        scope.launch { snapshotFlow { Artifacts.get(id)?.version }.collect { if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refresh() } }
+    }
+
+    /** Its page was just loaded again, for another version. */
+    private var fresh = false
+
+    /**
+     * The model saved a new version since the page was loaded (or the user went back to an earlier one): it starts
+     * again with that one. Deleted since, it closes.
+     */
+    private fun refresh() {
+        if (id.isEmpty()) return
+        val now = Artifacts.get(id) ?: return finish()
+        if (now.version == loaded.version) return
+        val newer = now.version > loaded.version
+        loaded = now
+        describe(now)
+        network()
+        fresh = true
+        web?.loadUrl(Artifacts.url(now))
+        Toast.makeText(this, if (newer) "Updated to version ${now.version}" else "Back to version ${now.version}", Toast.LENGTH_SHORT).show()
     }
 
     /** The OK a tool call waits for, with the page's name: once, or from now on for this tool. */
@@ -490,6 +531,7 @@ class ArtifactActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         bridge?.back()
+        refresh()
     }
 
     override fun onPause() {
@@ -505,6 +547,8 @@ class ArtifactActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Something shared to it while it was open (a page still loading asks by itself).
+        if (!fresh) web?.evaluateJavascript("window.__llamachatShare&&window.__llamachatShare()", null)
         // Read each time: the switch may have changed while it was in the background.
         val full = Artifacts.get(id)?.fullScreen == true
         WindowCompat.getInsetsController(window, window.decorView).apply {

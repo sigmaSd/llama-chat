@@ -60,6 +60,12 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var install by mutableStateOf<Install?>(null)
     /** A termux command the user may answer with "run all in this chat": what that yes is kept in. */
     var session by mutableStateOf<Termux.Session?>(null)
+    /** A `wait` the user ended: they saw that what it's for is done, or don't want to wait. */
+    var skipped by mutableStateOf(false)
+    /** The model it names (an agent's, a new chat's, a scheduled task's), once found. */
+    var chosen by mutableStateOf<Chosen?>(null)
+    /** It would give a cloud model something from a chat on a local one: its card says so, and asks. */
+    var leaving by mutableStateOf(false)
     private var decision = CompletableDeferred<Context?>()
 
     /** Its arguments; while they're still coming, as much as has come (so a file's card shows its name and size). */
@@ -146,12 +152,14 @@ object Tools {
 
     private val withNewChat: JSONArray by lazy {
         JSONArray().apply {
-            for (i in 0 until withAgent.length()) put(withAgent.get(i))
+            // Kept in the history, it can also leave an agent or a command to work, and get what came of it later.
+            for (i in 0 until definitions.length()) put(if (nameAt(definitions, i) == "wait") wait(jobs = true) else definitions.get(i))
+            handing(background = true).forEach { put(it) }
             put(
                 fn(
                     "new_chat",
                     "Go on in a new chat, when the user asks for one (this one is long, or its context is filling up). It starts from your brief and opens in place of this chat, which stays in the history.",
-                    JSONObject().put("brief", p("string", "All the new chat needs, as it sees nothing of this one: the goal, what was decided and the user's answers, what's done (files, tasks, reminders), and what's left to do next.")),
+                    choosing(JSONObject(), "Optional: the model the new chat goes on with, when the user asks for one: it's picked in the app from then on").put("brief", p("string", "All the new chat needs, as it sees nothing of this one: the goal, what was decided and the user's answers, what's done (files, tasks, reminders), and what's left to do next.")),
                     listOf("brief"),
                 ),
             )
@@ -161,29 +169,54 @@ object Tools {
     private val withAgent: JSONArray by lazy {
         JSONArray().apply {
             for (i in 0 until definitions.length()) put(definitions.get(i))
-            put(
-                fn(
-                    "agent",
-                    "Hand a task to an agent with the same tools and a context of its own; it reports back when done. For research and other work that takes many pages or steps.",
-                    JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation."))
-                        .put("local", p("boolean", "true: only a model running on the user's own computer does it, when they ask for that (it fails when there is none). Default: the model you are")),
-                    listOf("task"),
-                ),
-            )
-            // (not for agents: the user reads each command in the chat it's for)
-            put(
-                fn(
-                    "termux",
-                    "Run a command in Termux, a Linux terminal on the user's phone (bash, no root), and get its output once it ends. For what no other tool does: network checks, scripts, git, ssh, converting files. " +
-                        "Install what's missing with pkg install -y (nmap, python, git…); without root, nmap needs -sT, or -sn --unprivileged. Nothing can be typed in while it runs, so pass flags that answer questions. " +
-                        "A cd holds for the next command. Its files are its own: write_file and read_file don't reach them, nor it the app's. " +
-                        "The user reads each command before it runs: keep them short and clear, and never delete or change what they didn't ask about.",
-                    JSONObject().put("command", p("string", "The command, for bash")).put("seconds", p("integer", "Its time limit (default ${Termux.SECONDS}, at most ${Termux.MAX_SECONDS})")),
-                    listOf("command"),
-                ),
-            )
+            handing(background = false).forEach { put(it) }
         }
     }
+
+    /** The model and effort a call may name. */
+    private fun choosing(o: JSONObject, model: String) = o.put("model", p("string", "$model. A name is enough (\"opus\", \"qwen\"); list_models gives them"))
+        .put("effort", p("string", "Optional: how hard it thinks, when the user asks: low, medium, high, max, off… (list_models says what each takes)"))
+
+    /** What to do with a call left to work beside the chat, said on both tools that can be. */
+    private const val LATER = "true: don't wait for it. You get a job number at once and go on, or end your answer; what came of it is given to you in this chat when it's done, even after your answer ended. "
+
+    /** The tools a user's chat has and an agent doesn't. */
+    private fun handing(background: Boolean): List<JSONObject> = listOf(
+        fn(
+            "agent",
+            "Hand a task to an agent with the same tools and a context of its own; it reports back when done. For research and other work that takes many pages or steps.",
+            JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation."))
+                .let { choosing(it, "Optional: the model that does it, when the user asks for one. Default: the model you are") }
+                .put("local", p("boolean", "true: only a model running on the user's own computer does it, when they ask for that (it fails when there is none)"))
+                .apply { if (background) put("background", p("boolean", LATER + "For long work, so the user can go on talking to you. It shares the browser with you, so leave browse to it meanwhile. Default false")) },
+            listOf("task"),
+        ),
+        // (not for agents: the user reads each command in the chat it's for)
+        fn(
+            "termux",
+            "Run a command in Termux, a Linux terminal on the user's phone (bash, no root), and get its output once it ends. For what no other tool does: network checks, scripts, git, ssh, converting files. " +
+                "Install what's missing with pkg install -y (nmap, python, git…); without root, nmap needs -sT, or -sn --unprivileged. Nothing can be typed in while it runs, so pass flags that answer questions. " +
+                "A cd holds for the next command. Its files are its own: write_file and read_file don't reach them, nor it the app's. " +
+                "The user reads each command before it runs: keep them short and clear, and never delete or change what they didn't ask about.",
+            JSONObject().put("command", p("string", "The command, for bash"))
+                .put("seconds", p("integer", "Its time limit (default ${Termux.SECONDS}, at most ${Termux.MAX_SECONDS}" + (if (background) "; in the background ${Background.SECONDS}, at most ${Background.MAX_SECONDS}" else "") + ")"))
+                .apply { if (background) put("background", p("boolean", LATER + "For what takes more than a minute or two (a download, a build, a long scan). Default false")) },
+            listOf("command"),
+        ),
+    )
+
+    private const val WAIT = 60
+    private const val WAIT_JOB = 900
+
+    private fun wait(jobs: Boolean) = fn(
+        "wait",
+        "Wait some seconds, when something needs time before you look at it again (a page that plays or loads, then browser_screenshot)." +
+            if (jobs) " With job: until that background job ends, when you can't go on without it; you get what came of it." else "",
+        JSONObject().put("seconds", p("integer", "How long, at most $WAIT" + if (jobs) " (with job: the longest to wait for it, at most and by default $WAIT_JOB)" else ""))
+            .apply { if (jobs) put("job", p("integer", "Optional: the background job's number")) },
+        if (jobs) emptyList() else listOf("seconds"),
+    )
+
 
     private val definitions: JSONArray = JSONArray().apply {
         put(fn("web_search", "Search the web. Returns titles, links and snippets.", JSONObject().put("query", p("string", "What to search for")), listOf("query")))
@@ -294,6 +327,7 @@ object Tools {
                     .put("time", p("string", "HH:MM, 24-hour"))
                     .put("days", JSONObject().put("type", "array").put("description", "Optional: only on these days").put("items", JSONObject().put("type", "string").put("enum", JSONArray(DAY_NAMES))))
                     .put("day_of_month", p("integer", "Optional: run once a month, on this day (1 to 28), instead of every day"))
+                    .let { choosing(it, "Optional: the model that runs it, whatever they use by then, when the user asks for one (\"default\" goes back to the one they use)") }
                     .put("local", p("boolean", "true: only a model running on the user's own computer runs it, whatever model they use by then: for a task that reads private things (notifications, calendar, email), or when they ask. Default false"))
                     .put("id", p("string", "Only to change a task that exists: its id, from list_scheduled_tasks. Leave it out for a new task")),
                 listOf("prompt", "time"),
@@ -382,6 +416,15 @@ object Tools {
         )
         put(
             fn(
+                "list_models",
+                "The models of the user's servers: their ids, which run on the user's own computer or in the cloud, and the efforts each takes. For when they ask, or to name one (in agent, schedule_task, or a page's llamachat.ask).",
+                JSONObject().put("search", p("string", "Optional: only those with this in their name")),
+                emptyList(),
+            ),
+        )
+        put(wait(jobs = false))
+        put(
+            fn(
                 "calculate",
                 "Run JavaScript to work something out exactly (sums, dates, a list of times): the last expression's value comes back, with what console.log printed. No web or files; stopped after 5 seconds. Use it rather than counting in your head.",
                 JSONObject().put("code", p("string", "The script, e.g. times.map(t => …)")),
@@ -394,9 +437,11 @@ object Tools {
                 "write_file",
                 "Write a file in the app's storage, which lasts between chats and scheduled runs: notes (notes/list.md), data (a timetable as CSV or JSON), and web pages (HTML, JS, CSS) to show with open_page. It replaces the file of that path. " +
                     "A page's relative links load its other files, and its scripts can use llamachat.read(path), llamachat.write(path, text), llamachat.list() and llamachat.remove(path) to keep data in the files, " +
-                    "and await llamachat.ask(prompt, {system, images, local}) to have you answer something for it (your reply's text), with images a list of pictures you'll see (data URLs, URLs, Files or Blobs, canvases, <img> or <video> elements), " +
+                    "and await llamachat.ask(prompt, {system, images, local, model, effort}) to have you answer something for it (your reply's text), with images a list of pictures you'll see (data URLs, URLs, Files or Blobs, canvases, <img> or <video> elements), " +
                     "and local: true for private data, so that only a model on the user's own computer answers (it fails when there is none). " +
-                    "await llamachat.model({local}) gives the model an ask would go to now, to show in the page: {name, id, local} (local: true when it runs on the user's own computer), or null when there is none; " +
+                    "Leave model out, so the user's choice in Settings answers, unless they asked for a given one: model takes a name or an id, effort how hard it thinks (it doesn't by default, for speed), and an ask fails when the model isn't there. " +
+                    "await llamachat.models({local}) lists what model can be, for a page that lets them choose: [{id, name, local, ready, efforts}]. " +
+                    "await llamachat.model({local, model}) gives the model an ask would go to now, to show in the page: {name, id, local} (local: true when it runs on the user's own computer), or null when there is none; " +
                     "the user can switch models, so get it again before each ask. A page can also fetch the web. " +
                     "Its scripts can use your tools too: await llamachat.tool(name, {arguments}) gives your result's text (remind, set_alarm, read_calendar, web_search, get_location…; " +
                     "it fails when not done), and what needs the user's OK asks them in the artifact. llamachat.notify(title, text) shows a notification now: " +
@@ -412,6 +457,10 @@ object Tools {
                     "Take times from an API when there's one (prayer times: api.aladhan.com, a month per request), keep its last answer (localStorage) and plan from that, so a run without internet still works. " +
                     "Plan about 10 days ahead, and plan again on wake, each time the page opens, and when its settings change. " +
                     "llamachat.hidden is true while it runs hidden: then only its files, localStorage, its reminders and notify work. " +
+                    "An artifact can also receive what the user shares from other apps: put <meta name=\"llamachat-share\" content=\"text, link, image/*\"> in its first page's head " +
+                    "(needed: it's what the phone offers it for; any of text, link, and file types such as image/*, audio/*, video/*, application/pdf, or */* for all files), and call llamachat.onShare?.(async ({title, text, url, files}) => {…}) as the page loads: " +
+                    "files are File objects, and text, url and title are '' when there are none. It's then in the phone's share menu, and in the sheet Llama Chat opens for a share. " +
+                    "To check it, llamachat.testShare({text, url, files}) calls it as a share would. " +
                     "While you check a page, its notifications and the tools that ask the user don't run: the page's reading says what it did, so don't check with read_notifications.",
                 JSONObject().put("path", p("string", "Like notes/shopping.md or fajr/index.html")).put("content", p("string", "The whole file")),
                 listOf("path", "content"),
@@ -581,13 +630,17 @@ object Tools {
     }
 
     /** One line for the card (with why it asks, when it's only because the chat read email). */
-    fun describe(call: ToolCall): String =
+    fun describe(call: ToolCall): String = if (call.leaving && call.state == ToolCall.State.Confirm) {
+        val a = call.args
+        "This chat is on a local model, and ${call.chosen?.text} runs in the cloud. It would get this:\n\n" + a.optString(if (call.name == "agent") "task" else "brief") + if (call.guarded) "\n\nThis chat read your email: check that nothing private goes out." else ""
+    } else
         (call.install?.text?.takeIf { call.state == ToolCall.State.Confirm } ?: line(call)) + if (call.guarded && call.state == ToolCall.State.Confirm) "\nThis chat read your email: check that nothing private goes out." else ""
 
     private fun line(call: ToolCall): String {
         val a = call.args
         return when (call.name) {
-            "agent" -> (if (a.optBoolean("local")) "Local agent: " else "Agent: ") + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it }
+            "agent" -> (if (a.optBoolean("local")) "Local agent" else "Agent") + (by(call)?.let { " ($it)" } ?: "") + ": " + a.optString("task").lineSequence().first().let { if (it.length > 90) it.take(90).substringBeforeLast(' ') + "…" else it } + beside(a)
+            "wait" -> if (a.has("job")) "Wait for background job ${a.optInt("job")}" else "Wait ${a.optInt("seconds").coerceIn(1, WAIT)} s"
             "web_search" -> "Search: ${a.optString("query")}"
             "read_page" -> "Read ${short(a.optString("url"))}" + (a.optJSONArray("keep")?.takeIf { it.length() > 0 }?.let { k -> " (" + (0 until k.length()).joinToString(", ") { k.optString(it) } + ")" } ?: "") +
                 (a.optInt("offset").takeIf { it > 0 }?.let { " from $it" } ?: "")
@@ -622,7 +675,7 @@ object Tools {
             "open_app" -> "Open ${a.optString("name")}"
             "get_location" -> if (call.state == ToolCall.State.Confirm) "Share your approximate location" else "Location"
             "flashlight" -> "Flashlight " + if (a.optBoolean("on")) "on" else "off"
-            "schedule_task" -> schedule(a)?.let { (if (Schedules.list.any { s -> s.id == it.id }) "Change to " else "") + "${it.whenText}: “${it.prompt}”" + if (it.local) " · local models only" else "" } ?: "Schedule “${a.optString("prompt")}”"
+            "schedule_task" -> schedule(a)?.let { (if (Schedules.list.any { s -> s.id == it.id }) "Change to " else "") + "${it.whenText}: “${it.prompt}”" + (by(call) ?: it.modelText)?.let { m -> " · $m" }.orEmpty() + if (it.local) " · local models only" else "" } ?: "Schedule “${a.optString("prompt")}”"
             "remind" -> reminders(a).let { list ->
                 val ringing = list.count { it.alarm }
                 when {
@@ -648,10 +701,11 @@ object Tools {
             "media" -> "Media: " + a.optString("action").replace('_', '/')
             "do_not_disturb" -> "Do Not Disturb " + if (a.optBoolean("on")) "on" else "off"
             "copy_text" -> "Copy “${a.optString("text").take(60)}”"
-            "termux" -> "Termux: ${a.optString("command").trim()}"
+            "termux" -> "Termux: ${a.optString("command").trim()}" + beside(a)
             "ping" -> "Ping ${a.optString("host").trim().take(80)}"
             "calculate" -> "Calculate"
-            "new_chat" -> "Continue in a new chat"
+            "new_chat" -> "Continue in a new chat" + (by(call)?.let { " with $it" } ?: "")
+            "list_models" -> "List the models" + a.optString("search").trim().let { if (it.isEmpty()) "" else ": $it" }
             "write_file" -> "Write ${a.optString("path")}" + (a.optString("content").length.takeIf { it > 0 }?.let { " · ${Files.size(it.toLong())}" } ?: "")
             "edit_file" -> "Edit ${a.optString("path")}"
             "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
@@ -672,6 +726,9 @@ object Tools {
         }
     }
 
+    /** The model (and effort) a call names, for its card. */
+    private fun by(call: ToolCall): String? = call.chosen?.text ?: listOf(call.args.optString("model"), call.args.optString("effort")).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { null }
+
     /** The confirm button's word. */
     fun verb(call: ToolCall) = when (call.name) {
         "set_alarm" -> "Set alarm"
@@ -681,6 +738,7 @@ object Tools {
         "web_search" -> "Search"
         "ping" -> "Ping"
         "termux" -> "Run"
+        "agent", "new_chat" -> "Send it"
         "read_page", "browse", "open_page" -> "Open"
         "browser_type" -> "Type it"
         "save_artifact" -> call.install?.let { if (it.update) "Update" else "Install" } ?: "Save"
@@ -700,7 +758,7 @@ object Tools {
     }
 
     /** Tools that belong to a chat: a page's `llamachat.tool` can't use them. */
-    private val chatOnly = setOf("agent", "termux", "new_chat", "save_artifact", "artifacts", "publish_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
+    private val chatOnly = setOf("agent", "termux", "wait", "list_models", "new_chat", "save_artifact", "artifacts", "publish_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
 
     /** The tools that read email, which anyone can have written to steer the model. */
     val mailReading = setOf("search_email", "read_email")
@@ -758,7 +816,7 @@ object Tools {
      * said yes (in an artifact), with this context to run it with. [mail]: the chat read email, so what
      * reaches the web asks first too ([outward]). [local]: what it gives stays with local models ([refusal]);
      * [on]: the server and model that called it, which an agent goes to as well. [termux]: what the chat's
-     * commands share; null where there are none (agents).
+     * commands share; null where there are none (agents). [chat]: the one that called it.
      */
     suspend fun run(
         call: ToolCall,
@@ -769,6 +827,7 @@ object Tools {
         local: Boolean,
         on: Pair<Server, String>? = null,
         termux: Termux.Session? = null,
+        chat: Conversation? = null,
     ): String {
         refusal(call.name, local)?.let {
             call.state = ToolCall.State.Declined
@@ -783,11 +842,27 @@ object Tools {
             // (a page that isn't there, say: saving it tells the model)
             call.install = runCatching { call.args.let { Artifacts.install(it.optString("page"), it.optString("name"), it.optString("update")) } }.getOrNull()
         }
+        if (call.name in setOf("agent", "new_chat", "schedule_task")) {
+            try {
+                call.chosen = Named.of(call.args) {
+                    if (call.name == "schedule_task") Schedules.list.firstOrNull { it.id == call.args.optString("id") }?.model?.let { Local.of(it, Prefs.current) } ?: throw IllegalStateException("effort goes with a model: name the one that runs it")
+                    else if (call.args.optBoolean("local")) Local.pick(on) else on ?: Gateway.target()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                call.state = ToolCall.State.Failed
+                return "Failed: ${e.message ?: e}"
+            }
+        }
+        // What the chat holds goes with the task or the brief: from a local model to the cloud, the user says so.
+        val abroad = call.name != "schedule_task" && call.chosen?.local == false
+        call.leaving = abroad && (on?.let(Local::of) == true || chat?.lastLocal == true)
         // The user's yes to all of a chat's commands ends once it read email; a scheduled run never has one.
         val free = call.name == "termux" && termux?.free == true && !mail && !unattended && Termux.granted(app)
         call.session = termux.takeIf { call.name == "termux" && !mail && !unattended }
-        call.guarded = mail && (call.name == "termux" || (call.name in outward && !needsConfirm(call)))
-        val ask = (needsConfirm(call) && !free) || call.guarded || call.install != null
+        call.guarded = mail && (call.name == "termux" || abroad && call.chosen?.to != on || (call.name in outward && !needsConfirm(call)))
+        val ask = (needsConfirm(call) && !free) || call.guarded || call.leaving || call.install != null
         if (confirmed != null) {
             context = confirmed
         } else if (call.guarded && unattended) {
@@ -814,7 +889,18 @@ object Tools {
         }
         call.state = ToolCall.State.Running
         return try {
-            val result = if (call.name == "agent") agent(call, unattended, mail, local, on) else execute(context, call, unattended, history, termux)
+            // Only a chat in the history can be given something later.
+            val beside = call.args.optBoolean("background") && chat != null && chat.persist && chat.task == Task.Chat && !unattended
+            val result = when {
+                call.name == "agent" && beside -> {
+                    val to = call.chosen?.to ?: if (call.args.optBoolean("local")) Local.pick(on) else on ?: Gateway.target()
+                    left(Background.agent(chat!!.id, call.args.optString("task"), to, mail, local && Local.of(to), call.chosen?.effort))
+                }
+                call.name == "termux" && beside -> left(Background.termux(chat!!.id, call.args.optString("command"), call.args.optInt("seconds", Background.SECONDS), termux!!.folder, local))
+                call.name == "agent" -> agent(call, unattended, mail, local, on)
+                call.name == "wait" -> waited(call, chat)
+                else -> execute(context, call, unattended, history, termux, on)
+            }
             call.state = ToolCall.State.Done
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -826,13 +912,50 @@ object Tools {
         }
     }
 
+    /** What the model is told of work left beside the chat. */
+    private fun left(w: Work) = "Started in the background, as job ${w.id}. You'll be given what comes of it in this chat when it's done: don't wait for it unless you can't go on without it. The user sees it running, and can stop it."
+
+    private fun beside(a: JSONObject) = if (a.optBoolean("background")) " (in the background)" else ""
+
+    /** The `wait` tool: it ends early when the user skips it, or writes, as what they say may change things. */
+    private suspend fun waited(call: ToolCall, chat: Conversation?): String = withContext(Dispatchers.Main) {
+        val a = call.args
+        val from = android.os.SystemClock.elapsedRealtime()
+        fun spent() = android.os.SystemClock.elapsedRealtime() - from
+        val wrote = { chat?.queued?.isNotEmpty() == true }
+        if (!a.has("job")) {
+            val ms = a.optInt("seconds").coerceIn(1, WAIT) * 1000L
+            while (spent() < ms && !wrote() && !call.skipped) kotlinx.coroutines.delay(minOf(200, ms - spent()).coerceAtLeast(1))
+            return@withContext if (call.skipped) "The user skipped the rest of the wait, after ${spent() / 1000} s: what it was for may be done already. Look at it now, and go on." else if (spent() < ms) "Stopped waiting after ${spent() / 1000} s: the user wrote something." else "Waited ${ms / 1000} s."
+        }
+        val w = Background.of(chat?.id.orEmpty()).firstOrNull { it.id == a.optInt("job") }
+            ?: throw IllegalStateException("this chat has no background job ${a.optInt("job")}: it ended and you were given what came of it, or the user stopped it")
+        val ms = a.optInt("seconds", WAIT_JOB).coerceIn(1, WAIT_JOB) * 1000L
+        while (w.running && w in Background.list && spent() < ms && !wrote() && !call.skipped) kotlinx.coroutines.delay(200)
+        // The user may have seen it end, with its answer lost on the way: Termux is asked.
+        if (call.skipped && w.running) Background.resume()
+        when {
+            w !in Background.list -> "The user stopped job ${w.id}."
+            !w.running -> {
+                // (another chat's rules, kept: a local job's result is for local models)
+                if (w.local && chat?.answeringOn?.let(Local::of) == false) throw IllegalStateException("job ${w.id} ended, but what came of it is for a local model")
+                Background.taken(listOf(w))
+                if (w.mailed) chat?.mailed = true
+                w.result.orEmpty()
+            }
+            call.skipped -> "The user skipped the wait: go on without it, and don't wait for job ${w.id} again. It hasn't said it's done yet, but they may have seen that it is; look for what it made if you need it. You'll be given what comes of it."
+            wrote() -> "Job ${w.id} is still running. Stopped waiting: the user wrote something."
+            else -> "Job ${w.id} is still running after ${Work.span(System.currentTimeMillis() - w.at)}. You'll be given what comes of it: end your answer, or wait again."
+        }
+    }
+
     /** Runs an agent's conversation to its answer; stopping the answer that started it stops the agent too. */
     private suspend fun agent(call: ToolCall, unattended: Boolean, mail: Boolean, local: Boolean, on: Pair<Server, String>?): String = withContext(Dispatchers.Main) {
-        // The same model as the chat's, whatever is picked meanwhile; or a local one, when asked for.
-        val to = if (call.args.optBoolean("local")) Local.pick(on) else on
+        // The one it names, else the chat's, whatever is picked meanwhile; or a local one, when asked for.
+        val to = call.chosen?.to ?: if (call.args.optBoolean("local")) Local.pick(on) else on
         // Its task may carry what a mail said: it keeps to the same rule. Its report goes back to the chat's model:
         // when that one is in the cloud, a local agent gets no local-only tools either.
-        val c = Conversation(Task.Agent).also { it.unattended = unattended; it.mailed = mail; it.pinned = to; it.reportsToCloud = !local }
+        val c = Conversation(Task.Agent).also { it.unattended = unattended; it.mailed = mail; it.pinned = to; it.effort = call.chosen?.effort; it.reportsToCloud = !local }
         call.agent = c
         try {
             c.send(Msg(Role.User, call.args.optString("task")))
@@ -845,7 +968,7 @@ object Tools {
         }
     }
 
-    private suspend fun execute(context: Context, call: ToolCall, unattended: Boolean, history: List<Msg> = emptyList(), termux: Termux.Session? = null): String {
+    private suspend fun execute(context: Context, call: ToolCall, unattended: Boolean, history: List<Msg> = emptyList(), termux: Termux.Session? = null, on: Pair<Server, String>? = null): String {
         val a = call.args
         fun start(intent: Intent) {
             if (context === app) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1005,9 +1128,9 @@ object Tools {
                 if (a.optString("id").isNotBlank() && Schedules.list.none { it.id == a.optString("id") }) {
                     throw IllegalStateException("no scheduled task has the id “${a.optString("id")}”. Leave id out for a new task, or change one of these:\n" + withContext(Dispatchers.Main) { taskList() })
                 }
-                val sc = schedule(a) ?: throw IllegalStateException("the time must be HH:MM")
+                val sc = schedule(a)?.let { call.chosen?.let { m -> it.copy(model = m.ref, effort = m.effort) } ?: it } ?: throw IllegalStateException("the time must be HH:MM")
                 Schedules.put(sc)
-                "Scheduled (id ${sc.id}): ${sc.whenText}. The user can change or remove it on the Reminders screen (in the menu)." + holdNote(call, unattended)
+                "Scheduled (id ${sc.id}): ${sc.whenText}${sc.modelText?.let { ", run by $it" }.orEmpty()}. The user can change or remove it on the Reminders screen (in the menu)." + holdNote(call, unattended)
             }
             "list_scheduled_tasks" -> withContext(Dispatchers.Main) {
                 val f = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ENGLISH)
@@ -1092,6 +1215,10 @@ object Tools {
             "ping" -> Ping.run(a.optString("host"), a.optInt("count", 4)).text
             "calculate" -> Calc.run(context, a.optString("code"))
             // Conversation opens the new chat once this answer ends.
+            "list_models" -> {
+                Models.fresh()
+                withContext(Dispatchers.Main) { Named.list(a.optString("search"), on) }
+            }
             "new_chat" -> "The new chat is open with your brief and carries on from there."
             "copy_text" -> {
                 withContext(Dispatchers.Main) {
@@ -1130,6 +1257,7 @@ object Tools {
                 val (art, new) = Artifacts.save(a.optString("page"), a.optString("name"), a.optString("icon"), a.optString("color").ifBlank { null }, a.optString("update").ifBlank { null }, call.install)
                 (if (new) "Saved “${art.name}” as an artifact." else "Saved version ${art.version} of the artifact “${art.name}”.") +
                     (if (art.limited) " It's from someone else, so it's limited: its page sees only its own files (kept in ${Outside.DIR}/${art.id}, which its llamachat.read takes for all there is), asks before it uses the model or a tool, and contacts ${art.sites.sorted().joinToString().ifEmpty { "no website" }}. The user can change that in its menu, under Limits." else "") +
+                    withContext(Dispatchers.IO) { Artifacts.accepts(art) }.let { if (it.nothing) "" else " It takes ${it.words} from other apps: the user shares to it from the phone's share menu, or from the sheet that opens for Llama Chat there." + (if (it.guessed) " But its first page has no <meta name=\"llamachat-share\" content=\"…\"> in its head, so it's offered for everything: add that with only what it takes, and save it again." else "") } +
                     " The user opens it from this step's card or from Artifacts in the menu, where they can also put it on their home screen."
             }
             "artifacts" -> withContext(Dispatchers.Main) {
@@ -1243,7 +1371,7 @@ object Tools {
         if (t + r == 0) "" else "\n\nAlso set up: $t scheduled task${if (t == 1) "" else "s"}, $r reminder${if (r == 1) "" else "s"} (list_scheduled_tasks)."
     }
 
-    private fun taskList() = Schedules.list.filter { !it.isPage }.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + (if (it.local) " (local models only)" else "") + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
+    private fun taskList() = Schedules.list.filter { !it.isPage }.joinToString("\n") { "- id ${it.id}: ${it.whenText}" + (if (it.enabled) "" else " (paused)") + (if (it.local) " (local models only)" else "") + it.modelText?.let { m -> " (run by $m)" }.orEmpty() + ": ${it.prompt}" }.ifEmpty { "There are no scheduled tasks." }
 
     private fun schedule(a: JSONObject): Schedule? {
         val (h, m) = a.optString("time").split(':').mapNotNull { it.trim().toIntOrNull() }.takeIf { it.size >= 2 }?.let { it[0] to it[1] } ?: return null
@@ -1252,7 +1380,10 @@ object Tools {
         val days = if (d == null) emptySet() else (0 until d.length()).mapNotNull { DAY_NAMES.indexOf(d.getString(it).take(3).lowercase()).takeIf { i -> i >= 0 }?.plus(1) }.toSet()
         val month = a.optInt("day_of_month").takeIf { it in 1..31 }?.coerceAtMost(28) ?: 0
         val old = Schedules.list.firstOrNull { it.id == a.optString("id") }
-        return Schedule(old?.id ?: java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, if (month > 0) emptySet() else days, old?.enabled ?: true, monthDay = month, local = if (a.has("local")) a.optBoolean("local") else old?.local ?: false)
+        val local = if (a.has("local")) a.optBoolean("local") else old?.local ?: false
+        // Its own model stays, unless it's asked back to the one in use, or it's in the cloud and only local ones may run it now.
+        val model = old?.model?.takeUnless { r -> a.optString("model").equals("default", true) || local && Local.of(r, Prefs.current)?.let(Local::of) != true }
+        return Schedule(old?.id ?: java.util.UUID.randomUUID().toString(), a.optString("prompt").trim(), h, m, if (month > 0) emptySet() else days, old?.enabled ?: true, monthDay = month, local = local, model = model, effort = old?.effort.takeIf { model != null })
     }
 
     private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").removePrefix("www.").take(60)
@@ -1314,7 +1445,7 @@ object Tools {
     /** What Android still needs for a remind or schedule_task call's notifications to come on time. */
     fun holds(call: ToolCall): List<Schedules.Hold> = when (call.name) {
         "remind" -> reminders(call.args).let { list -> Schedules.holds(ringing = list.any { it.alarm }, quiet = list.any { !it.alarm }) }
-        "schedule_task" -> Schedules.holds(ringing = false, quiet = true)
+        "schedule_task" -> Schedules.holds(ringing = false, quiet = false, tasks = true)
         else -> emptyList()
     }
 

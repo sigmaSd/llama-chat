@@ -1,0 +1,7 @@
+Share a photo, a text or a file from any app straight to an artifact.
+
+The model can do long work in the background while you go on talking, and you can say which model does what: "have opus research this".
+
+The browser zooms, links and pictures open with a tap, and a button connects Tailscale when your PC can't be reached.
+
+Fixes a crash when sending to a cloud model, and artifacts that download from Hugging Face.

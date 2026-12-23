@@ -137,6 +137,10 @@ private val Light = lightColorScheme(
     error = Color(0xFFB3261E),
 )
 
+/** What runs on the user's own computer: a yellow of its own, told from the cloud's grey at a glance. */
+val homeColor: Color
+    @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFCA28) else Color(0xFFC98200)
+
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
@@ -158,13 +162,22 @@ fun Ic(id: Int, description: String?, modifier: Modifier = Modifier, tint: Color
 fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() -> Unit)? = null, onEdit: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     // A tool's result shows on its call's card, not on its own.
-    if (msg.role == Role.Tool || msg.auto) return
+    if (msg.role == Role.Tool || msg.auto && msg.shown == null) return
+    if (msg.auto) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Ic(R.drawable.ic_check, null, Modifier.size(16.dp), colors.outline)
+            Text(msg.shown.orEmpty(), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium, color = colors.outline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
     if (msg.role == Role.User) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             if (msg.images.isNotEmpty()) {
-                Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    msg.images.take(4).forEach { Thumbnail(it, 112.dp) }
+                var big by remember { mutableStateOf<Int?>(null) }
+                Row(Modifier.padding(bottom = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    msg.images.forEachIndexed { i, url -> Thumbnail(url, 112.dp) { big = i } }
                 }
+                big?.let { Pictures(msg.images, it) { big = null } }
             }
             val text = msg.shown ?: msg.content
             if (text.isNotEmpty()) {
@@ -176,7 +189,8 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     SelectionContainer {
-                        Text(text, color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyLarge, maxLines = 14, overflow = TextOverflow.Ellipsis)
+                        val style = inlineStyle()
+                        Text(remember(text, style) { plainWithLinks(text, style) }, color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyLarge, maxLines = 14, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -475,6 +489,42 @@ fun QueuedMessages(c: Conversation, onEdit: (Msg) -> Unit, modifier: Modifier = 
     }
 }
 
+/**
+ * What runs beside the chat, over the message box: each with how long it has run and a Stop, an agent's step that waits
+ * for a tap, and what ended while the model couldn't go on by itself (it failed, or did so many times in a row).
+ */
+@Composable
+fun BackgroundWork(c: Conversation, modifier: Modifier = Modifier) {
+    val works = Background.list.filter { it.chat == c.id && (it.running || !c.busy) }
+    if (works.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        works.forEach { w ->
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        val name = if (w.kind == Work.Kind.Agent) "Agent" else "Termux"
+                        Text(
+                            if (w.running) "$name in the background · ${Work.span((now - w.at).coerceAtLeast(0))}" else "$name: done, not read yet",
+                            style = MaterialTheme.typography.labelSmall, color = colors.outline,
+                        )
+                        Text(w.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (w.running) Pill("Stop") { Background.stop(w) } else if (!c.held) Pill("Go on", filled = true) { c.takeWork(asked = true) }
+                }
+                w.agent?.messages?.flatMap { it.toolCalls }?.filter { it.state == ToolCall.State.Confirm }?.forEach { Box(Modifier.padding(top = 6.dp)) { ToolCard(it) } }
+            }
+        }
+    }
+}
+
 /** Copies [text], with a tick for a moment so the tap shows (Android's own notice doesn't show everywhere). */
 @Composable
 fun CopyButton(text: String) {
@@ -659,6 +709,10 @@ fun ToolCard(call: ToolCall) {
                 Pill("Cancel") { call.decline() }
             }
         }
+        // The user may see before the model that what it waits for is done.
+        if (call.name == "wait" && call.state == ToolCall.State.Running) {
+            Row(Modifier.padding(start = 28.dp, top = 8.dp)) { Pill(if (call.skipped) "Skipping…" else "Skip", enabled = !call.skipped) { call.skipped = true } }
+        }
         // Reminders and tasks that Android may hold back: what's missing, with its settings screen, read again
         // when the user comes back from there (once it's fixed, the line goes).
         if (call.name in setOf("remind", "schedule_task") && call.state in setOf(ToolCall.State.Confirm, ToolCall.State.Done)) {
@@ -679,13 +733,13 @@ fun ToolCard(call: ToolCall) {
             var big by remember { mutableStateOf(false) }
             val page = call.page ?: Tools.page(call)
             Row(Modifier.padding(start = 28.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                call.images.firstOrNull()?.let { Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { big = true }) { Thumbnail(it, 96.dp) } }
+                call.images.firstOrNull()?.let { Thumbnail(it, 96.dp) { big = true } }
                 when {
                     page != null -> Pill(if (call.name == "open_page") "Open page" else "View page", filled = call.name == "open_page") { Browser.show(page) }
                     Browser.url.isNotBlank() -> Pill("View page") { Browser.shown = true }
                 }
             }
-            if (big) call.images.firstOrNull()?.let { Picture(it) { big = false } }
+            if (big) Pictures(call.images) { big = false }
         }
         // A saved artifact: open it, or put it on the home screen.
         if (call.name == "save_artifact" && call.state == ToolCall.State.Done) {
@@ -856,7 +910,8 @@ fun RowScope.ModelChip() {
         ) {
             ServerDot()
             // where what's said goes: the user's own computer, or a provider
-            picked?.let { m -> Local.of(m).let { Ic(if (it) R.drawable.ic_home else R.drawable.ic_cloud, if (it) "Local model" else "Cloud model", Modifier.padding(end = 6.dp).size(14.dp), colors.outline) } }
+            // (also while its server can't be reached, from what was last known of it)
+            Local.picked(s)?.let { to -> Local.of(to).let { Ic(if (it) R.drawable.ic_home else R.drawable.ic_cloud, if (it) "Local model" else "Cloud model", Modifier.padding(end = 6.dp).size(16.dp), if (it) homeColor else colors.outline) } }
             val label = if (picked != null && Picker.isAgent(picked)) {
                 Picker.label(picked, Models.list).let { (name, agent) -> "$name · $agent" }
             } else {
@@ -902,7 +957,7 @@ fun CloudNotice(c: Conversation, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Ic(if (leaving) R.drawable.ic_cloud else R.drawable.ic_home, null, Modifier.size(20.dp), if (leaving) colors.error else colors.primary)
+            Ic(if (leaving) R.drawable.ic_cloud else R.drawable.ic_home, null, Modifier.size(20.dp), if (leaving) colors.error else homeColor)
             Text(
                 when {
                     !leaving -> "Your message wasn't sent yet. $name is the model picked now."
@@ -958,7 +1013,7 @@ fun ModelMenu(
 ) {
     val colors = MaterialTheme.colorScheme
     DropdownMenu(expanded = open, onDismissRequest = close, modifier = Modifier.widthIn(max = 320.dp)) {
-        Models.error?.let {
+        Models.error?.takeUnless { Tailscale.waiting }?.let {
             DropdownMenuItem(text = { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }, onClick = { Models.load() })
         }
         if (Models.loading && models.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {})
@@ -1175,22 +1230,9 @@ private fun AddressField(modifier: Modifier) {
     }
 }
 
-/** A small preview of a data-URL image. */
-/** An image over the screen, whole; a tap or back closes it. */
+/** A small preview of a data-URL image; [onClick] opens it. */
 @Composable
-fun Picture(dataUrl: String, close: () -> Unit) {
-    val bitmap = remember(dataUrl) {
-        runCatching { Base64.decode(dataUrl.substringAfter(","), Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }.getOrNull()
-    } ?: return
-    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = close), contentAlignment = Alignment.Center) {
-            Image(bitmap, null, Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
-        }
-    }
-}
-
-@Composable
-fun Thumbnail(dataUrl: String, size: Dp) {
+fun Thumbnail(dataUrl: String, size: Dp, onClick: (() -> Unit)? = null) {
     val bitmap = remember(dataUrl) {
         try {
             val bytes = Base64.decode(dataUrl.substringAfter(","), Base64.DEFAULT)
@@ -1200,7 +1242,11 @@ fun Thumbnail(dataUrl: String, size: Dp) {
             null
         }
     } ?: return
-    Image(bitmap, null, Modifier.size(size).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+    Image(
+        bitmap, "Picture",
+        Modifier.size(size).clip(RoundedCornerShape(12.dp)).then(if (onClick != null) Modifier.clickable(onClickLabel = "See it whole", onClick = onClick) else Modifier),
+        contentScale = ContentScale.Crop,
+    )
 }
 
 @Composable

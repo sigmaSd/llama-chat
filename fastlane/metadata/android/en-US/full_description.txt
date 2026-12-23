@@ -12,7 +12,7 @@
 
 <ul>
 <li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the selected text, or ask about it.</li>
-<li><b>Share to it</b>: text, links (it reads the page), images and PDFs.</li>
+<li><b>Share to it</b>: text, links (it reads the page), images and PDFs, or straight to an artifact.</li>
 <li><b>Assistant</b>: make it your phone's digital assistant, and a long-press opens it over any app with the screen as context.</li>
 <li><b>Voice</b>: your server writes down what you say, as you speak (llamatop does it on your PC, so your voice doesn't leave it), or the phone's own recognizer does.</li>
 <li><b>Web</b>: the model searches the web (DuckDuckGo, or your own SearXNG) and reads pages. For shops and sites built by scripts, it drives a built-in browser that you can watch.</li>
@@ -24,7 +24,7 @@
 <li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, can ask your model things, and can use the camera and the microphone once you allow it. Ask in any chat to change one, and go back to an older version.</li>
 <li><b>Artifacts gallery</b>: install small apps people made with their models, or publish yours: https://sigmasd.github.io/llama-chat-artifacts/. They see only their own files, and ask before they use a website, your model or your phone.</li>
 <li><b>Scheduled tasks</b>: requests that run by themselves daily, weekly or monthly (a morning brief, a notification digest), answered as a notification. Reminders can ring like an alarm.</li>
-<li><b>Chat</b> with a searchable history, Markdown, photos from the camera, the model's thinking shown separately, and a gauge of how full the context is. Edit a message you sent to take the chat another way.</li>
+<li><b>Chat</b> with a searchable history, Markdown, photos from the camera, the model's thinking shown separately, and a context gauge. Edit a message you sent to take the chat another way.</li>
 <li>A quick-settings tile and a home-screen widget.</li>
 </ul>
 

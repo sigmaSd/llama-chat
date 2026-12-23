@@ -7,8 +7,8 @@ It talks to models on your own PC over [Tailscale](https://tailscale.com): local
 [llamatop](https://github.com/sigmaSd/llamatop), or Claude Code, Codex and opencode on your own subscription
 through the Llama Chat desktop app.
 
-**New in 0.4.15: your model gets a Linux terminal.** It runs commands in [Termux](https://f-droid.org/packages/com.termux/)
-on your phone (nmap, python, git, ssh), and you see each one before it runs. Ask it "what's on my Wi-Fi?"
+**New in 0.4.16: share to your artifacts.** A photo, a text or a file from any app goes straight to a small app your
+model made. The model can also do long work in the background while you go on talking.
 
 **The [artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/)** has small apps people made with their
 models. Ask yours "what can I install from the gallery?", or publish an app of your own.
@@ -50,7 +50,8 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 ## Features
 
 - **Ask Llama Chat** in any app's text-selection menu: explain, translate or rewrite the text, or ask about it.
-- **Share** text, links, images, PDFs or any file to it. Share a skill's .zip and ask the model to import it.
+- **Share** text, links, images, PDFs or any file to it, or straight to an artifact that
+  takes it. Share a skill's .zip and ask the model to import it.
 - **Assistant**: a long-press opens it over any app, with what's on the screen as context. Another
   long-press within 10 minutes goes on with the same chat. Also a
   quick-settings tile and a home-screen widget.
@@ -62,7 +63,7 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 - **Phone tools**: alarms, reminders, calendar, contacts, messages, maps, music, Do Not Disturb, notifications and your
   location. Actions that change something wait for you to tap.
 - **Terminal**: the model runs commands in the Termux app, a Linux terminal kept apart from your chats. Off until you
-  turn it on in Settings → Tools. You OK each command, or all of a chat's.
+  turn it on in Settings → Tools. You OK each command, or all of a chat's. Long ones can go on in the background.
 - **Local and cloud**: each model says where it runs. Turn any tool off, or keep it for local models only. A chat
   that ran on a local model asks you before it goes to a cloud one.
 - **Files and pages**: the model keeps notes between chats and writes web pages (a chart, a checklist, a

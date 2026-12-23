@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
@@ -52,6 +53,8 @@ data class Model(
     val agent: String = "",
     /** An agent's own entry ("claude"): the model a session opens with ("sonnet"), when the gateway knows (`meta.model`). */
     val opens: String = "",
+    /** Its server sends a sign of life this often (seconds) while it works, when asked (llamatop's `meta.heartbeat`); 0: it doesn't. */
+    val heartbeat: Double = 0.0,
 ) {
     val isChat get() = kind != "transcribe"
 }
@@ -64,6 +67,10 @@ sealed interface Event {
     data class Status(val text: String) : Event
     /** How much of the prompt llama-server has read, before the first word (it reads a long chat in batches). */
     data class Progress(val done: Int, val total: Int) : Event
+    /** The connection was lost: what came of this answer is void, it's asked again. */
+    data object Lost : Event
+    /** The server is reached again after [Lost], and starts the answer over. */
+    data object Back : Event
     /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
     data class Stats(val perSecond: Double, val cached: Int, val prompt: Int, val predicted: Int) : Event {
         /** Tokens in the context after this answer. */
@@ -148,6 +155,7 @@ object Gateway {
                 description = text("description"),
                 agent = text("agent"),
                 opens = text("model"),
+                heartbeat = meta.optDouble("heartbeat", 0.0),
             )
         }
     }
@@ -155,7 +163,7 @@ object Gateway {
     /** The calls [stoppable] makes, to cancel. */
     private class Stoppable {
         val calls = CopyOnWriteArrayList<Call>()
-        fun call(r: Request): Call = http.newCall(r).also { calls += it }
+        fun call(r: Request, on: OkHttpClient = http): Call = on.newCall(r).also { calls += it }
     }
 
     /**
@@ -229,8 +237,12 @@ object Gateway {
      * (the chat's id) or [oneShot] (a request outside any chat: a title, a page's `ask`) go as the x-conversation
      * and x-one-shot headers: acp-chat's gateway keeps an agent's session per chat by them, other servers ignore them.
      * [to]: the server and model, when the caller already chose them (an answer's rounds all go to the same one).
-     * The model thinks as picked for it ([Prefs.thinking]); [quick]: a request on its own (a title, a page's ask),
+     * The model thinks as picked for it ([Prefs.thinking]), or as [effort] says (one of its [Thinking.choices]); [quick]: a request on its own (a title, a page's ask),
      * without thinking where it can stop.
+     *
+     * A busy model and a dead connection look the same: nothing comes. Where the server gives signs of life
+     * ([Model.heartbeat]), silence means the connection is lost, and it's asked again ([Event.Lost], then
+     * [Event.Back]): whoever collects drops what came so far. Elsewhere (an agent would do its work twice) it waits.
      */
     fun stream(
         system: String,
@@ -240,8 +252,63 @@ object Gateway {
         conversation: String? = null,
         oneShot: Boolean = false,
         to: Pair<Server, String>? = null,
+        effort: String? = null,
     ): Flow<Event> = flow {
         val (s, model) = to ?: target()
+        val beat = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl }?.heartbeat ?: 0.0
+        // (one id for all the tries: the server ends the one before, which would keep the model busy)
+        val id = java.util.UUID.randomUUID().toString()
+        var tries = 0
+        while (true) {
+            val attempt = if (beat > 0) Attempt(id, tries > 0, maxOf(SILENCE, (beat * 4000).toLong())) else null
+            try {
+                emitAll(once(system, messages, quick, tools, conversation, oneShot, s to model, effort, attempt))
+                return@flow
+            } catch (e: GatewayError) {
+                throw e // the server's own words
+            } catch (e: IOException) {
+                if (attempt == null) throw e
+                // Never reached: said at once, as before (it's off, or Tailscale is).
+                if (tries == 0 && !attempt.sent) friendly(s) { throw e }
+                if (tries == AGAIN.size) throw GatewayError("The connection to ${host(s)} was lost, and trying again didn't help. Is this phone's connection good enough?")
+                emit(Event.Lost)
+                http.connectionPool.evictAll() // the others to it are as dead
+                kotlinx.coroutines.delay(AGAIN[tries++])
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    /** One try at an answer from a server that gives signs of life every so often: [silence] ms without any, and it's lost. */
+    private class Attempt(val id: String, val again: Boolean, silence: Long) {
+        /** A connection was made, and the request went into it. */
+        @Volatile var sent = false
+        val http: OkHttpClient = Gateway.http.newBuilder().readTimeout(silence, TimeUnit.MILLISECONDS).writeTimeout(silence, TimeUnit.MILLISECONDS)
+            .eventListener(object : okhttp3.EventListener() {
+                override fun requestHeadersStart(call: Call) {
+                    sent = true
+                }
+            }).build()
+    }
+
+    /** How long without a sign of life means the connection is lost, in milliseconds. */
+    internal var SILENCE = 30_000L
+
+    /** How long before each new try, in milliseconds. */
+    internal var AGAIN = listOf(1_000L, 3_000L, 5_000L, 10_000L, 20_000L, 30_000L)
+
+    /** [stream], asked once; an [attempt]'s connection errors come as they are. */
+    private fun once(
+        system: String,
+        messages: List<Msg>,
+        quick: Boolean,
+        tools: JSONArray?,
+        conversation: String?,
+        oneShot: Boolean,
+        to: Pair<Server, String>,
+        effort: String?,
+        attempt: Attempt?,
+    ): Flow<Event> = flow {
+        val (s, model) = to
         val body = JSONObject()
             .put("model", model)
             .put("stream", true)
@@ -250,7 +317,7 @@ object Gateway {
                 messages.forEach { put(it.toJson()) }
             })
         val listed = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl } ?: Model(model, server = s.baseUrl)
-        thinkingFields(body, if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
+        thinkingFields(body, if (effort != null) Thinking.request(listed, effort) else if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
         if (tools != null) body.put("tools", tools)
         // llama-server says how far it has read the prompt (others ignore it, or refuse it once: see below)
         if (s.baseUrl !in noProgress) body.put("return_progress", true)
@@ -259,10 +326,12 @@ object Gateway {
                 request(s, "/chat/completions")
                     .apply { if (conversation != null) header("x-conversation", conversation) }
                     .apply { if (oneShot) header("x-one-shot", "1") }
+                    .apply { if (attempt != null) header("x-heartbeat", attempt.id) }
                     .post(body.toString().toRequestBody("application/json".toMediaType()))
                     .build(),
-            )
-            var r = friendly(s) { send().execute() }
+                attempt?.http ?: http,
+            ).let { c -> if (attempt != null) c.execute().also { Models.reached(s.baseUrl) } else friendly(s) { c.execute() } }
+            var r = send()
             // a field the server refuses: asked again without it (each once)
             repeat(3) {
                 if (r.code !in 400..422 || !(body.has("reasoning_effort") || body.has("chat_template_kwargs") || body.has("return_progress"))) return@repeat
@@ -283,13 +352,15 @@ object Gateway {
                     }
                     else -> throw failure(r.code, text)
                 }
-                r = friendly(s) { send().execute() }
+                r = send()
             }
             r.use { r ->
                 if (!r.isSuccessful) throw failure(r)
+                if (attempt?.again == true) emit(Event.Back)
                 val source = r.body!!.source()
                 while (true) {
-                    val line = source.readUtf8Line() ?: break
+                    // (llamatop always ends with [DONE]: without it, it was cut)
+                    val line = source.readUtf8Line() ?: if (attempt != null) throw java.io.EOFException("cut") else break
                     if (!line.startsWith("data:")) continue
                     val data = line.removePrefix("data:").trim()
                     if (data == "[DONE]") break
@@ -541,7 +612,7 @@ object Models {
     /** Whether the picked model's server answers (or, none picked, any server), for the dot on the model chip. */
     val status
         get() = when {
-            loading -> Status.Checking
+            loading || Tailscale.waiting -> Status.Checking
             errors.isNotEmpty() && (list.isEmpty() || Prefs.current.server in errors) -> Status.Unreachable
             loaded -> Status.Connected
             else -> Status.Checking
@@ -605,4 +676,11 @@ object Models {
     }
 
     private var again = false
+
+    /** [load], waited for. */
+    suspend fun fresh() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        load()
+        kotlinx.coroutines.withTimeoutOrNull(20_000) { while (loading) kotlinx.coroutines.delay(100) }
+        Unit
+    }
 }

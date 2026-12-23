@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Whether Tailscale is connected, to offer it when a server behind it does not answer. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- WebView opens the microphone for a page (getUserMedia) only with this. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -66,6 +68,8 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Artifacts in Android's share menu (Shares.kt). -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <!-- The gallery's Install button: llamachat://gallery/<artifact> (Gallery.kt). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

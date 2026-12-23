@@ -149,6 +149,26 @@ object Picker {
         }
     }
 
+    /** Not in the list: an agent's "default", the same as its own entry. */
+    fun hidden(m: Model, models: List<Model>) = place(m, models).hidden
+
+    /** What someone may call a model ([Named]): its id or the end of it, its name, each also with where it's from. */
+    fun called(m: Model, models: List<Model>): List<String> {
+        val p = place(m, models)
+        // an agent's own entry is the agent by name: the model it resolves to has its own
+        if (p.agent && rest(m).isEmpty()) return listOf(m.id, p.title, "${p.title} default")
+        val names = listOf(m.id, m.id.substringAfterLast('/'), p.name, p.label).distinct()
+        return names + names.map { "${p.title} $it" } + names.map { "$it ${p.title}" } + names.map { "$it ${m.where}" }
+    }
+
+    /** How far from what a plain name means: 0 for an agent's or a server's own, 1 for a version behind an alias, 2 through another provider. */
+    fun depth(m: Model): Int = when {
+        !isAgent(m) -> 0
+        '/' in rest(m) -> 2
+        rest(m).startsWith(agentOf(m) + "-") -> 1
+        else -> 0
+    }
+
     /** What the chip shows for a model: its name, and where it comes from (an agent's name; else its server's). */
     fun label(m: Model, models: List<Model>): Pair<String, String> {
         val p = place(m, models)

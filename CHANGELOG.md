@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.16
+
+- Share to an artifact: a photo, a text, a link or a file from another app goes straight to an artifact that takes it.
+  Pick it under "Open in" when you share to Llama Chat, or in Android's share menu when the phone shows it there. Ask
+  your model to let one of yours receive shares.
+- Work in the background: the model can start a long Termux command or an agent and go on talking to you. What came of
+  it goes back to the model when it's done, or when you open the chat again.
+- Say which model does it: "have opus research this", "every morning, with qwen and no thinking". It works for agents,
+  new chats, scheduled tasks and pages (`llamachat.ask`), with how hard it thinks.
+- A lost connection to llamatop is noticed, and the answer is asked for again instead of hanging (it needs the next
+  version of llamatop).
+- When your PC can't be reached because Tailscale is off, a button connects it.
+- The built-in browser zooms, on sites that forbid it too. Web addresses in messages open with a tap, and so do
+  pictures, to see them whole and zoom in.
+- The model's wait has a Skip button. The house of a local model is colored. An open artifact changes to its new version
+  when the model saves one.
+- You're asked to let the app run in the background only when something you set up needs it.
+- Fixed: a crash when a message to a cloud model was held back for your OK. Changes you made to a message like "Publish …"
+  or a skill's didn't reach the model. Artifacts from the gallery couldn't download from Hugging Face.
+
 ## 0.4.15
 
 - Termux: the model can run commands in the Termux app, a Linux terminal on your phone: nmap, python, git, ssh. Off until

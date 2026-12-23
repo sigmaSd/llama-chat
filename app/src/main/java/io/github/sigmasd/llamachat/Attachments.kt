@@ -9,6 +9,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -114,17 +116,19 @@ fun AddButton(a: Attachments) {
     }
 }
 
-/** The images waiting to be sent (a tap removes one), and why the last one couldn't be added. */
+/** The images waiting to be sent (a tap shows one whole, its ✕ removes it), and why the last one couldn't be added. */
 @Composable
 fun AttachmentRow(a: Attachments) {
     if (a.images.isEmpty() && a.error == null) return
-    Row(Modifier.padding(start = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        a.images.toList().forEach { url ->
-            Box(Modifier.padding(end = 6.dp).clickable { a.images.remove(url) }) {
-                Thumbnail(url, 64.dp)
+    var big by remember { mutableStateOf<Int?>(null) }
+    big?.let { Pictures(a.images.toList(), it) { big = null } }
+    Row(Modifier.padding(start = 6.dp, top = 6.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        a.images.toList().forEachIndexed { i, url ->
+            Box(Modifier.padding(end = 6.dp)) {
+                Thumbnail(url, 72.dp) { big = i }
                 Text(
                     "✕",
-                    Modifier.align(Alignment.TopEnd).padding(3.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp),
+                    Modifier.align(Alignment.TopEnd).clickable(onClickLabel = "Remove it") { a.images.remove(url) }.padding(start = 10.dp, bottom = 10.dp, top = 3.dp, end = 3.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp),
                     color = Color.White,
                     style = MaterialTheme.typography.labelSmall,
                 )

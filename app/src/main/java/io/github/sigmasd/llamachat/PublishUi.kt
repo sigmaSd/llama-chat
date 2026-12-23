@@ -136,9 +136,11 @@ private fun Review(a: Artifact, first: Draft, close: () -> Unit) {
             pictures.forEach { n ->
                 val on = n in draft.shots
                 val bitmap = remember(n) { runCatching { BitmapFactory.decodeFile(Publish.shot(a.id, n).path)?.asImageBitmap() }.getOrNull() } ?: return@forEach
+                var big by remember(n) { mutableStateOf(false) }
+                if (big) Pictures(1, 0, { big = false }) { bitmap }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.clip(RoundedCornerShape(12.dp)).border(if (on) 3.dp else 1.dp, if (on) colors.primary else colors.outlineVariant, RoundedCornerShape(12.dp))) {
-                        Image(bitmap, "Screenshot $n", Modifier.height(340.dp), contentScale = ContentScale.FillHeight)
+                        Image(bitmap, "Screenshot $n", Modifier.height(340.dp).clickable { big = true }, contentScale = ContentScale.FillHeight)
                     }
                     Row(
                         Modifier.clickable(enabled = on || draft.shots.size < Publish.MAX_SHOTS) { change(draft.copy(shots = if (on) draft.shots - n else draft.shots + n)) },

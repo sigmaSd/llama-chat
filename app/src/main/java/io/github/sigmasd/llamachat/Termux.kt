@@ -55,19 +55,34 @@ object Termux {
      * script. In the folder $2 (or the home folder when it's gone), at most $3 seconds, as $4: `timeout` gives the
      * command a process group of its own, whose number is kept so [STOP] can end it. Its output goes to a file
      * first: a long one is cut in the middle ($5 bytes stay) and kept whole for a day. The folder it ended in is
-     * what goes to the error output.
+     * what goes to the error output. With $6, the output and how it ended stay there for [LOOK].
      */
     internal const val RUN = """d="${'$'}HOME/.llama-chat"; f="${'$'}d/${'$'}4"; mkdir -p "${'$'}d" || exit 1
 find "${'$'}d" -type f -mmin +1440 -delete 2>/dev/null
 cd "${'$'}2" 2>/dev/null || cd "${'$'}HOME"
 LLAMA_CWD="${'$'}f.cwd" timeout -k 3 "${'$'}3" bash -c 'trap "pwd >\"${'$'}LLAMA_CWD\"" EXIT; eval "${'$'}1"' termux "${'$'}1" >"${'$'}f.out" 2>&1 </dev/null &
 p=${'$'}!; echo ${'$'}p >"${'$'}f.pid"; wait ${'$'}p; c=${'$'}?
+[ -z "${'$'}6" ] || echo ${'$'}c >"${'$'}f.code"
 n=${'$'}(wc -c <"${'$'}f.out")
 if [ "${'$'}n" -gt "${'$'}5" ]; then
 head -c ${'$'}((${'$'}5 / 2)) "${'$'}f.out"; printf '\n\n[%s bytes in the middle left out. All of it is in %s until tomorrow.]\n\n' ${'$'}((n - ${'$'}5)) "${'$'}f.out"; tail -c ${'$'}((${'$'}5 / 2)) "${'$'}f.out"
-else cat "${'$'}f.out"; rm -f "${'$'}f.out"; fi
+else cat "${'$'}f.out"; [ -n "${'$'}6" ] || rm -f "${'$'}f.out"; fi
 cat "${'$'}f.cwd" >&2 2>/dev/null; rm -f "${'$'}f.cwd" "${'$'}f.pid"
 exit ${'$'}c"""
+
+    /**
+     * What came of the background command kept as $1, for an answer that never arrived: on the error output, "ended"
+     * with its exit code, "running", "gone" (it was ended with Termux) or "none"; on the other, what it printed.
+     */
+    internal const val LOOK = """f="${'$'}HOME/.llama-chat/${'$'}1"
+if [ -s "${'$'}f.code" ]; then echo "ended ${'$'}(cat "${'$'}f.code")" >&2
+elif [ -s "${'$'}f.pid" ] && kill -0 "${'$'}(cat "${'$'}f.pid")" 2>/dev/null; then echo running >&2; exit 0
+elif [ -e "${'$'}f.out" ]; then echo gone >&2
+else echo none >&2; exit 0; fi
+n=${'$'}(wc -c <"${'$'}f.out")
+if [ "${'$'}n" -gt "${'$'}2" ]; then
+head -c ${'$'}((${'$'}2 / 2)) "${'$'}f.out"; printf '\n\n[%s bytes in the middle left out. All of it is in %s until tomorrow.]\n\n' ${'$'}((n - ${'$'}2)) "${'$'}f.out"; tail -c ${'$'}((${'$'}2 / 2)) "${'$'}f.out"
+else cat "${'$'}f.out"; fi"""
 
     /** Ends the command kept as $1, and all it started (it may only just be starting). */
     internal const val STOP = """f="${'$'}HOME/.llama-chat/${'$'}1.pid"; for i in 1 2 3 4 5 6; do [ -s "${'$'}f" ] && break; sleep 0.5; done
@@ -76,13 +91,12 @@ kill -TERM -- "-${'$'}(cat "${'$'}f")" 2>/dev/null"""
     /** Runs [command] in the folder [session] is in, and says how it went, for the model. */
     suspend fun run(context: Context, command: String, seconds: Int, session: Session): String {
         require(command.isNotBlank()) { "no command given" }
-        ready(context)
         val limit = seconds.coerceIn(1, MAX_SECONDS)
         val id = UUID.randomUUID().toString()
         val answer = CompletableDeferred<Answer>().also { waiting[id] = it }
         var ended = false
         try {
-            send(context, id, listOf("-c", RUN, "termux", command, session.folder, "$limit", id, "$MOST"))
+            start(context, id, command, limit, session.folder)
             // (a little more than its own limit, for Termux to start and to answer)
             val a = withTimeoutOrNull(limit * 1000L + 25_000) { answer.await() }
             ended = a != null
@@ -93,7 +107,45 @@ kill -TERM -- "-${'$'}(cat "${'$'}f")" 2>/dev/null"""
         } finally {
             waiting -= id
             // The answer was stopped, or Termux went quiet: the command shouldn't go on alone.
-            if (!ended) runCatching { send(context, null, listOf("-c", STOP, "termux", id)) }
+            if (!ended) runCatching { stop(context, id) }
+        }
+    }
+
+    /** Starts [command] as [id]; its answer comes to [answered]. [keep]: what it printed stays in Termux too, for [lookUp]. */
+    fun start(context: Context, id: String, command: String, limit: Int, folder: String, keep: Boolean = false) {
+        require(command.isNotBlank()) { "no command given" }
+        ready(context)
+        send(context, id, listOf("-c", RUN, "termux", command, folder, "$limit", id, "$MOST", if (keep) "keep" else ""))
+    }
+
+    fun stop(context: Context, id: String) = send(context, null, listOf("-c", STOP, "termux", id))
+
+    /**
+     * What came of the background command [id], asked of Termux; null while it runs. [late]: it's past its time
+     * limit, so it can't be running, nor still be starting.
+     */
+    suspend fun lookUp(context: Context, id: String, limit: Int, late: Boolean): String? {
+        ready(context)
+        val ask = UUID.randomUUID().toString()
+        val answer = CompletableDeferred<Answer>().also { waiting[ask] = it }
+        val a = try {
+            send(context, ask, listOf("-c", LOOK, "termux", id, "$MOST"))
+            withTimeoutOrNull(20_000) { answer.await() } ?: return null
+        } finally {
+            waiting -= ask
+        }
+        if (a.error != null) return null
+        return found(a.out, a.err, limit, late)
+    }
+
+    /** [LOOK]'s answer, for the model; null: nothing to say yet. */
+    internal fun found(out: String, err: String, limit: Int, late: Boolean): String? {
+        val state = err.trim().lines().last()
+        return when {
+            state.startsWith("ended ") -> said(out, state.removePrefix("ended ").toIntOrNull(), limit, "")
+            state == "gone" || late && state == "running" -> said(out, null, limit, "").removeSuffix("[done]") + "[Cut off before its end: Termux was closed, or the phone restarted]"
+            late -> "Termux has nothing left of it: whether it ran to its end isn't known."
+            else -> null
         }
     }
 
@@ -126,7 +178,7 @@ kill -TERM -- "-${'$'}(cat "${'$'}f")" 2>/dev/null"""
     }
 
     internal fun answered(id: String, a: Answer) {
-        waiting[id]?.complete(a)
+        waiting[id]?.complete(a) ?: Background.termuxAnswered(id, a)
     }
 
     /** Termux's own refusal, in words that say what to do. */

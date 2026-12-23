@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 
 /*
  * Just enough Markdown for model answers, with no library: headings, lists, code blocks, quotes, tables,
- * rules; bold, italic, strikethrough, inline code and links. It is parsed again as the answer streams in,
+ * rules; bold, italic, strikethrough, inline code and links, web addresses as they are too. It is parsed again as the answer streams in,
  * so an unclosed fence or ** shows as it is until its end arrives.
  */
 
@@ -135,9 +135,47 @@ private fun parse(src: String): List<Block> {
     return out
 }
 
-private class InlineStyle(val code: SpanStyle, val link: TextLinkStyles, val open: (String) -> Unit)
+internal class InlineStyle(val code: SpanStyle, val link: TextLinkStyles, val open: (String) -> Unit)
 
-private fun inline(text: String, style: InlineStyle): AnnotatedString = buildAnnotatedString { appendInline(text, style) }
+private val ADDRESS = Regex("(?:https?://|www\\.)[^\\s<>\"“”«»`|]+", RegexOption.IGNORE_CASE)
+
+/** Where the web address that starts at [i] ends, or null when none does: without what the sentence around it adds. */
+internal fun addressEnd(text: String, i: Int): Int? {
+    if (text[i] !in "hHwW" || (i > 0 && (text[i - 1].isLetterOrDigit() || text[i - 1] in "/.@-_"))) return null
+    var url = ADDRESS.matchAt(text, i)?.value ?: return null
+    while (url.isNotEmpty()) {
+        val last = url.last()
+        val open = when (last) {
+            ')' -> '('
+            ']' -> '['
+            '}' -> '{'
+            else -> null
+        }
+        // (a bracket opened in the address is its own: …/wiki/Fez_(hat))
+        if (if (open != null) url.count { it == last } <= url.count { it == open } else last !in ".,;:!?'’*_~…،؛؟。、") break
+        url = url.dropLast(1)
+    }
+    // more than its start, and a name with a dot, a port or a path in it (not "https://…")
+    val rest = url.substringAfter("://").removePrefix("www.")
+    return (i + url.length).takeIf { rest.isNotEmpty() && rest.first().let { c -> c.isLetterOrDigit() || c == '[' } && (url.contains("://") || '.' in rest) }
+}
+
+private fun AnnotatedString.Builder.appendAddress(url: String, style: InlineStyle, code: Boolean = false) {
+    val to = if (url.contains("://")) url else "https://$url"
+    withLink(LinkAnnotation.Url(to, style.link) { style.open(to) }) { if (code) withStyle(style.code) { append(url) } else append(url) }
+}
+
+/** Text as it is (what the user wrote), its web addresses as links. */
+internal fun plainWithLinks(text: String, style: InlineStyle): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < text.length) {
+        val end = addressEnd(text, i)
+        if (end != null) appendAddress(text.substring(i, end), style) else append(text[i])
+        i = end ?: (i + 1)
+    }
+}
+
+internal fun inline(text: String, style: InlineStyle): AnnotatedString = buildAnnotatedString { appendInline(text, style) }
 
 private fun AnnotatedString.Builder.appendInline(text: String, style: InlineStyle) {
     var i = 0
@@ -147,10 +185,24 @@ private fun AnnotatedString.Builder.appendInline(text: String, style: InlineStyl
         if (c == '`') {
             val end = text.indexOf('`', i + 1)
             if (end > i + 1) {
-                withStyle(style.code) { append(text.substring(i + 1, end)) }
+                val code = text.substring(i + 1, end)
+                if (addressEnd(code, 0) == code.length) appendAddress(code, style, code = true) else withStyle(style.code) { append(code) }
                 i = end + 1
                 continue
             }
+        }
+        // An address on its own, before its * and _ are taken for emphasis; "<https://…>" without its brackets.
+        val bare = if (c == '<' && i + 1 < text.length) addressEnd(text, i + 1)?.takeIf { text.getOrNull(it) == '>' } else null
+        if (bare != null) {
+            appendAddress(text.substring(i + 1, bare), style)
+            i = bare + 1
+            continue
+        }
+        val address = addressEnd(text, i)
+        if (address != null) {
+            appendAddress(text.substring(i, address), style)
+            i = address
+            continue
         }
         if (text.startsWith("**", i) || text.startsWith("__", i)) {
             val end = text.indexOf(text.substring(i, i + 2), i + 2)
@@ -184,10 +236,13 @@ private fun AnnotatedString.Builder.appendInline(text: String, style: InlineStyl
         }
         if (c == '[') {
             val close = text.indexOf("](", i + 1)
-            val end = if (close > 0) text.indexOf(')', close + 2) else -1
+            val end = if (close > 0) linkEnd(text, close + 2) else -1
             if (close > 0 && end > 0 && !text.substring(i + 1, close).contains('\n')) {
-                val url = text.substring(close + 2, end).trim()
-                withLink(LinkAnnotation.Url(url, style.link) { style.open(url) }) { appendInline(text.substring(i + 1, close), style) }
+                // without the title it may have: [name](address "title")
+                val url = text.substring(close + 2, end).trim().replace(TITLE, "").removeSurrounding("<", ">")
+                val label = text.substring(i + 1, close)
+                // a label with an address in it is one link, not one in another
+                withLink(LinkAnnotation.Url(url, style.link) { style.open(url) }) { if (ADDRESS.containsMatchIn(label)) append(label) else appendInline(label, style) }
                 i = end + 1
                 continue
             }
@@ -197,13 +252,25 @@ private fun AnnotatedString.Builder.appendInline(text: String, style: InlineStyl
     }
 }
 
+private val TITLE = Regex("\\s+(\"[^\"]*\"|'[^']*')$")
+
+/** The bracket that closes a link's address, starting at [from]: past those opened in it; -1 when there's none. */
+private fun linkEnd(text: String, from: Int): Int {
+    var open = 0
+    for (i in from until text.length) when (text[i]) {
+        '(' -> open++
+        ')' -> if (open-- == 0) return i
+        '\n' -> return -1
+    }
+    return -1
+}
+
+/** How links and inline code look, and what a tapped link does. */
 @Composable
-fun Markdown(text: String, modifier: Modifier = Modifier) {
-    val blocks = remember(text) { parse(text) }
+internal fun inlineStyle(): InlineStyle {
     val colors = MaterialTheme.colorScheme
-    val type = MaterialTheme.typography
     val uri = LocalUriHandler.current
-    val style = remember(colors, uri) {
+    return remember(colors, uri) {
         InlineStyle(
             code = SpanStyle(fontFamily = FontFamily.Monospace, background = colors.surfaceVariant, color = colors.onSurfaceVariant),
             link = TextLinkStyles(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline)),
@@ -211,6 +278,14 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
             open = { url -> if (!Browser.follow(url)) runCatching { uri.openUri(url) } },
         )
     }
+}
+
+@Composable
+fun Markdown(text: String, modifier: Modifier = Modifier) {
+    val blocks = remember(text) { parse(text) }
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val style = inlineStyle()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (b in blocks) when (b) {
             is Block.Para -> Text(inline(b.text, style))

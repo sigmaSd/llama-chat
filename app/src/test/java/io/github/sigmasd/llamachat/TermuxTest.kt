@@ -80,6 +80,38 @@ class TermuxTest {
         assertFalse(mark.exists())
     }
 
+    /** What [Termux.LOOK] says of [id]: its state, and what the command printed. */
+    private fun look(id: String, most: Int = 1000): Pair<String, String> {
+        val p = start(Termux.LOOK, "termux", id, "$most")
+        val out = p.inputStream.bufferedReader().readText()
+        return p.errorStream.bufferedReader().readText().trim() to out
+    }
+
+    @Test
+    fun aBackgroundCommandIsStillThereWhenItsAnswerNeverCame() {
+        assertEquals("none" to "", look("k"))
+        val p = start(Termux.RUN, "termux", "echo one; sleep 1; echo two; exit 4", "", "10", "k", "1000", "keep")
+        Thread.sleep(500)
+        assertEquals("running" to "", look("k"))
+        assertTrue(p.waitFor(6, TimeUnit.SECONDS))
+        assertEquals("ended 4" to "one\ntwo\n", look("k"))
+        // Ended with Termux, before it could say how it went.
+        File(home.root, ".llama-chat/g.out").writeText("half")
+        File(home.root, ".llama-chat/g.pid").writeText("999999999")
+        assertEquals("gone" to "half", look("g"))
+        assertEquals(0, start(Termux.RUN, "termux", "seq 1 5000", "", "10", "l", "200", "keep").also { it.inputStream.readBytes() }.waitFor())
+        assertTrue(look("l", 200).second.let { it.startsWith("1\n2\n") && it.trimEnd().endsWith("5000") && it.length < 500 })
+    }
+
+    @Test
+    fun whatALookSays() {
+        assertEquals("a\n\n[exit code 4]", Termux.found("a\n", "ended 4\n", 10, late = false))
+        assertEquals(null, Termux.found("", "running", 10, late = false))
+        assertEquals(null, Termux.found("", "none", 10, late = false))
+        assertTrue(Termux.found("half", "gone", 10, late = false)!!.let { it.startsWith("half") && "Cut off" in it && "[done]" !in it })
+        assertTrue("isn't known" in Termux.found("", "none", 10, late = true)!!)
+    }
+
     @Test
     fun whatTheModelReads() {
         assertEquals("ok\n\n[in /home]", Termux.said("\u001B[32mok\u001B[0m\r\n", 0, 10, "/home"))

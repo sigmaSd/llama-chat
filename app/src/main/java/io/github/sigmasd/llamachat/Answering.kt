@@ -18,6 +18,8 @@ import androidx.core.app.ServiceCompat
 object Answering {
     private lateinit var app: Context
     private var running = 0
+    /** Starts of [AnswerService] that haven't reached it yet: Android ends the app if it's stopped before then. */
+    private var coming = 0
     const val CHANNEL = "answering"
     private const val CHANNEL_TAP = "tap"
     private const val TAP_ID = 3
@@ -46,6 +48,9 @@ object Answering {
     }
 
     private var shown = 0
+
+    /** One of the app's screens shows. */
+    val visible get() = shown > 0
     private var waiting: String? = null
 
     /**
@@ -85,14 +90,21 @@ object Answering {
             // Refused when the app is already in the background (a scheduled run: its job has the network).
             try {
                 app.startForegroundService(Intent(app, AnswerService::class.java))
+                coming++
             } catch (_: Exception) {
             }
         }
     }
 
-    /** An answer ended (main thread). */
+    /** An answer ended (main thread); one over before the service came up (held back at once) leaves stopping to [arrived]. */
     fun ended() {
-        if (running > 0 && --running == 0) app.stopService(Intent(app, AnswerService::class.java))
+        if (running > 0 && --running == 0 && coming == 0) app.stopService(Intent(app, AnswerService::class.java))
+    }
+
+    /** The service is up, its notification showing (main thread): whether an answer still needs it. */
+    fun arrived(): Boolean {
+        if (coming > 0) coming--
+        return running > 0 || coming > 0
     }
 }
 
@@ -112,6 +124,10 @@ class AnswerService : Service() {
             this, 2, n,
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
         )
+        if (!Answering.arrived()) stopSelf()
         return START_NOT_STICKY
     }
+
+    /** Android's limit for a day of this (6 hours, from Android 15): it must stop, or the app is ended. */
+    override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
 }

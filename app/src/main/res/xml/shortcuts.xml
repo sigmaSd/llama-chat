@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Artifacts in Android's share menu: those that say what they take (Shares.kt) are published as shortcuts with
+     these categories (Artifacts.offerShares). The sheet opens the one picked. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="io.github.sigmasd.llamachat.QuickActivity">
+        <data android:mimeType="text/plain" />
+        <category android:name="io.github.sigmasd.llamachat.share.text" />
+    </share-target>
+    <share-target android:targetClass="io.github.sigmasd.llamachat.QuickActivity">
+        <data android:mimeType="image/*" />
+        <category android:name="io.github.sigmasd.llamachat.share.image" />
+    </share-target>
+    <share-target android:targetClass="io.github.sigmasd.llamachat.QuickActivity">
+        <data android:mimeType="audio/*" />
+        <category android:name="io.github.sigmasd.llamachat.share.audio" />
+    </share-target>
+    <share-target android:targetClass="io.github.sigmasd.llamachat.QuickActivity">
+        <data android:mimeType="video/*" />
+        <category android:name="io.github.sigmasd.llamachat.share.video" />
+    </share-target>
+    <share-target android:targetClass="io.github.sigmasd.llamachat.QuickActivity">
+        <data android:mimeType="application/pdf" />
+        <category android:name="io.github.sigmasd.llamachat.share.pdf" />
+    </share-target>
+    <share-target android:targetClass="io.github.sigmasd.llamachat.QuickActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="io.github.sigmasd.llamachat.share.any" />
+    </share-target>
+</shortcuts>

@@ -200,6 +200,9 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private val termux = Termux.Session()
     /** Its answers all come from this server and model (an agent's: those of the chat that started it). */
     var pinned: Pair<Server, String>? = null
+    /** How hard its model thinks here, when that was asked for (one of [Thinking.choices]); null: as picked for the model. */
+    var effort: String? = null
+    private var answeringEffort: String? = null
     /** Only a local model answers it (a scheduled task's setting). */
     var localOnly = false
     /** An agent of a chat in the cloud: its report goes there, so it gets no tools kept for local models. */
@@ -256,6 +259,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     fun send(message: Msg) {
         stop()
+        addWork()
         messages += stamped(message)
         save()
         answer()
@@ -267,6 +271,39 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         Msg(Role.User, "[$now]\n${message.content}", message.images, message.shown ?: message.content)
     } else {
         message
+    }
+
+    /**
+     * What this chat's background work came to, added for the model to read; false when there is none. [busy] with an
+     * answer from a cloud model, it doesn't get what's for local ones.
+     */
+    private fun addWork(): Boolean {
+        val cloud = busy && target?.let(Local::of) == false
+        val ended = Background.ended(id).filter { !(cloud && it.local) }
+        if (ended.isEmpty()) return false
+        Background.taken(ended)
+        ended.forEach { w ->
+            if (w.mailed) mailed = true
+            // The model picked now may be in the cloud: the user is asked first, as for any chat from a local one.
+            if (w.local) {
+                fromLocal = true
+                allowed = null
+            }
+            messages += Msg(Role.User, w.report(), shown = "Background work is done: ${w.title}", auto = true)
+        }
+        return true
+    }
+
+    /**
+     * Background work ended, or the user opened the chat: the model reads what came of it and goes on. Not while it
+     * waits for the user ([held], [paused]), nor without end ([Steps.WAKES]), unless they ask for it ([asked]).
+     */
+    fun takeWork(asked: Boolean = false) {
+        if (busy || held || (!asked && (paused || lastAnswer?.error != null || Steps.wakes(messages) >= Steps.WAKES))) return
+        if (!addWork()) return
+        paused = false
+        save()
+        answer()
     }
 
     /** Messages the user sent while an answer was being written: the model gets them at its next step. */
@@ -306,17 +343,30 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         return from
     }
 
-    /** The message to send in place of [old], with [text] as what the user typed instead. */
-    fun replacing(old: Msg, text: String, images: List<String>): Msg {
+    /**
+     * The message to send in place of [old], with [text] as what the user typed instead. What the app sent along with
+     * it (a shared page, an artifact's id) stays. [skill]: what the model gets when [text] runs one ("/name …").
+     */
+    fun replacing(old: Msg, text: String, images: List<String>, skill: String? = Skills.message(text)): Msg {
+        if (skill != null) return Msg(Role.User, skill, images, text)
         // Tool chats prefix each message with the date and time; the next send adds a fresh one.
         val sent = if (task.tools) old.content.replaceFirst(Regex("^\\[[^\\]\n]*\\]\n"), "") else old.content
         val typed = old.shown ?: sent
-        if (sent == typed) return Msg(Role.User, text, images)
-        val rest = if (sent.endsWith(typed)) sent.removeSuffix(typed) + text else sent.replace(typed, text)
-        return Msg(Role.User, rest, images, text)
+        if (sent == typed || (sent.startsWith(Skills.RUNS) && text != typed)) return Msg(Role.User, text, images)
+        val now = when {
+            sent.endsWith(typed) -> sent.removeSuffix(typed) + text
+            text == typed -> sent
+            // The model got other words than the chat shows ("Publish “X” in the gallery"): the user's come after them.
+            else -> "$sent\n\n[The user changed this message. What it says now, to go by where it differs:]\n$text"
+        }
+        return Msg(Role.User, now, images, text)
     }
 
+    /** Keeps it after each step, for one that isn't in the history (an agent in the background). */
+    var keep: ((Conversation) -> Unit)? = null
+
     fun save() {
+        keep?.invoke(this)
         if (persist) History.save(this)
     }
 
@@ -409,7 +459,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     listOf(Msg(Role.User, "Title this chat.\n\n<request>\n${request.take(600)}\n</request>\n\n<start of the answer>\n${answer.take(300)}\n</start of the answer>")), quick = true,
                     oneShot = true,
                     to = to,
-                ).collect { if (it is Event.Text) it.content?.let(b::append) }
+                ).collect { if (it is Event.Text) it.content?.let(b::append) else if (it is Event.Lost) b.clear() }
                 // Markdown first, so "**Title:** Fajr times" loses its label too.
                 b.toString().replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
                     .trim('"', '“', '”', '.', ' ').lineSequence().firstOrNull()?.take(60)
@@ -426,7 +476,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     /** Streams one answer of the model into [r]: its text, thinking and tool calls. */
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
-        val watch = launch { watchStart(r, round) }
+        var watch = launch { watchStart(r, round) }
         try {
             val to = target ?: (if (localOnly) Local.pick() else Gateway.target()).also { target = it }
             val local = Local.of(to)
@@ -435,8 +485,25 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
             r.local = local
             if (local) allowed = null else fromLocal = false
             var starting = true
-            Gateway.stream(system(local), history, tools = if (tools) tools(local) else null, conversation = id, to = to).collect { e ->
+            // (its levels aren't known until it's listed: the app may have just started)
+            if (answeringEffort != null && Local.listed(to) == null) Models.fresh()
+            Gateway.stream(system(local), history, tools = if (tools) tools(local) else null, conversation = id, to = to, effort = answeringEffort).collect { e ->
                 watch.cancel()
+                if (e is Event.Lost) {
+                    // The answer is asked for again, from its start.
+                    r.content = ""
+                    r.reasoning = ""
+                    r.toolCalls.clear()
+                    r.stats = null
+                    r.status = "Connection lost. Trying again…"
+                    starting = true
+                    return@collect
+                }
+                if (e is Event.Back) {
+                    r.status = reading(round)
+                    watch = launch { watchStart(r, round) }
+                    return@collect
+                }
                 if (e is Event.Progress) {
                     // it's up and reading: how far, until the first word
                     r.status = reading(round) + " ${e.done * 100 / e.total}%"
@@ -514,7 +581,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
             }
             is Event.Stats -> r.stats = e
             is Event.Status -> r.status = e.text.takeIf { it.isNotBlank() }?.let { Tools.activity(it) + "…" }
-            is Event.Progress -> {}
+            is Event.Progress, Event.Lost, Event.Back -> {}
         }
     }
 
@@ -527,10 +594,24 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         return Regex("exceeds the available context|maximum context length|context length exceeded|too many tokens", RegexOption.IGNORE_CASE).containsMatchIn(m)
     }
 
-    /** Opens a new chat that starts from [brief], in place of this one (Main takes it from [Handoff]). */
-    private fun continueIn(brief: String) {
+    /** Opens a new chat that starts from a new_chat [call]'s brief, in place of this one (Main takes it from [Handoff]). */
+    private fun continueIn(call: ToolCall) {
+        val brief = call.args.optString("brief")
         val from = title
         val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail; it.fromLocal = lastLocal }
+        call.chosen?.let { m ->
+            // It's picked, as from the list. In a chat the user left, only this answer goes to it: they may be in another.
+            if (onScreen) {
+                Prefs.update { it.picking(m.model) }
+                m.effort?.let { Prefs.setThinking(m.model.id, it) }
+            } else {
+                c.pinned = m.to
+                c.effort = m.effort
+            }
+            // (from a local model to the cloud: they said yes on the card)
+            if (!m.local) c.allowed = m.to.first.baseUrl
+        }
+        Background.move(id, c.id)
         c.send(Msg(Role.User, "[Going on from the chat “$from”. The brief written there:]\n$brief", shown = "Going on from “$from”:\n\n$brief"))
         if (onScreen) Handoff.conversation = c else c.leave()
     }
@@ -628,12 +709,13 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         busy = true
         held = false
         target = pinned
+        answeringEffort = effort
         if (this !in Live.answering) Live.answering += this
         job = scope.launch {
             val me = coroutineContext[Job]
             var reply: Msg? = null
             // The brief of a new chat to go on in (new_chat), opened once this answer ends.
-            var next: String? = null
+            var next: ToolCall? = null
             Answering.started()
             try {
                 // Set when the context filled up: older results were cut, and the next round answers without tools.
@@ -696,14 +778,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     }
                     r.toolCalls.forEach { it.state = ToolCall.State.Waiting } // they run one after another
                     for (call in r.toolCalls) {
-                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList(), local = localTools(r.local == true), on = target, termux = termux.takeIf { task != Task.Agent })
+                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList(), local = localTools(r.local == true), on = target, termux = termux.takeIf { task != Task.Agent }, chat = this@Conversation)
                         // An agent's report may carry what the mail it read said.
                         if (call.agent?.readMail == true) mailed = true
                         messages += Msg(Role.Tool, listOfNotNull(call.result, repeats.note(call)).joinToString("\n\n"), toolCallId = call.id)
                     }
                     val handover = r.toolCalls.firstOrNull { it.name == "new_chat" && it.state == ToolCall.State.Done }
                     if (handover != null) {
-                        next = handover.args.optString("brief")
+                        next = handover
                         break
                     }
                     budget(r)?.let { note -> messages.last().let { it.content = it.content + "\n\n" + note } }
@@ -711,7 +793,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     r.toolCalls.flatMap { it.images }.takeIf { it.isNotEmpty() }?.let {
                         messages += Msg(Role.User, "[The screenshot you asked for.]", it, auto = true)
                     }
-                    // What the user sent meanwhile: the model reads it before its next step.
+                    // Background work that ended meanwhile, and what the user sent: the model reads them before its next step.
+                    addWork()
                     takeQueued()?.let {
                         messages += stamped(it)
                         steps = 0
@@ -743,7 +826,14 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 if (job === me && !held && reply?.error == null) nameIt()
                 next?.let(::continueIn)
                 // Sent after the last step: it goes as the next message (stopped or failed, it waits in the queue).
-                if (job === me && !held && reply?.error == null && next == null) takeQueued()?.let { m -> scope.launch { send(m) } }
+                if (job === me && !held && reply?.error == null && next == null) {
+                    val m = takeQueued()
+                    if (m != null) scope.launch { send(m) }
+                    // Background work that ended during the last step.
+                    else Background.ended(id).lastOrNull()?.let { w ->
+                        if (Live.current === this@Conversation && Answering.visible) scope.launch { takeWork() } else Background.tell(w)
+                    }
+                }
             }
         }
     }
@@ -761,6 +851,9 @@ private var learnedContext = 0
  */
 object Live {
     val answering = mutableStateListOf<Conversation>()
+
+    /** The chat on the main screen, whether or not it answers. */
+    var current: Conversation? = null
 
     /** A chat still answering, kept apart from its file while it does. */
     fun find(id: String): Conversation? = answering.firstOrNull { it.id == id }

@@ -85,6 +85,9 @@ disable-model-invocation: true in the front matter."""
         Files.write(s.path, (listOf(lines[0]) + front + lines.drop(end)).joinToString("\n"))
     }
 
+    /** How a message that runs a skill starts ([message]), before the skill's name. */
+    const val RUNS = "[The user runs their skill “"
+
     /**
      * What a message that runs a skill sends: "/name" and what the user added, with the whole SKILL.md for the
      * model to follow. Null when the message isn't one (no skill of that name).
@@ -94,7 +97,7 @@ disable-model-invocation: true in the front matter."""
         val s = list().firstOrNull { it.name == m.groupValues[1] } ?: return null
         val text = Files.text(s.path) ?: return null
         val added = m.groupValues[2].trim()
-        return "[The user runs their skill “${s.name}” (${s.path}). Follow it now.]\n$text" +
+        return "$RUNS${s.name}” (${s.path}). Follow it now.]\n$text" +
             if (added.isNotEmpty()) "\n\n[What they added:] $added" else ""
     }
 

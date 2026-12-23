@@ -40,8 +40,16 @@ data class Limits(
         if (trusted) return true
         val u = runCatching { java.net.URI(url.substringBefore('#').substringBefore('?')) }.getOrNull() ?: return false
         if (u.scheme?.lowercase() !in setOf("https", "wss") || u.rawUserInfo != null) return false
-        return (u.rawAuthority ?: return false).lowercase().removeSuffix(":443") in sites
+        val site = (u.rawAuthority ?: return false).lowercase().removeSuffix(":443")
+        return site in sites || servers.any { site.endsWith(it.removePrefix("*")) }
     }
+
+    /**
+     * Where [sites] send their big files from, under names a page doesn't have: its request is sent on there, and the
+     * browser, refusing that, says only where the page asked, so the user couldn't be asked about it either.
+     */
+    private val servers: List<String>
+        get() = if ("huggingface.co" in sites) listOf("*.hf.co") else emptyList()
 
     /**
      * For all that is served to it, so its scripts, frames and workers reach [sites] and nothing else. The first
@@ -52,11 +60,11 @@ data class Limits(
         get() {
             if (trusted) return emptyMap()
             val web = sites.sorted()
-            val ok = "'self' https://${Files.HOST}" + web.joinToString("") { " https://$it wss://$it" }
+            val ok = "'self' https://${Files.HOST}" + web.joinToString("") { " https://$it wss://$it" } + servers.joinToString("") { " https://$it" }
             return mapOf(
                 "Content-Security-Policy" to "default-src $ok data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src $ok data: blob:; " +
                     "object-src 'none'; base-uri 'self'; form-action $ok",
-                "Connection-Allowlist" to "(response-origin \"https://${Files.HOST}/*\"" + web.joinToString("") { " \"https://$it/*\" \"wss://$it/*\"" } + ")",
+                "Connection-Allowlist" to "(response-origin \"https://${Files.HOST}/*\"" + web.joinToString("") { " \"https://$it/*\" \"wss://$it/*\"" } + servers.joinToString("") { " \"https://$it/*\"" } + ")",
                 "X-DNS-Prefetch-Control" to "off",
             )
         }
@@ -170,6 +178,9 @@ object Outside {
 
     /** What [Artifacts.allow] keeps for a page that may use the user's model. */
     const val MODEL = "model"
+
+    /** What it keeps for a page that may name a cloud model where the user's pages ask a local one. */
+    const val CLOUD = "cloud model"
 
     /** What it keeps for one that may ping [host] (`llamachat.ping`): each address on its own, as its name can carry something out. */
     fun ping(host: String) = "ping $host"

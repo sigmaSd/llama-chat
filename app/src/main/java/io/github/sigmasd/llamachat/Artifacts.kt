@@ -87,6 +87,7 @@ object Artifacts {
         app = context.applicationContext
         root = File(context.filesDir, "artifacts").apply { mkdirs() }
         load()
+        offerShares()
     }
 
     private val index get() = File(root, "index.json")
@@ -263,6 +264,7 @@ object Artifacts {
         list.add(0, a)
         store()
         if (old != null) refreshShortcut(a)
+        offerShares()
         a to (old == null)
     }
 
@@ -305,6 +307,7 @@ object Artifacts {
         val i = list.indexOfFirst { it.id == a.id }.takeIf { it >= 0 } ?: return
         list[i] = a.copy(version = version)
         store()
+        offerShares()
     }
 
     /** Its page may use [tool] without asking ([allow] false: it asks again). */
@@ -432,6 +435,41 @@ object Artifacts {
         store()
         WebStorage.getInstance().deleteOrigin("https://${host(a)}")
         app.getSystemService(ShortcutManager::class.java).disableShortcuts(listOf(shortcutId(a)), "Deleted")
+        offerShares()
+    }
+
+    private val accepts = java.util.concurrent.ConcurrentHashMap<String, Accepts>()
+
+    /** What the version in use takes from other apps' share buttons. */
+    fun accepts(a: Artifact): Accepts = accepts.getOrPut("${a.id}/${a.version}/${a.updated}") {
+        val dir = dir(a.id, a.version)
+        runCatching { Accepts.of(File(dir, a.entry).readText()) { Outside.code(dir) } }.getOrDefault(Accepts(emptySet()))
+    }
+
+    /** Puts the artifacts that take something in Android's share menu (which picks the ones it shows), the newest first. */
+    private fun offerShares() {
+        val now = list.toList()
+        shortcuts.execute {
+            runCatching {
+                val sm = app.getSystemService(ShortcutManager::class.java)
+                val some = now.filter { !accepts(it).nothing }.take(minOf(sm.maxShortcutCountPerActivity, MAX_OFFERED))
+                if (some.isNotEmpty() || sm.dynamicShortcuts.isNotEmpty()) sm.dynamicShortcuts = some.mapIndexed { i, a -> shortcut(app, a, i) }
+            }
+        }
+    }
+
+    /** One at a time, in order: drawing the icons takes a moment. */
+    private val shortcuts = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** The most artifacts offered in the share menu. */
+    private const val MAX_OFFERED = 10
+
+    /** The artifact picked in Android's share menu, for a share that came with [shortcut]'s id. */
+    fun ofShortcut(shortcut: String?): Artifact? = shortcut?.let { s -> list.firstOrNull { shortcutId(it) == s } }
+
+    /** Something was shared to it: Android's menu puts it higher next time. */
+    fun shared(a: Artifact) {
+        runCatching { app.getSystemService(ShortcutManager::class.java).reportShortcutUsed(shortcutId(a)) }
     }
 
     fun host(a: Artifact) = "${a.id}.$DOMAIN"
@@ -454,6 +492,7 @@ object Artifacts {
         if (url.host != host(a)) return null
         val base = dir(a.id, a.version)
         val path = url.path.orEmpty().trimStart('/').ifEmpty { a.entry }
+        Shares.serve(a.id, path, limits(a))?.let { return it }
         val f = File(base, path).let { if (it.isDirectory) File(it, "index.html") else it }
         if (!f.canonicalPath.startsWith(base.canonicalPath + File.separator) || !f.isFile) {
             return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, "Not found".byteInputStream())
@@ -469,11 +508,14 @@ object Artifacts {
 
     private fun shortcutId(a: Artifact) = "artifact-${a.id}"
 
-    private fun shortcut(context: Context, a: Artifact) =
+    private fun shortcut(context: Context, a: Artifact, rank: Int = 0) =
         ShortcutInfo.Builder(context, shortcutId(a))
             .setShortLabel(a.name)
             .setIcon(Icon.createWithAdaptiveBitmap(icon(a, 432, adaptive = true)))
             .setIntent(intent(context, a))
+            .setCategories(accepts(a).categories)
+            .setLongLived(true) // (the share menu wants it)
+            .setRank(rank)
             .build()
 
     /** Whether it has an icon on the home screen. */
