@@ -81,3 +81,9 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   "always allow"; never for artifacts, agents or scheduled tasks; once a chat ran one, what reaches the web asks
   first, as after email. The user installs Shizuku and starts it through wireless debugging, again after each restart.
   Termux (Python, git, ssh; it takes commands from other apps once allowed) could come later.
+- A model on the phone itself, so the app works with no internet: left for now, the models that fit a phone are too
+  weak (looked up on 2026-12-23, nothing run). On Luxand's tool-calling tests Gemma 4 E2B gets 51%, E4B 54%,
+  Qwen3.5 4B 67% (2.7 GB), and E2B wants a phone with 8 GB of RAM. Look again when a model of about 3 GB is clearly
+  better, first with OlliteRT (github.com/NightMean/OlliteRT, server `http://127.0.0.1:8000/v1`). Built in, it would
+  be llama.cpp from source, as Agora does on F-Droid (Google's LiteRT-LM is faster, but its GPU part was prebuilt
+  only), the model an optional download, with a short set of tools.
