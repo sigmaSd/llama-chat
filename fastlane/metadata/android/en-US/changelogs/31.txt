@@ -1,0 +1,3 @@
+A gallery of skills: install one someone else wrote, use it once in a chat, or publish yours. The app shows you all of its text first.
+
+The first one, install-shizuku, sets up Shizuku with Termux, so your model can run Android's own shell commands with no computer.

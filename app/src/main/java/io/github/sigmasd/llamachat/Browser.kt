@@ -157,7 +157,7 @@ var yes=',user-scalable=yes,maximum-scale=10';m.content='width='+(innerWidth+1)+
                 val held = Files.Bridge.limits
                 if (held == null) {
                     // The gallery's Install button, for a user looking at it here.
-                    if (shown) Gallery.slug(request.url)?.let { shown = false; Gallery.open(it) }
+                    if (shown && Gallery.open(request.url)) shown = false
                     return request.url.scheme !in setOf("http", "https")
                 }
                 if (Files.pathOf(request.url.toString())?.let(held::serves) == true) return false

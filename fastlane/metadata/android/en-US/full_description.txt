@@ -23,6 +23,7 @@
 <li><b>Files and pages</b>: the model keeps notes and data between chats, and writes web pages (a chart, a checklist, a small app) that it opens on your screen.</li>
 <li><b>Artifacts</b>: keep a small app the model made. It opens full screen, can go on your home screen, keeps its data, can ask your model things, and can use the camera and the microphone once you allow it. Ask in any chat to change one, and go back to an older version.</li>
 <li><b>Artifacts gallery</b>: install small apps people made with their models, or publish yours: https://sigmasd.github.io/llama-chat-artifacts/. They see only their own files, and ask before they use a website, your model or your phone.</li>
+<li><b>Skills</b>: what your model should do for one kind of request, written once. Install or use once those other people published: https://sigmasd.github.io/llama-chat-artifacts/skills/. They run with all your tools, so the app shows you the whole text first.</li>
 <li><b>Scheduled tasks</b>: requests that run by themselves daily, weekly or monthly (a morning brief, a notification digest), answered as a notification. Reminders can ring like an alarm.</li>
 <li><b>Chat</b> with a searchable history, Markdown, photos from the camera, the model's thinking shown separately, and a context gauge. Edit a message you sent to take the chat another way.</li>
 <li>A quick-settings tile and a home-screen widget.</li>

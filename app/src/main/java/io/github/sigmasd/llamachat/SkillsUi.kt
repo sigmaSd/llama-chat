@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,13 +38,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** The user's skills (Skills.kt): read or change one, export it as a .zip, import one, delete one. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SkillsScreen(close: () -> Unit, run: (Skill) -> Unit) {
+fun SkillsScreen(close: () -> Unit, publish: (Skill) -> Unit = {}, run: (Skill) -> Unit) {
     val context = LocalContext.current
     // Read again whenever the files change (the model writes a skill, an import adds one).
     val skills = remember(Files.list.toList()) { Skills.list() }
     var editing by remember { mutableStateOf<StoredFile?>(null) }
+    var publishing by remember { mutableStateOf<Skill?>(null) }
     var deleting by remember { mutableStateOf<Skill?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -71,6 +74,7 @@ fun SkillsScreen(close: () -> Unit, run: (Skill) -> Unit) {
                     color = MaterialTheme.colorScheme.outline,
                 )
             }
+            Row { Pill("Browse the gallery") { Browser.show(Gallery.SITE + "skills/") } }
             skills.forEach { s ->
                 Column(
                     Modifier.fillMaxWidth()
@@ -80,12 +84,13 @@ fun SkillsScreen(close: () -> Unit, run: (Skill) -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(s.name, style = MaterialTheme.typography.titleMedium)
+                    s.author?.let { Text("From the gallery, by $it · version ${s.version}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline) }
                     Text(s.description, maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Only when I run it", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = s.manual, onCheckedChange = { Skills.setManual(s, it) })
                     }
-                    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill("Run", filled = true) { run(s) }
                         Pill("Export") {
                             try {
@@ -94,6 +99,7 @@ fun SkillsScreen(close: () -> Unit, run: (Skill) -> Unit) {
                                 Toast.makeText(context, "Couldn't export it: ${e.message ?: e}", Toast.LENGTH_LONG).show()
                             }
                         }
+                        if (s.author == null) Pill("Publish") { publishing = s } else Pill("Update") { SkillGallery.open(s.name) }
                         Pill("Delete") { deleting = s }
                     }
                 }
@@ -102,6 +108,20 @@ fun SkillsScreen(close: () -> Unit, run: (Skill) -> Unit) {
         }
     }
     editing?.let { f -> FileEditor(f) { editing = null } }
+    publishing?.let { s ->
+        AlertDialog(
+            onDismissRequest = { publishing = null },
+            title = { Text("Publish “${s.name}”?") },
+            text = {
+                Text(
+                    "Your model gets it ready in a copy: it takes out what is only yours (places, times, names) and has the skill ask for it instead.\n\n" +
+                        "Then you read it over. Nothing is public until you send it on GitHub, where you need an account.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { publishing = null; publish(s) }) { Text("Get it ready") } },
+            dismissButton = { TextButton(onClick = { publishing = null }) { Text("Cancel") } },
+        )
+    }
     deleting?.let { s ->
         AlertDialog(
             onDismissRequest = { deleting = null },

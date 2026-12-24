@@ -70,12 +70,13 @@
             </intent-filter>
             <!-- Artifacts in Android's share menu (Shares.kt). -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-            <!-- The gallery's Install button: llamachat://gallery/<artifact> (Gallery.kt). -->
+            <!-- The gallery's Install button: llamachat://gallery/<artifact>, llamachat://skill/<skill> (Gallery.kt). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="llamachat" android:host="gallery" />
+                <data android:scheme="llamachat" android:host="skill" />
             </intent-filter>
         </activity>
 

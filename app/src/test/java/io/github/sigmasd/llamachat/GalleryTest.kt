@@ -39,6 +39,23 @@ class GalleryTest {
     }
 
     @Test
+    fun aSkillIsToldFromAnArtifactOfItsName() {
+        val all = shownIn(json) + shownIn("""[{"slug":"pop-games","description":"Plays"},{"slug":"tea-timer","description":"Times the tea"}]""", skill = true)
+        for (said in listOf("skills/pop-games", "${Gallery.SITE}s/pop-games/", "llamachat://skill/pop-games")) assertEquals(said, true, meant(all, said)?.skill)
+        assertEquals(false, meant(all, "pop-games")?.skill)
+        assertEquals("skills/tea-timer", meant(all, "tea-timer")?.id)
+        assertNull(meant(all, "skills/card-vault"))
+    }
+
+    @Test
+    fun whatTheGalleryWouldntTakeOfASkill() {
+        val good = "---\nname: tea-timer\ndescription: Sets a timer for the tea the user names\n---\nAsk which."
+        assertEquals(emptyList<String>(), SkillPublish.problems(good, listOf("SKILL.md", "times/all.csv", "cup.png")))
+        assertEquals(2, SkillPublish.problems("---\nname: Tea Timer\ndescription: short\n---", listOf("SKILL.md")).size)
+        assertEquals(1, SkillPublish.problems(good, listOf("SKILL.md", "run.exe")).size)
+    }
+
+    @Test
     fun madeUpDataGoesAsTheGalleryReadsIt() {
         // what evaluateJavascript gives: a JSON list of pairs, inside a string
         val storage = Publish.entries(JSONObject.quote("""[["cards","[{\"bank\":\"Blue \u2019River\"}]"],["lang","en"]]"""))

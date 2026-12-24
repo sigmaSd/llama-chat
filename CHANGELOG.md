@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.18
+
+- Skills in the gallery: publish one of yours from Skills, or install one someone else wrote. Your model gets a copy
+  ready without what is only yours, and you read it over before you send it. An installed skill works like any other,
+  with all your tools, so the app shows you all of its text first.
+- Use a skill once: ask for one from the gallery ("use the tea-timer skill from the gallery"), or tap Use once where you'd
+  install it. It works in that chat only, and goes with it.
+- The first one there: [install-shizuku](https://sigmasd.github.io/llama-chat-artifacts/s/install-shizuku/). It sets up
+  Shizuku with Termux, so your model can run Android's own shell commands, as over adb but with no computer.
+
 ## 0.4.17
 
 - Each chat remembers the model it was used with, and goes on with it when you open it again. A new chat starts with the

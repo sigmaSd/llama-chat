@@ -144,6 +144,17 @@ class ChatModel : ViewModel() {
         conversation.send(Msg(Role.User, "Publish my artifact “${a.name}” (id ${a.id}) in the gallery. Start with artifacts, action publish.", shown = "Publish “${a.name}” in the gallery"))
     }
 
+    /** A new chat that uses the gallery's [s], without adding it ([Main] takes it from [Handoff], from any screen). */
+    fun use(s: ShownSkill) {
+        viewModelScope.launch { Handoff.conversation = SkillGallery.chat(s) }
+    }
+
+    /** A new chat where the model gets [s] ready for the gallery. */
+    fun publish(s: Skill) {
+        startNew()
+        conversation.send(Msg(Role.User, "Publish my skill “${s.name}” in the gallery. Start with publish_skill, action copy.", shown = "Publish the skill “${s.name}” in the gallery"))
+    }
+
     fun open(id: String) {
         if (id != conversation.id) (Live.find(id) ?: Schedules.live.values.firstOrNull { it.id == id } ?: History.load(id))?.let(::take)
     }
@@ -187,7 +198,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         takeHandoff()
         openChat()
-        setContent { AppTheme { Main(vm); BrowserView(); PublishView(); InstallView() } }
+        setContent { AppTheme { Main(vm); BrowserView(); PublishView(); InstallView(); SkillPublishView(); SkillInstallView(vm::use) } }
     }
 
     override fun onResume() {
@@ -207,10 +218,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openChat() {
         // The gallery's Install button (once: a turn of the phone gives the same intent again).
-        intent.data?.let(Gallery::slug)?.let {
-            intent.data = null
-            Gallery.open(it)
-        }
+        if (intent.data?.let { Gallery.open(it) } == true) intent.data = null
         intent.getStringExtra(EXTRA_CHAT)?.let {
             intent.removeExtra(EXTRA_CHAT)
             vm.open(it)
@@ -248,7 +256,7 @@ private fun Main(vm: ChatModel) {
             "tools" -> ToolsScreen { screen = "settings" }
             "reminders" -> RemindersScreen { screen = "chat" }
             "files" -> FilesScreen { screen = "chat" }
-            "skills" -> SkillsScreen(close = { screen = "chat" }) { s ->
+            "skills" -> SkillsScreen(close = { screen = "chat" }, publish = { vm.publish(it); screen = "chat" }) { s ->
                 // Run: a new chat that starts with the skill, as if "/name" was typed.
                 vm.startNew()
                 Skills.message("/${s.name}")?.let { vm.conversation.send(Msg(Role.User, it, shown = "/${s.name}")) }

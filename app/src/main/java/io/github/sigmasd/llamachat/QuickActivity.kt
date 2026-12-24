@@ -394,7 +394,7 @@ class QuickActivity : ComponentActivity() {
                 vm.openWith?.let { a -> LaunchedEffect(a) { Artifacts.open(this@QuickActivity, a); finish() } }
                 val picked = vm.opening
                 if (picked != null) Opening(picked) else Sheet(vm, this)
-                BrowserView(); PublishView(); InstallView()
+                BrowserView(); PublishView(); InstallView(); SkillPublishView(); SkillInstallView()
             }
         }
     }

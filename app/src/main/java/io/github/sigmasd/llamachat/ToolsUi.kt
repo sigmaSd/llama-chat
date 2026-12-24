@@ -84,6 +84,7 @@ object ToolList {
             "save_artifact" to "Keep a page it made as an artifact",
             "artifacts" to "List your artifacts, change or publish one, and look in the gallery",
             "publish_artifact" to "Get an artifact ready for the gallery (you publish it)",
+            "publish_skill" to "Get a skill ready for the gallery (you publish it)",
             "install_skill" to "Add a skill (you confirm)",
             "agent" to "Hand a task to an agent",
             "list_models" to "See which models there are, to hand work to one",

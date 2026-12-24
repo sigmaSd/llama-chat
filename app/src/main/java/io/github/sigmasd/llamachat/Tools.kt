@@ -58,6 +58,8 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var page by mutableStateOf<String?>(null)
     /** A save_artifact of a page from someone else: what the user is asked first. */
     var install by mutableStateOf<Install?>(null)
+    /** The gallery's skill it would use: all of it is on the card, for the user to read before they say yes. */
+    var skill by mutableStateOf<ShownSkill?>(null)
     /** A termux command the user may answer with "run all in this chat": what that yes is kept in. */
     var session by mutableStateOf<Termux.Session?>(null)
     /** A `wait` the user ended: they saw that what it's for is done, or don't want to wait. */
@@ -506,16 +508,29 @@ object Tools {
         put(
             fn(
                 "artifacts",
-                "The artifacts the user kept (their small apps), and the public gallery of those people made. list: each one's name, icon, version and page. change: puts the files of the one named back in its folder, " +
+                "The artifacts the user kept (their small apps), and the public gallery of artifacts and skills people made. list: each one's name, icon, version and page. change: puts the files of the one named back in its folder, " +
                     "as the user has it now, so you can change them (read_file, edit_file), check the page with open_page, and save it again with save_artifact from the same page: a new version of it, never a second artifact. " +
                     "Use it when the user asks to change, fix or improve one of their apps. publish: when they ask to share one in the public gallery, makes a clean copy of it, without their data, " +
                     "and says how to write its description and take its screenshots there. " +
-                    "gallery: what's in the gallery, for when the user wants an app to install, something new, or a ready one rather than one you'd make. offer: shows the user an Install button for those you suggest from it (apps).",
-                JSONObject().put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("list", "change", "publish", "gallery", "offer"))).put("description", "What to do"))
-                    .put("name", p("string", "For change and publish: the artifact's name (or id), as list gives it"))
+                    "gallery: what's in the gallery, for when the user wants an app or a skill to install, something new, or a ready one rather than one you'd make. offer: shows the user an Install button for those you suggest from it (apps). " +
+                    "use: when the user wants a skill of the gallery used now, without adding it to theirs: they read it and say yes, then you're given it to follow in this chat.",
+                JSONObject().put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("list", "change", "publish", "gallery", "offer", "use"))).put("description", "What to do"))
+                    .put("name", p("string", "For change and publish: the artifact's name (or id), as list gives it. For use: the skill's name in the gallery (skills/tea-timer)"))
                     .put("search", p("string", "For gallery, optional: English words to look for (kids game). Without them, everything there"))
-                    .put("apps", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "For offer: their names in the gallery (pop-games), the best 1 to 4")),
+                    .put("apps", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "For offer: their names in the gallery (pop-games, skills/tea-timer), the best 1 to 4")),
                 listOf("action"),
+            ),
+        )
+        put(
+            fn(
+                "publish_skill",
+                "Gets one of the user's skills ready for the public gallery, when they ask to share or publish it. copy: makes a copy to work in, and says what to change there. " +
+                    "ready: once that's done, the user reads the copy over and publishes it.",
+                JSONObject().put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("copy", "ready"))).put("description", "What to do"))
+                    .put("skill", p("string", "The skill's name"))
+                    .put("category", JSONObject().put("type", "string").put("enum", JSONArray(Publish.CATEGORIES)).put("description", "For ready: the closest one"))
+                    .put("changes", p("string", "For ready, optional: what's new, when it was published before")),
+                listOf("action", "skill"),
             ),
         )
         put(
@@ -719,8 +734,12 @@ object Tools {
                 "publish" -> "Make a clean copy of “${a.optString("name")}” for the gallery"
                 "gallery" -> "Look in the gallery" + a.optString("search").trim().let { if (it.isEmpty()) "" else " for “$it”" }
                 "offer" -> "From the gallery"
+                "use" -> call.skill?.let { s ->
+                    if (call.state == ToolCall.State.Confirm) "Use the skill “${s.name}” by ${s.author} from the gallery, in this chat only?\n\n${SkillGallery.WARNING}" else "Use the gallery's skill “${s.name}”"
+                } ?: "Get the skill “${a.optString("name")}” from the gallery"
                 else -> "List artifacts"
             }
+            "publish_skill" -> if (a.optString("action") == "ready") "Get the skill “${a.optString("skill")}” ready for the gallery" else "Copy the skill “${a.optString("skill")}” for the gallery"
             "publish_artifact" -> "Get “${a.optString("name")}” ready for the gallery"
             else -> call.name
         }
@@ -749,6 +768,7 @@ object Tools {
         "remind" -> "Remind me"
         "delete_scheduled_task", "delete_reminders", "delete_file" -> "Delete"
         "install_skill" -> "Add skill"
+        "artifacts" -> "Use once"
         "read_calendar" -> "Allow calendar"
         "read_contacts" -> "Allow contacts"
         "read_notifications" -> "Give access"
@@ -758,7 +778,7 @@ object Tools {
     }
 
     /** Tools that belong to a chat: a page's `llamachat.tool` can't use them. */
-    private val chatOnly = setOf("agent", "termux", "wait", "list_models", "new_chat", "save_artifact", "artifacts", "publish_artifact", "open_page", "browser_screenshot", "search_email", "read_email")
+    private val chatOnly = setOf("agent", "termux", "wait", "list_models", "new_chat", "save_artifact", "artifacts", "publish_artifact", "publish_skill", "open_page", "browser_screenshot", "search_email", "read_email")
 
     /** The tools that read email, which anyone can have written to steer the model. */
     val mailReading = setOf("search_email", "read_email")
@@ -842,6 +862,17 @@ object Tools {
             // (a page that isn't there, say: saving it tells the model)
             call.install = runCatching { call.args.let { Artifacts.install(it.optString("page"), it.optString("name"), it.optString("update")) } }.getOrNull()
         }
+        if (call.name == "artifacts" && call.args.optString("action") == "use") {
+            call.state = ToolCall.State.Running // it's downloaded first, for the card to show
+            try {
+                call.skill = SkillGallery.find(call.args.optString("name"))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                call.state = ToolCall.State.Failed
+                return "Failed: ${e.message ?: e}"
+            }
+        }
         if (call.name in setOf("agent", "new_chat", "schedule_task")) {
             try {
                 call.chosen = Named.of(call.args) {
@@ -862,7 +893,7 @@ object Tools {
         val free = call.name == "termux" && termux?.free == true && !mail && !unattended && Termux.granted(app)
         call.session = termux.takeIf { call.name == "termux" && !mail && !unattended }
         call.guarded = mail && (call.name == "termux" || abroad && call.chosen?.to != on || (call.name in outward && !needsConfirm(call)))
-        val ask = (needsConfirm(call) && !free) || call.guarded || call.leaving || call.install != null
+        val ask = (needsConfirm(call) && !free) || call.guarded || call.leaving || call.install != null || call.skill != null
         if (confirmed != null) {
             context = confirmed
         } else if (call.guarded && unattended) {
@@ -899,6 +930,7 @@ object Tools {
                 call.name == "termux" && beside -> left(Background.termux(chat!!.id, call.args.optString("command"), call.args.optInt("seconds", Background.SECONDS), termux!!.folder, local))
                 call.name == "agent" -> agent(call, unattended, mail, local, on)
                 call.name == "wait" -> waited(call, chat)
+                call.skill != null -> SkillGallery.use(call.skill!!, chat?.id ?: throw IllegalStateException("a skill is used in a chat"))
                 else -> execute(context, call, unattended, history, termux, on)
             }
             call.state = ToolCall.State.Done
@@ -1267,6 +1299,9 @@ object Tools {
                     "offer" -> Gallery.offer(offered(a))
                     else -> artifacts(a.optString("action"), a.optString("name"))
                 }
+            }
+            "publish_skill" -> withContext(Dispatchers.IO) {
+                if (a.optString("action") == "ready") SkillPublish.ready(a.optString("skill"), a.optString("category"), a.optString("changes")) else SkillPublish.prepare(a.optString("skill"))
             }
             "publish_artifact" -> withContext(Dispatchers.Main) {
                 val art = Artifacts.find(a.optString("artifact"))

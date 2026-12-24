@@ -154,9 +154,9 @@ object Files {
 
     private fun others() = all().takeIf { it.isNotEmpty() }?.let { ". The files are: " + it.take(30).joinToString(", ") { f -> f.path } } ?: ". There are no files yet."
 
-    private fun aside(path: String) = path.startsWith("$CHATS/") || path.startsWith("${Publish.DIR}/")
+    private fun aside(path: String) = path.startsWith("$CHATS/") || path.startsWith("${Publish.DIR}/") || path.endsWith("/${Skills.ORIGIN}")
 
-    /** The model's files, without the chats' own ([CHATS]) and what's being published ([Publish.DIR]). */
+    /** The model's files, without the chats' own ([CHATS]), what's being published ([Publish.DIR]) and where a skill came from. */
     private fun all(): List<StoredFile> = walk().filter { !aside(it.path) }
 
     private fun walk(): List<StoredFile> =

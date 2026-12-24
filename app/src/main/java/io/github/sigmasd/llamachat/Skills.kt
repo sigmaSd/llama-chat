@@ -10,9 +10,10 @@ import java.util.zip.ZipOutputStream
 
 /**
  * A skill: what to do for one kind of request, in skills/<name>/SKILL.md. [manual]: it runs only when the user
- * runs it (/name, Run), as Claude Code's `disable-model-invocation: true`, so the model isn't told of it.
+ * runs it (/name, Run), as Claude Code's `disable-model-invocation: true`, so the model isn't told of it. [author], [version]: of one from the
+ * gallery ([SkillGallery]); null and 0 for any other.
  */
-data class Skill(val name: String, val description: String, val manual: Boolean = false) {
+data class Skill(val name: String, val description: String, val manual: Boolean = false, val author: String? = null, val version: Int = 0) {
     val folder get() = "${Skills.DIR}/$name"
     val path get() = "$folder/SKILL.md"
 }
@@ -38,13 +39,17 @@ disable-model-invocation: true in the front matter."""
 
     private const val MANUAL = "disable-model-invocation"
 
+    /** In the folder of a skill from the gallery: who wrote it, and its version. It goes with the folder, and nowhere else. */
+    const val ORIGIN = ".gallery.json"
+
     /** The skills there are, by name. */
     fun list(): List<Skill> {
         val dir = Files.local(DIR)
         return dir.listFiles()?.filter { it.isDirectory }?.mapNotNull { d ->
             val text = File(d, "SKILL.md").takeIf { it.isFile }?.readText() ?: return@mapNotNull null
             val fields = fields(text)
-            Skill(d.name, fields["description"] ?: fields["name"] ?: "", fields[MANUAL] == "true")
+            val from = File(d, ORIGIN).takeIf { it.isFile }?.let { runCatching { org.json.JSONObject(it.readText()) }.getOrNull() }
+            Skill(d.name, fields["description"] ?: fields["name"] ?: "", fields[MANUAL] == "true", from?.optString("author"), from?.optInt("version") ?: 0)
         }?.sortedBy { it.name }.orEmpty()
     }
 
@@ -104,13 +109,18 @@ disable-model-invocation: true in the front matter."""
     /** A name made fit for a folder: lowercase words joined by hyphens. */
     private fun slug(s: String) = s.lowercase().replace(Regex("[^a-z0-9\\p{L}]+"), "-").trim('-').take(60)
 
+    /** Its files by path, without [ORIGIN]. */
+    fun files(s: Skill): Map<String, File> {
+        val dir = Files.local(s.folder)
+        return dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") && it.name != ORIGIN }.associateBy { it.relativeTo(dir).invariantSeparatorsPath }
+    }
+
     /** Shares a skill's folder as <name>.zip (the share sheet: to a chat, a drive, a file). */
     fun export(context: Context, s: Skill) {
         val out = File(context.cacheDir, "exports").apply { deleteRecursively(); mkdirs() }.resolve("${s.name}.zip")
-        val dir = Files.local(s.folder)
         ZipOutputStream(out.outputStream()).use { zip ->
-            dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { f ->
-                zip.putNextEntry(ZipEntry("${s.name}/" + f.relativeTo(dir).invariantSeparatorsPath))
+            files(s).forEach { (path, f) ->
+                zip.putNextEntry(ZipEntry("${s.name}/$path"))
                 f.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
@@ -147,7 +157,8 @@ disable-model-invocation: true in the front matter."""
         return add(if (Files.isZip(bytes)) Files.unzip(bytes) else mapOf("SKILL.md" to bytes), "")
     }
 
-    private fun add(files: Map<String, ByteArray>, fallback: String): Skill {
+    /** Adds the skill in [files]; [from]: its author and version, when it's the gallery's. */
+    internal fun add(files: Map<String, ByteArray>, fallback: String, from: Pair<String, Int>? = null): Skill {
         // SKILL.md at the top, or in one folder.
         val md = files.keys.filter { it == "SKILL.md" || it.endsWith("/SKILL.md") }.minByOrNull { it.count { c -> c == '/' } }
             ?: throw IllegalStateException("there is no SKILL.md in it")
@@ -156,11 +167,12 @@ disable-model-invocation: true in the front matter."""
         if (description == null) throw IllegalStateException("its SKILL.md has no description in its front matter")
         val folder = slug(name ?: base.trimEnd('/').substringAfterLast('/').ifEmpty { fallback }).ifEmpty { throw IllegalStateException("its SKILL.md has no name") }
         Files.delete("$DIR/$folder")
-        files.filterKeys { it.startsWith(base) }.forEach { (p, b) ->
+        files.filterKeys { it.startsWith(base) && it.substringAfterLast('/') != ORIGIN }.forEach { (p, b) ->
             val f = Files.local("$DIR/$folder/" + Files.clean(p.removePrefix(base)))
             f.parentFile?.mkdirs()
             f.writeBytes(b)
         }
+        from?.let { (author, version) -> Files.local("$DIR/$folder/$ORIGIN").writeText(org.json.JSONObject().put("author", author).put("version", version).toString()) }
         Files.refresh()
         return list().firstOrNull { it.name == folder } ?: Skill(folder, description)
     }

@@ -700,6 +700,7 @@ fun ToolCard(call: ToolCall) {
             )
         }
         if (call.state == ToolCall.State.Confirm) {
+            call.skill?.let { Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { SkillFiles(it) } }
             val go = { every: Boolean ->
                 all = every
                 val p = Tools.permission(call)
@@ -755,6 +756,16 @@ fun ToolCard(call: ToolCall) {
             }
         }
         if (call.name == "artifacts" && call.state == ToolCall.State.Done && call.args.optString("action") == "offer") Offers(remember(call.arguments) { Tools.offered(call.args) })
+        // A skill used in this chat only: to keep it, if it's not among theirs.
+        if (call.name == "artifacts" && call.state == ToolCall.State.Done && call.args.optString("action") == "use") {
+            val name = call.args.optString("name").trim().removeSuffix("/").substringAfterLast('/').lowercase()
+            val mine = remember(name, Files.list.toList()) { SkillGallery.installed(name)?.author != null }
+            if (!mine && Gallery.isSlug(name)) Row(Modifier.padding(start = 28.dp, top = 8.dp)) { Pill("Add to my skills") { SkillGallery.open(name) } }
+        }
+        if (call.name == "publish_skill" && call.state == ToolCall.State.Done && call.args.optString("action") == "ready") {
+            val skill = remember(call.arguments) { runCatching { SkillPublish.find(call.args.optString("skill")).name }.getOrNull()?.takeIf(SkillPublish::waiting) }
+            if (skill != null) Row(Modifier.padding(start = 28.dp, top = 8.dp)) { Pill("Review and publish", filled = true) { SkillPublish.reviewing = skill } }
+        }
         if (call.name == "publish_artifact" && call.state == ToolCall.State.Done) {
             val art = remember(call.arguments) { runCatching { Artifacts.find(call.args.optString("artifact")) }.getOrNull() }
             art?.takeIf { Publish.draft(it.id) != null }?.let { a ->

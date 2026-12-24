@@ -239,8 +239,11 @@ object Publish {
 
     /** Saves the .zip in the phone's Downloads, where GitHub's page picks it up; its name there. */
     suspend fun save(context: Context, a: Artifact, d: Draft, files: Set<String>): String = withContext(Dispatchers.IO) {
-        val bytes = zip(a, d, files)
-        val name = "${fileName(d.name)}.zip"
+        toDownloads(context, "${fileName(d.name)}.zip", zip(a, d, files))
+    }
+
+    /** Saves [bytes] in the phone's Downloads as [name]; the name it got. */
+    fun toDownloads(context: Context, name: String, bytes: ByteArray): String {
         val r = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -250,9 +253,9 @@ object Publish {
         val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("the phone didn't let it be saved")
         (r.openOutputStream(uri) ?: throw IllegalStateException("the phone didn't let it be saved")).use { it.write(bytes) }
         // (one of that name may be there already: Android then calls it "Water (1).zip")
-        r.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: name
+        return r.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: name
     }
 
-    /** GitHub's page to send it: an issue from the gallery's template, which asks for the .zip. */
-    fun issue(name: String): Uri = Uri.parse("${Gallery.REPO}/issues/new").buildUpon().appendQueryParameter("template", "publish.yml").appendQueryParameter("title", "Publish $name").build()
+    /** GitHub's page to send it: an issue from one of the gallery's templates, which asks for the .zip. */
+    fun issue(name: String, template: String = "publish.yml"): Uri = Uri.parse("${Gallery.REPO}/issues/new").buildUpon().appendQueryParameter("template", template).appendQueryParameter("title", "Publish $name").build()
 }

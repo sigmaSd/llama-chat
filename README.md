@@ -7,8 +7,10 @@ It talks to models on your own PC over [Tailscale](https://tailscale.com): local
 [llamatop](https://github.com/sigmaSd/llamatop), or Claude Code, Codex and opencode on your own subscription
 through the Llama Chat desktop app.
 
-**New in 0.4.16: share to your artifacts.** A photo, a text or a file from any app goes straight to a small app your
-model made. The model can also do long work in the background while you go on talking.
+**New in 0.4.18: a [gallery of skills](https://sigmasd.github.io/llama-chat-artifacts/skills/).** Install a skill
+someone wrote for their model, use it once, or publish yours. The first one,
+[install-shizuku](https://sigmasd.github.io/llama-chat-artifacts/s/install-shizuku/), gives your model Android's own
+shell through Shizuku and Termux: what adb can do, with no computer and no root.
 
 **The [artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/)** has small apps people made with their
 models. Ask yours "what can I install from the gallery?", or publish an app of your own.
@@ -75,6 +77,8 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 - **[Artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/)**: install apps other people made. They see
   only their own files, and ask before they use a website, your model or your phone. To publish yours, the model
   writes the description and takes screenshots with made-up data, and you check it all before you send it.
+- **Skills**: what your model should do for one kind of request, written once and run with `/name`. Take others from the
+  [gallery](https://sigmasd.github.io/llama-chat-artifacts/skills/), and read them first: a skill runs with all your tools.
 - **Scheduled tasks**: requests that run by themselves, like a morning brief, answered as a notification.
   Reminders can ring like an alarm.
 - **Backup**: everything you made in one file, now or every day, restored on a new phone. One chat can be exported

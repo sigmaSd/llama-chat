@@ -2,6 +2,7 @@ package io.github.sigmasd.llamachat
 
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,7 +60,7 @@ import org.json.JSONObject
 
 /** Whether this is the screen in front: the app's others show nothing over themselves meanwhile. */
 @Composable
-private fun inFront() = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
+internal fun inFront() = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
 
 /**
  * What the user goes over before an artifact is published ([Publish]): every word, picture and file of it, each
@@ -114,22 +115,7 @@ private fun Review(a: Artifact, first: Draft, close: () -> Unit) {
                 .onFailure { Toast.makeText(context, "Couldn't add it: ${it.message}", Toast.LENGTH_LONG).show() }
         }
     }
-    saved?.let { name ->
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("$name is in your Downloads", style = MaterialTheme.typography.headlineSmall)
-            Text("Last step, on GitHub:")
-            Text("1. Sign in if it asks.\n2. Tap the box “The .zip”, attach $name from your Downloads, and wait until its link appears.\n3. Tick that it's yours, and create the issue.")
-            Text("It's checked within minutes, and the answer comes there. Once a person has read it, it's in the gallery.", color = colors.outline)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Open GitHub", filled = true) {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Publish.issue(draft.name))) }
-                        .onFailure { Toast.makeText(context, "No browser app opened it", Toast.LENGTH_LONG).show() }
-                }
-                Pill("Done", onClick = close)
-            }
-        }
-        return
-    }
+    saved?.let { return Sent(it, Publish.issue(draft.name), close) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Your model wrote this, and anyone will see it. Check that nothing private is in the text, the pictures or the files.", color = colors.outline)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -222,13 +208,33 @@ private fun Review(a: Artifact, first: Draft, close: () -> Unit) {
     }
 }
 
+/** The .zip [name] is in Downloads: what's left to do, on GitHub's page [issue]. */
+@Composable
+internal fun Sent(name: String, issue: Uri, close: () -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("$name is in your Downloads", style = MaterialTheme.typography.headlineSmall)
+        Text("Last step, on GitHub:")
+        Text("1. Sign in if it asks.\n2. Tap the box “The .zip”, attach $name from your Downloads, and wait until its link appears.\n3. Tick that it's yours, and create the issue.")
+        Text("It's checked within minutes, and the answer comes there. Once a person has read it, it's in the gallery.", color = colors.outline)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Open GitHub", filled = true) {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, issue)) }
+                    .onFailure { Toast.makeText(context, "No browser app opened it", Toast.LENGTH_LONG).show() }
+            }
+            Pill("Done", onClick = close)
+        }
+    }
+}
+
 /** The made-up data, to read over: each thing's name, then its text. */
 fun sampleText(sample: JSONObject): String = listOf("storage", "files").flatMap { of ->
     val o = sample.getJSONObject(of)
     o.keys().asSequence().map { "$it\n${o.getString(it)}" }.toList()
 }.joinToString("\n\n")
 
-/** The gallery's artifacts a model suggests, on its step's card: each opens what it is, to install it ([InstallView]). */
+/** The gallery's artifacts and skills a model suggests, on its step's card: each opens what it is, to install it ([InstallView], [SkillInstallView]). */
 @Composable
 fun Offers(names: List<String>) {
     val context = LocalContext.current
@@ -236,6 +242,21 @@ fun Offers(names: List<String>) {
     LaunchedEffect(Unit) { runCatching { Gallery.load() } }
     Column(Modifier.padding(start = 28.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         names.mapNotNull { meant(Gallery.catalog, it) }.distinct().forEach { a ->
+            if (a.skill) {
+                val have = remember(a, Files.list.toList()) { SkillGallery.installed(a.slug)?.takeIf { it.author != null } }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(a.name, style = MaterialTheme.typography.titleSmall)
+                        Text("Skill · by ${a.author}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                    when {
+                        have == null -> Pill("See it", filled = true) { SkillGallery.open(a.slug) }
+                        have.version < a.version -> Pill("Update", filled = true) { SkillGallery.open(a.slug) }
+                        else -> Text("Added", color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+                return@forEach
+            }
             val have = Gallery.installed(a.slug)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ArtifactIcon(remember(a) { Artifacts.preview(a.name, a.icon, a.color) }, 40.dp)
