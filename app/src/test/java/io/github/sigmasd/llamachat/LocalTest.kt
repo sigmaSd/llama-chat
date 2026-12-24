@@ -131,4 +131,32 @@ class LocalTest {
         d.rewind(asked)
         assertTrue(d.messages.isEmpty() && d.lastLocal)
     }
+
+    @Test
+    fun aChatGoesOnWithItsOwnModelWhateverIsPicked() {
+        val web = Server("api", "https://api.example.com/v1")
+        val p = Settings(servers = listOf(pc, web), model = "gpt", server = web.baseUrl)
+        val qwen = ModelRef(pc.baseUrl, "Qwen4")
+        fun on(r: ModelRef?, vararg models: Model) = p.on(r, models.toList()).let { it.server to it.model }
+        val picked = web.baseUrl to "gpt"
+        assertEquals(pc.baseUrl to "Qwen4", on(qwen, model("Qwen4", pc, "llamatop"), model("gpt", web, "openai")))
+        // a new chat has none yet
+        assertEquals(picked, on(null))
+        // not listed now (the computer is off): still its model; gone from what its server lists, or the server gone: the picked one
+        assertEquals(pc.baseUrl to "Qwen4", on(qwen, model("gpt", web, "openai")))
+        assertEquals(picked, on(qwen, model("Gemma", pc, "llamatop")))
+        assertEquals(picked, on(ModelRef("http://old:1/v1", "Qwen4")))
+    }
+
+    @Test
+    fun aChatsModelIsKeptWithItAndNotInAnExport() {
+        val c = Conversation(Task.Chat).also {
+            it.messages += Msg(Role.User, "hi")
+            it.model = ModelRef(pc.baseUrl, "Qwen4")
+        }
+        assertEquals(c.model, History.from(JSONObject(History.json(c).toString()), "x").model)
+        assertFalse(Export.json(c).toString().contains("tail1234"))
+        c.model = null
+        assertNull(History.from(JSONObject(History.json(c).toString()), "x").model)
+    }
 }

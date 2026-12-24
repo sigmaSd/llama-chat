@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.17
+
+- Each chat remembers the model it was used with, and goes on with it when you open it again. A new chat starts with the
+  one you picked last.
+
 ## 0.4.16
 
 - Share to an artifact: a photo, a text, a link or a file from another app goes straight to an artifact that takes it.

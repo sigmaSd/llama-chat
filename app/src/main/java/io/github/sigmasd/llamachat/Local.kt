@@ -36,8 +36,8 @@ object Local {
     /** The picked model and its server, without asking any server; null: none picked. */
     fun picked(p: Settings = Prefs.current): Pair<Server, String>? = p.model.ifBlank { null }?.let { m -> Gateway.serverOf(m, p.server)?.let { it to m } }
 
-    /** The user is only talking to local models now: the picked one is, and no answer is being written in the cloud. */
-    fun only(): Boolean = picked()?.let(::of) == true && Live.answering.none { c -> c.answeringOn?.let(::of) == false }
+    /** The user is only talking to local models now: the picked one is, the open chat's is, and no answer is being written in the cloud. */
+    fun only(): Boolean = picked()?.let(::of) == true && Live.current?.let { c -> picked(c.settings())?.let(::of) != false } != false && Live.answering.none { c -> c.answeringOn?.let(::of) == false }
 
     /** The user's own network: this phone, a LAN, a tailnet (100.64.0.0/10 and *.ts.net), a name with no domain. */
     fun privateAddress(baseUrl: String): Boolean {
@@ -72,7 +72,7 @@ object Local {
     }
 
     /**
-     * What a page's `ask` goes to: the model picked for pages, else the chat's. [only]: a local one, the pages'
+     * What a page's `ask` goes to: the model picked for pages, else the one picked last. [only]: a local one, the pages'
      * when it is, else [pick]'s.
      */
     suspend fun forPages(only: Boolean): Pair<Server, String> {
@@ -111,6 +111,16 @@ object Local {
     const val OUTSIDE = " What you send out does leave, though: don't put private details in web searches, web addresses or online forms unless the user asks for that."
 
     const val NONE = "No local model can answer: this only goes to models on your own computers. Is the computer on? (Settings → Servers says which servers are local.)"
+}
+
+/**
+ * These settings with [r] picked, the model a chat remembers ([Conversation.model]). As they are when it has none, or
+ * that one is gone: its server was removed, or lists others without it (one that can't be reached keeps its model).
+ */
+fun Settings.on(r: ModelRef?, models: List<Model> = Models.list): Settings {
+    if (r == null || servers.none { it.baseUrl == r.server }) return this
+    val there = models.filter { it.server == r.server }
+    return if (there.isNotEmpty() && there.none { it.id == r.model }) this else copy(model = r.model, server = r.server)
 }
 
 /** Picks [m] to answer from now on; a local one is remembered, for what only local models may do ([Local.pick]). */

@@ -38,6 +38,9 @@ object History {
         }
     }
 
+    /** Where a chat's file has its model ([Conversation.model]), by its server's address: left out of an export. */
+    const val MODEL = "goesOnWith"
+
     /** A chat as its file has it (as the desktop app's). */
     fun json(c: Conversation): JSONObject = JSONObject()
         .put("id", c.id)
@@ -47,6 +50,7 @@ object History {
         .put("mailed", c.mailed)
         .apply { if (c.fromLocal) put("fromLocal", true) }
         .apply { if (c.paused) put("paused", true) }
+        .apply { c.model?.let { put(MODEL, JSONObject().put("server", it.server).put("model", it.model)) } }
         .put("messages", JSONArray().apply { c.messages.forEach { put(json(it)) } })
 
     private fun json(m: Msg): JSONObject = JSONObject()
@@ -135,6 +139,9 @@ object History {
                     took = m.optLong("took")
                 }
             }
+            // Saved before chats kept their model: the one that answered last, by its server's name.
+            model = j.optJSONObject(MODEL)?.let { ModelRef(it.optString("server"), it.optString("model")) }?.takeIf { it.server.isNotBlank() && it.model.isNotBlank() }
+                ?: messages.lastOrNull { it.role == Role.Assistant && it.model != null }?.let { m -> Prefs.current.servers.firstOrNull { it.name == m.where }?.let { ModelRef(it.baseUrl, m.model!!) } }
             // A screenshot is kept in the message that took it to the model: back on its step's card.
             messages.forEachIndexed { i, m ->
                 m.toolCalls.filter { it.name == "browser_screenshot" }.forEach { c ->

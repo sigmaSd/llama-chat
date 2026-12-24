@@ -68,11 +68,11 @@ object Export {
 
     /** The chat's file: [History.json], and under `setup` what it's answered with now. */
     fun json(c: Conversation): JSONObject {
-        val chat = History.json(c)
+        val chat = History.json(c).apply { remove(History.MODEL) } // its server's address isn't for others
         // an agent's steps are only in memory: they go too while they are
         val messages = chat.getJSONArray("messages")
         c.messages.forEachIndexed { i, m ->
-            m.toolCalls.forEachIndexed { k, t -> t.agent?.let { messages.getJSONObject(i).getJSONArray("toolCalls").getJSONObject(k).put("agent", History.json(it)) } }
+            m.toolCalls.forEachIndexed { k, t -> t.agent?.let { messages.getJSONObject(i).getJSONArray("toolCalls").getJSONObject(k).put("agent", History.json(it).apply { remove(History.MODEL) }) } }
         }
         return JSONObject()
             .put("format", FORMAT)
@@ -84,7 +84,7 @@ object Export {
     }
 
     private fun setup(c: Conversation): JSONObject {
-        val p = Prefs.current
+        val p = c.settings()
         val j = JSONObject().put("android", Build.VERSION.SDK_INT).put("phone", "${Build.MANUFACTURER} ${Build.MODEL}")
             .put("toolsOff", JSONArray(p.toolsOff.sorted())).put("toolsOn", JSONArray(p.toolsOn.sorted())).put("toolsLocal", JSONArray(p.toolsLocal.sorted()))
             .put("skills", JSONArray(runCatching { Skills.list().map { it.name } }.getOrDefault(emptyList())))

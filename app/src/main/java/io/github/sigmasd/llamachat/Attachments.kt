@@ -144,8 +144,8 @@ fun AttachmentRow(a: Attachments) {
  */
 @Composable
 fun contextWarning(c: Conversation, text: String, images: Int): String? {
-    val s by Prefs.state.collectAsState()
-    val size = Models.picked(s)?.context ?: return null
+    val prefs by Prefs.state.collectAsState()
+    val size = Models.picked(c.settings(prefs))?.context ?: return null
     if (size <= 0) return null
     val next = c.tokens + (text.length / 3.5).toInt() + images * 800
     if (next < size * 0.9) return null

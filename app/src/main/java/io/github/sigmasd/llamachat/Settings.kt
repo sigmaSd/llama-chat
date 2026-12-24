@@ -85,7 +85,7 @@ data class Settings(
     /** The local model last picked, and its server's address: what answers when only a local one may. */
     val localModel: String = "",
     val localServer: String = "",
-    /** What a page's plain `ask` goes to; null: the chat's model. */
+    /** What a page's plain `ask` goes to; null: the one picked last, as for a new chat. */
     val pageModel: ModelRef? = null,
     /** What answers when only a local model may; null: worked out ([Local.pick]). */
     val onlyLocal: ModelRef? = null,

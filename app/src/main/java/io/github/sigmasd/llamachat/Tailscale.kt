@@ -164,7 +164,7 @@ object Tailscale {
 
     /** It came on by itself (from its own app, say): the servers are listed again, the picked one with the same patience. */
     private fun cameOn() {
-        val server = Local.picked()?.first?.baseUrl?.takeIf(::through) ?: return Models.load()
+        val server = Local.picked(Live.current?.settings() ?: Prefs.current)?.first?.baseUrl?.takeIf(::through) ?: return Models.load()
         settling = true
         scope.launch {
             try {
@@ -202,10 +202,10 @@ fun TailscaleNotice(c: Conversation, modifier: Modifier = Modifier) {
     val s by Prefs.state.collectAsState()
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val server = (Local.picked(s)?.first ?: s.servers.firstOrNull()) ?: return
+    val server = (Local.picked(c.settings(s))?.first ?: s.servers.firstOrNull()) ?: return
     val answer = c.lastAnswer
     val error = server.baseUrl in Models.errors || answer?.error != null
-    if (c.busy || !Tailscale.connecting && !Tailscale.offered(Tailscale.on, server.baseUrl, error, Models.status == Models.Status.Connected)) return
+    if (c.busy || !Tailscale.connecting && !Tailscale.offered(Tailscale.on, server.baseUrl, error, Models.statusOf(server.baseUrl) == Models.Status.Connected)) return
     if (!Tailscale.installed(context)) return
     // The last message got no answer at all: it's asked again, and the button says so.
     val again = answer?.error != null && answer.content.isBlank() && answer.toolCalls.isEmpty()

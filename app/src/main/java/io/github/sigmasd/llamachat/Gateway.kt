@@ -212,9 +212,8 @@ object Gateway {
             ?: servers.firstOrNull()
     }
 
-    /** The model to use and its server: the one picked in Settings, else the first running one (and remember it). */
-    suspend fun target(): Pair<Server, String> {
-        val p = Prefs.current
+    /** The model to use and its server: the one picked in [p], else the first running one (and remember it). */
+    suspend fun target(p: Settings = Prefs.current): Pair<Server, String> {
         if (p.servers.isEmpty()) throw GatewayError("No server yet: add one in Settings")
         if (p.model.isNotBlank()) return serverOf(p.model, p.server)!! to p.model
         val failures = mutableListOf<String>()
@@ -610,13 +609,15 @@ object Models {
     enum class Status { Checking, Connected, Unreachable }
 
     /** Whether the picked model's server answers (or, none picked, any server), for the dot on the model chip. */
-    val status
-        get() = when {
-            loading || Tailscale.waiting -> Status.Checking
-            errors.isNotEmpty() && (list.isEmpty() || Prefs.current.server in errors) -> Status.Unreachable
-            loaded -> Status.Connected
-            else -> Status.Checking
-        }
+    val status get() = statusOf(Prefs.current.server)
+
+    /** [status], for the server at [server] (a chat's own model's). */
+    fun statusOf(server: String) = when {
+        loading || Tailscale.waiting -> Status.Checking
+        errors.isNotEmpty() && (list.isEmpty() || server in errors) -> Status.Unreachable
+        loaded -> Status.Connected
+        else -> Status.Checking
+    }
 
     /** A request got through to [server] (a chat, a transcription): it's back if it was away. */
     fun reached(server: String) = scope.launch {

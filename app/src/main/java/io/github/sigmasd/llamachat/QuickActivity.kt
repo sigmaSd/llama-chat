@@ -572,6 +572,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     onSend = { vm.ask(text, attach.take()); text = "" },
                     canSendEmpty = attach.images.isNotEmpty() || vm.withScreen,
                     notice = contextWarning(c, text, attach.images.size),
+                    server = c.settings().server,
                     attachments = {
                         ScreenAttachment(vm)
                         AttachmentRow(attach)
@@ -586,7 +587,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     },
                     tools = {
                         AddButton(attach)
-                        ModelChip()
+                        ModelChip(c)
                     },
                 )
             }

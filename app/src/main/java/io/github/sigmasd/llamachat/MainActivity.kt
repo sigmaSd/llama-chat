@@ -121,7 +121,7 @@ class ChatModel : ViewModel() {
         // A scheduled run's chat goes on when the user leaves it, and so does any chat still answering.
         if (conversation !in Schedules.live.values) conversation.leave()
         c.onScreen = true
-        // Answered so far by a model chosen for it (a scheduled task's): what's said here goes to the picked one.
+        // It goes on with the model that answered it ([Conversation.model]), one the user can now change.
         c.pinned = null
         c.effort = null
         conversation = c
@@ -488,10 +488,11 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 placeholder = if (c.messages.isEmpty()) "Chat with Llama Chat" else "Reply to Llama Chat",
                 canSendEmpty = attach.images.isNotEmpty(),
                 notice = contextWarning(c, text, attach.images.size),
+                server = c.settings().server,
                 attachments = { AttachmentRow(attach) },
                 tools = {
                     AddButton(attach)
-                    ModelChip()
+                    ModelChip(c)
                 },
             )
         }
@@ -993,7 +994,7 @@ private fun SettingsScreen(vm: ChatModel, openTools: () -> Unit, close: () -> Un
                 HorizontalDivider()
                 Text("Model", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "A run that isn't running starts when picked; the first answer then waits while it loads.",
+                    "For new chats and what else asks a model: each chat keeps the one it was used with. A run that isn't running starts when picked; the first answer then waits while it loads.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
@@ -1019,7 +1020,7 @@ private fun SettingsScreen(vm: ChatModel, openTools: () -> Unit, close: () -> Un
                 }
                 UseModel(
                     "Model for pages", "What your artifacts ask (llamachat.ask), when they don't ask for a local one.",
-                    s.pageModel, "Same as the chat", Models.chat,
+                    s.pageModel, "Same as new chats", Models.chat,
                 ) { r -> Prefs.update { it.copy(pageModel = r) } }
                 UseModel(
                     "Local model", "What answers when only a local model may: a page, an agent or a scheduled task set to it. Automatic: the chat's when it's local, else the one you used last.",

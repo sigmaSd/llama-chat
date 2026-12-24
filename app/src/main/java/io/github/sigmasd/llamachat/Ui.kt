@@ -308,6 +308,8 @@ fun Composer(
     attachments: @Composable () -> Unit = {},
     /** A warning over the tools (the context is nearly full). */
     notice: String? = null,
+    /** The server of the chat's model: whether it can't be reached. */
+    server: String = Prefs.current.server,
     tools: @Composable RowScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -385,7 +387,7 @@ fun Composer(
         }
         voice.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
         notice?.let { Text(it, color = Color(0xFFE0A030), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
-        if (Models.status == Models.Status.Unreachable) {
+        if (Models.statusOf(server) == Models.Status.Unreachable) {
             Text(
                 "${Models.error} · Tap to try again",
                 color = colors.error,
@@ -801,8 +803,8 @@ private fun AgentSteps(agent: Conversation, running: Boolean) {
  */
 @Composable
 fun ContextRing(c: Conversation) {
-    val s by Prefs.state.collectAsState()
-    val size = Models.picked(s)?.context ?: 0
+    val prefs by Prefs.state.collectAsState()
+    val size = Models.picked(c.settings(prefs))?.context ?: 0
     val used = c.tokens
     if (size <= 0 || used <= 0) return
     val colors = MaterialTheme.colorScheme
@@ -860,9 +862,9 @@ fun ToolButton(icon: Int, description: String, onClick: () -> Unit) {
 
 /** Whether the server answers: green when it does, red when it can't be reached, grey (pulsing) while checking. */
 @Composable
-fun ServerDot() {
+fun ServerDot(server: String) {
     val colors = MaterialTheme.colorScheme
-    val status = Models.status
+    val status = Models.statusOf(server)
     val pulse by rememberInfiniteTransition().animateFloat(
         0.3f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse),
     )
@@ -891,11 +893,13 @@ fun ServerDot() {
 
 /**
  * The model, as a chip that opens the servers' list of models ([Picker]: a section per server and per agent, each
- * model by its name), and beside it the Thinking chip, when the model has a choice.
+ * model by its name), and beside it the Thinking chip, when the model has a choice. It's [c]'s model: one picked here
+ * is what it goes on with.
  */
 @Composable
-fun RowScope.ModelChip() {
-    val s by Prefs.state.collectAsState()
+fun RowScope.ModelChip(c: Conversation) {
+    val prefs by Prefs.state.collectAsState()
+    val s = c.settings(prefs)
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val picked = Models.picked(s)
@@ -908,7 +912,7 @@ fun RowScope.ModelChip() {
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ServerDot()
+            ServerDot(s.server)
             // where what's said goes: the user's own computer, or a provider
             // (also while its server can't be reached, from what was last known of it)
             Local.picked(s)?.let { to -> Local.of(to).let { Ic(if (it) R.drawable.ic_home else R.drawable.ic_cloud, if (it) "Local model" else "Cloud model", Modifier.padding(end = 6.dp).size(16.dp), if (it) homeColor else colors.outline) } }
@@ -930,7 +934,7 @@ fun RowScope.ModelChip() {
             )
             Ic(R.drawable.ic_expand, null, Modifier.size(18.dp), colors.outline)
         }
-        ModelMenu(open) { open = false }
+        ModelMenu(open, picked = picked, pick = { it?.let(c::pick) }) { open = false }
     }
     ThinkingChip(s, picked)
 }
@@ -944,7 +948,8 @@ private fun kind(local: Boolean) = if (local) "local" else "cloud"
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CloudNotice(c: Conversation, modifier: Modifier = Modifier) {
-    val s by Prefs.state.collectAsState()
+    val prefs by Prefs.state.collectAsState()
+    val s = c.settings(prefs)
     val colors = MaterialTheme.colorScheme
     if (c.busy) return
     val picked = Local.picked(s) ?: return
@@ -972,7 +977,7 @@ fun CloudNotice(c: Conversation, modifier: Modifier = Modifier) {
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 home?.let { to ->
                     Pill("Use ${shortModel(to.second)} (local)", filled = true) {
-                        Local.listed(to)?.let { m -> Prefs.update { it.picking(m) } }
+                        Local.listed(to)?.let(c::pick)
                         if (c.held) c.answerNow()
                     }
                 }

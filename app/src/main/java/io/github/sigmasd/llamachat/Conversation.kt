@@ -200,6 +200,28 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private val termux = Termux.Session()
     /** Its answers all come from this server and model (an agent's: those of the chat that started it). */
     var pinned: Pair<Server, String>? = null
+    /**
+     * The model it was last answered by, or that was picked in it: kept with the chat, so it goes on with the same one
+     * whatever is picked elsewhere. Null in a new chat: the one picked last.
+     */
+    var model by mutableStateOf<ModelRef?>(null)
+
+    /** The settings as this chat has them: its own model picked. */
+    fun settings(p: Settings = Prefs.current): Settings = p.on(model)
+
+    /** The user picks [m] in this chat: it goes on with it, and new chats start with it. */
+    fun pick(m: Model) {
+        model = ModelRef(m.server, m.id)
+        Prefs.update { it.picking(m) }
+        if (messages.isNotEmpty()) save()
+    }
+
+    /** [to] answers, and is the chat's model from now on. */
+    private fun answeredBy(to: Pair<Server, String>) {
+        target = to
+        model = ModelRef(to.first.baseUrl, to.second)
+    }
+
     /** How hard its model thinks here, when that was asked for (one of [Thinking.choices]); null: as picked for the model. */
     var effort: String? = null
     private var answeringEffort: String? = null
@@ -225,11 +247,11 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private fun leavesHome(to: Pair<Server, String>) = lastLocal && !Local.of(to) && allowed != to.first.baseUrl
 
     /** For the notice before anything is sent: the model picked now is in the cloud, and this chat ran on a local one. */
-    fun goesToCloud(p: Settings): Boolean = pinned == null && !localOnly && messages.isNotEmpty() && Local.picked(p)?.let(::leavesHome) == true
+    fun goesToCloud(p: Settings): Boolean = pinned == null && !localOnly && messages.isNotEmpty() && Local.picked(settings(p))?.let(::leavesHome) == true
 
     /** The user lets the chat go to the picked cloud model. */
     fun sendToCloud() {
-        allowed = Local.picked()?.first?.baseUrl
+        allowed = Local.picked(settings())?.first?.baseUrl
         answerNow()
     }
 
@@ -478,7 +500,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private suspend fun stream(r: Msg, round: Int, history: List<Msg>, tools: Boolean) = coroutineScope {
         var watch = launch { watchStart(r, round) }
         try {
-            val to = target ?: (if (localOnly) Local.pick() else Gateway.target()).also { target = it }
+            val to = target ?: (if (localOnly) Local.pick() else Gateway.target(settings())).also(::answeredBy)
             val local = Local.of(to)
             r.model = to.second
             r.where = to.first.name
@@ -546,7 +568,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
      */
     private suspend fun watchStart(r: Msg, round: Int) {
         delay(800)
-        val (server, id) = target ?: Local.picked() ?: return
+        val (server, id) = target ?: Local.picked(settings()) ?: return
         var started = false
         while (true) {
             val m = try {
@@ -598,11 +620,11 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private fun continueIn(call: ToolCall) {
         val brief = call.args.optString("brief")
         val from = title
-        val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail; it.fromLocal = lastLocal }
+        val c = Conversation(Task.Chat).also { it.persist = true; it.name = "$from (continued)"; it.mailed = readMail; it.fromLocal = lastLocal; it.model = model }
         call.chosen?.let { m ->
-            // It's picked, as from the list. In a chat the user left, only this answer goes to it: they may be in another.
+            // The new chat's model. In a chat the user left, how hard it thinks is for this answer only: they may be in another.
             if (onScreen) {
-                Prefs.update { it.picking(m.model) }
+                c.model = ModelRef(m.to.first.baseUrl, m.to.second)
                 m.effort?.let { Prefs.setThinking(m.model.id, it) }
             } else {
                 c.pinned = m.to
@@ -618,7 +640,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     /** About how many tokens the chat takes, and the model's context: the last answer's count plus what came since, at ~3 characters a token. */
     private fun usage(): Pair<Int, Int>? {
-        val size = (target?.let(Local::listed) ?: Models.picked())?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
+        val size = (target?.let(Local::listed) ?: Models.picked(settings()))?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
         val last = messages.lastOrNull { it.stats != null } ?: return null
         val used = last.stats!!.total + messages.takeLastWhile { it !== last }.sumOf { it.content.length + it.images.size * 3000 } / 3
         return used to size
@@ -708,7 +730,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         mend()
         busy = true
         held = false
-        target = pinned
+        target = null
+        pinned?.let(::answeredBy)
         answeringEffort = effort
         if (this !in Live.answering) Live.answering += this
         job = scope.launch {
@@ -728,7 +751,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                 // Chosen here, so what's checked is what's used; without one, the first round says why.
                 if (target == null && !localOnly) {
                     val to = try {
-                        Gateway.target()
+                        Gateway.target(settings())
                     } catch (_: java.io.IOException) {
                         null
                     }
@@ -736,7 +759,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                         held = true
                         return@launch
                     }
-                    target = to
+                    to?.let(::answeredBy)
                 }
                 paused = false
                 while (true) {
