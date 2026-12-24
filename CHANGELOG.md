@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.19
+
+- Compact a long chat: type `/compact`, or tap the ring at the top. The model goes on from a summary of the older
+  messages, which you can still read, and you can undo it. A chat that no longer fits is compacted by itself instead of
+  failing.
+- Show all: a long message of yours, and what each step was given and gave, open whole over the screen.
+- Agents can use Termux, once you've turned it on: their commands wait for your tap on the agent's card, one by one or
+  all of that agent's at once.
+- Code in an answer has its own copy button, so you copy a command without the text around it.
+- Long files: the model reads them by line, and a search shows the lines around each match, so it finds its place in one
+  step. A long text or PDF you share no longer fills the chat: its start goes in, and the model reads the rest from the
+  file. PDFs are no longer cut at 60,000 characters.
+- Artifacts can reach your devices: `llamachat.fetch` lets a page talk to a TV, a lamp or anything else with an http://
+  address on your network, which a browser refuses. It asks you about each one, whoever made the page.
+- On Android 17, a model server on your own network can be reached again: the app asks for the new local network
+  permission when a server or a device needs it, and says what to allow when it was refused.
+- Voice: with a speech model on your own server (llamatop), your words show as you say them, the last ones paler while
+  they may still change.
+- Voice: what you say right after tapping the mic is no longer lost when you tap stop, and the recording doesn't end
+  while you're still talking. The last word is heard to its end, and if nothing was heard, the app says so.
+- Fixed: the thinking of some small models showed in chat titles, with a `</think>`.
+
 ## 0.4.18
 
 - Skills in the gallery: publish one of yours from Skills, or install one someone else wrote. Your model gets a copy

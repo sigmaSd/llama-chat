@@ -133,4 +133,13 @@ class TermuxTest {
         assertFalse(on.with("termux", false).has("termux"))
         assertFalse("termux" in Outside.TOOLS)
     }
+
+    @Test
+    fun agentsHaveItToo() {
+        fun names(agent: Boolean, on: Boolean) = Tools.definitions(agent = agent, local = true, settings = Settings().with("termux", on))
+            .let { l -> (0 until l.length()).map { l.getJSONObject(it).getJSONObject("function").getString("name") } }
+        assertEquals(names(agent = true, on = true) - "agent", names(agent = false, on = true))
+        assertTrue("termux" in names(agent = false, on = true))
+        assertFalse("termux" in names(agent = false, on = false))
+    }
 }

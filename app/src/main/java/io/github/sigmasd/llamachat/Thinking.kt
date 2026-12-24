@@ -81,6 +81,22 @@ object Thinking {
         return Request(said, choice.takeIf { it in levels(m) })
     }
 
+    /**
+     * For a question asked at the end of a chat that is answered with [choice]: without thinking where the template
+     * can stop it, but with the chat's own effort. Many templates write the effort at the prompt's start, and another
+     * one would make the server read the whole chat again.
+     */
+    fun same(m: Model, choice: String): Request = request(m, choice).let { if (m.thinkingSwitch) it.copy(thinking = false) else it }
+
+    /**
+     * [text] without the thinking some models leave in it, told not to think or not: whole, or only its end tag, with
+     * what they thought before it. Only for what the app asks for itself: an answer may be about such tags.
+     */
+    fun without(text: String): String {
+        val t = text.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
+        return t.substringAfterLast("</think>").substringBefore("<think>").trim().ifEmpty { t.substringBefore("</think>").substringBefore("<think>").trim() }
+    }
+
     /** For a quick request on its own (a chat's title, a page's ask): without thinking where it can stop, as before. */
     fun quick(m: Model) = Request(false, offLevel(m))
 

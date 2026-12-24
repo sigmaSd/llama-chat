@@ -303,15 +303,13 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
                 Text(b.marker, Modifier.width(if (b.marker == "•") 16.dp else 24.dp), color = colors.outline)
                 Text(inline(b.text, style))
             }
-            is Block.Code -> Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surfaceVariant)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(10.dp),
-            ) {
-                Text(b.text, fontFamily = FontFamily.Monospace, style = type.bodySmall, color = colors.onSurfaceVariant, softWrap = false)
+            // Its button stays at the right while long lines scroll beside it.
+            is Block.Code -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.surfaceVariant)) {
+                Box(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(10.dp)) {
+                    Text(b.text, fontFamily = FontFamily.Monospace, style = type.bodySmall, color = colors.onSurfaceVariant, softWrap = false)
+                }
+                // (without a last line break: pasted in a terminal, it would run the command)
+                CopyButton(b.text.trimEnd('\n'), "Copy the code")
             }
             is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                 Box(Modifier.width(3.dp).fillMaxHeight().background(colors.outlineVariant))

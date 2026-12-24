@@ -212,7 +212,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit, publish: (Art
                     if (a.allowed.isEmpty()) Text("Nothing: it asks each time.")
                     a.allowed.sorted().forEach { tool ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (tool == Outside.MODEL) "Use your model" else if (tool == Outside.CLOUD) "Use a cloud model" else Tools.title(tool), Modifier.weight(1f))
+                            Text(if (tool == Outside.MODEL) "Use your model" else if (tool == Outside.CLOUD) "Use a cloud model" else if (tool.startsWith("reach ")) "Reach ${tool.substringAfter(' ')}" else if (tool.startsWith("ping ")) "Ping ${tool.substringAfter(' ')}" else Tools.title(tool), Modifier.weight(1f))
                             TextButton(onClick = { Artifacts.allow(a, tool, false) }) { Text("Ask again") }
                         }
                     }

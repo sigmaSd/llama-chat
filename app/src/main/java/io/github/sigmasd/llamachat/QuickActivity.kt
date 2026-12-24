@@ -229,7 +229,7 @@ class QuickModel : ViewModel() {
                 for (uri in streams) {
                     val type = context.contentResolver.getType(uri) ?: intent.type.orEmpty()
                     when {
-                        type == "application/pdf" -> shared.docs += Attach.pdf(context, uri)
+                        type == "application/pdf" -> shared.docs += Attach.pdf(context, uri, MAX_PAGE)
                         type.startsWith("image/") -> shared.images += Attach.image(context, uri)
                         // Text is read into the message, and kept in the chat's folder too (a SKILL.md to install);
                         // any other file is only kept there, and a zip unpacked, for the model's file tools.
@@ -248,7 +248,7 @@ class QuickModel : ViewModel() {
                             } ?: return@withContext
                             // (what comes with it can hide its type: a chat's file says what it is itself)
                             if (!Files.isZip(bytes)) Export.chatIn(bytes.decodeToString())?.let { shared.chat = it }
-                            if (type.startsWith("text/")) shared.files += name to bytes.decodeToString().take(MAX_DOC)
+                            if (type.startsWith("text/")) shared.files += name to bytes.decodeToString()
                             shared.stored += name to Files.saveShared(conversation.id, name, bytes)
                         }
                     }
@@ -312,8 +312,13 @@ class QuickModel : ViewModel() {
         }
     }
 
-    private fun shareMessage(request: String): Msg {
+    private suspend fun shareMessage(request: String): Msg {
         val s = shared
+        val p = Prefs.current
+        val reads = "read_file" !in Tools.withheld(p, Local.picked(p)?.let(Local::of) == true)
+        // A long text would stay in the chat for good: its start goes, and the model reads on in the file.
+        fun fits(text: String) = text.length <= if (reads) Reading.inMessage(Models.picked(p)?.context ?: 0) else MAX_DOC
+        fun given(text: String, path: String?) = if (fits(text)) text else if (reads && path != null) Reading.start(text, path) else text.take(MAX_DOC) + "\n[cut here]"
         val b = StringBuilder()
         s.subject?.let { b.append("Title: ").append(it).append('\n') }
         s.url?.let { b.append("Link: ").append(it).append('\n') }
@@ -322,14 +327,18 @@ class QuickModel : ViewModel() {
             if (body.isNotBlank()) b.append("\n<page>\n").append(body).append("\n</page>\n")
         }
         s.text?.takeIf { it.trim() != s.url }?.let { b.append("\n<text>\n").append(it).append("\n</text>\n") }
-        s.files.forEach { (name, text) -> b.append("\n<file name=\"").append(name).append("\">\n").append(text).append("\n</file>\n") }
+        s.files.forEach { (name, text) -> b.append("\n<file name=\"").append(name).append("\">\n").append(given(text, Files.sharedPath(conversation.id, name))).append("\n</file>\n") }
         if (s.stored.isNotEmpty()) {
             b.append("\nShared files, kept in this chat's folder (read_file reads them, install_skill adds a skill from one):\n")
             s.stored.forEach { (name, about) -> b.append("- ").append(name).append(": ").append(about).append('\n') }
         }
         s.docs.forEach { d ->
             b.append("\n<document name=\"").append(d.name).append("\" pages=\"").append(d.pageCount).append("\">\n")
-            b.append(d.text.ifEmpty { "(its first ${d.pages.size} pages are attached as images)" }).append("\n</document>\n")
+            // (a PDF itself isn't kept: its text is, when it doesn't go whole)
+            val path = Files.sharedPath(conversation.id, "${d.name}.txt").takeIf { path ->
+                reads && !fits(d.text) && withContext(Dispatchers.IO) { runCatching { Files.write(path, d.text) }.isSuccess }
+            }
+            b.append(given(d.text, path).ifEmpty { "(its first ${d.pages.size} pages are attached as images)" }).append("\n</document>\n")
         }
         val asked = request.ifEmpty { if (s.stored.isNotEmpty() && s.files.isEmpty() && s.text == null) "What's in it?" else "Summarize it." }
         b.append('\n').append(asked)
@@ -564,6 +573,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                 TailscaleNotice(c, Modifier.padding(bottom = 6.dp))
                 CloudNotice(c)
                 PausedNotice(c)
+                CompactNotice(c)
                 QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(bottom = 6.dp))
                 Composer(
                     text = text,
@@ -572,6 +582,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                     onSend = { vm.ask(text, attach.take()); text = "" },
                     canSendEmpty = attach.images.isNotEmpty() || vm.withScreen,
                     notice = contextWarning(c, text, attach.images.size),
+                    onCompact = if (c.busy || c.messages.isEmpty()) null else ({ c.compact() }),
                     server = c.settings().server,
                     attachments = {
                         ScreenAttachment(vm)

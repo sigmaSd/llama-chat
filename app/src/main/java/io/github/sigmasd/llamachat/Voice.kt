@@ -17,7 +17,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 
 /**
  * The phone's own speech recognizer (Google's, Samsung's...), never ours: once this app is the assistant,
@@ -37,6 +39,35 @@ fun phoneRecognizer(context: Context): SpeechRecognizer? {
     return null
 }
 
+/** What the writer gets when it read a growing phrase: no whole phrase to write down. */
+private val NOTHING = ByteArray(0)
+
+/**
+ * The words of a phrase still being spoken, read again each time it grows: those two readings in a row agree on are
+ * sure, the ones after them may still change ("next week" becomes "next weekend").
+ */
+class LiveWords {
+    private var last = emptyList<String>()
+    private var slow = 0
+
+    /** The sure words, and the ones that may change. No full stop at the end: the model ends every reading with one. */
+    fun read(text: String): Pair<String, String> {
+        val now = text.trim().trimEnd('.', '?', '!', ',', '…', '-', '–', '—', '؟', '،', '。', '？', '！').split(Regex("\\s+")).filter { it.isNotEmpty() }
+        // never the last word: it may be half said
+        val sure = now.zip(last).takeWhile { (a, b) -> a.equals(b, ignoreCase = true) }.size.coerceAtMost(maxOf(0, now.size - 1))
+        last = now
+        return now.take(sure).joinToString(" ") to now.drop(sure).joinToString(" ")
+    }
+
+    /** Another phrase starts. */
+    fun next() {
+        last = emptyList()
+    }
+
+    /** A reading was slow: whether it's the second. */
+    fun slow() = ++slow >= 2
+}
+
 /**
  * Dictation for the app's own text fields: recorded here and written down by the server's speech
  * model (llamatop's is Cohere Transcribe), or, if chosen in Settings, by the phone's own recognizer. Main thread only.
@@ -48,6 +79,9 @@ class Voice(private val context: Context) {
     var transcribing by mutableStateOf(false)
         private set
     var partial by mutableStateOf("")
+        private set
+    /** How many characters at [partial]'s end may still change, as more is said. */
+    var guess by mutableStateOf(0)
         private set
     /** Loudness while listening, 0–1. */
     var level by mutableStateOf(0f)
@@ -84,11 +118,13 @@ class Voice(private val context: Context) {
         listening = false
         transcribing = false
         partial = ""
+        guess = 0
     }
 
     /**
      * Records and has the server write it down phrase by phrase while you speak (shown as [partial]); the
-     * whole text goes to [onText] at the end.
+     * whole text goes to [onText] at the end. A speech model on your own server also reads the phrase being
+     * spoken again as it grows, so its words show before the pause; the phrase's own text then replaces them.
      */
     private fun startPc(onText: (String) -> Unit) {
         val r = Recorder()
@@ -96,11 +132,46 @@ class Voice(private val context: Context) {
         listening = true
         job = scope.launch {
             val language = language
-            val phrases = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val phrases = Channel<ByteArray>(Channel.UNLIMITED)
+            // The latest of the phrase being spoken, with how many phrases came before it. Only the latest matters.
+            val growing = Channel<Pair<Int, ByteArray>>(Channel.CONFLATED)
+            val cut = java.util.concurrent.atomic.AtomicInteger()
+            // Listed by a server as one (llamatop): not a hosted one, paid by the minute.
+            var live = Models.transcriber != null
             val said = StringBuilder()
-            // Phrases are written down one at a time, in order.
+            // Written down one at a time, in order, and a whole phrase before a growing one.
             val writer = launch {
-                for (wav in phrases) {
+                var written = 0
+                val words = LiveWords()
+                while (true) {
+                    val wav = select<ByteArray?> {
+                        phrases.onReceiveCatching { it.getOrNull() }
+                        growing.onReceive { (before, wav) ->
+                            if (live && before == written) {
+                                val from = System.nanoTime()
+                                val heard = try {
+                                    Gateway.transcribe(wav, language)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    live = false // the phrase itself says what's wrong
+                                    ""
+                                }
+                                // Too slow twice (the first may load the model): it would only hold up the phrases.
+                                if (System.nanoTime() - from > 1_200_000_000L && words.slow()) live = false
+                                if (heard.isNotBlank() && cut.get() == written) {
+                                    val (sure, unsure) = words.read(heard)
+                                    val now = listOf(said.toString(), sure, unsure).filter { it.isNotEmpty() }.joinToString(" ")
+                                    guess = unsure.length
+                                    partial = now
+                                }
+                            }
+                            NOTHING
+                        }
+                    } ?: break
+                    if (wav === NOTHING) continue
+                    written++
+                    words.next()
                     val t = try {
                         Gateway.transcribe(wav, language).trim()
                     } catch (e: CancellationException) {
@@ -112,19 +183,30 @@ class Voice(private val context: Context) {
                     if (t.isNotEmpty()) {
                         if (said.isNotEmpty()) said.append(' ')
                         said.append(t)
-                        partial = said.toString()
                     }
+                    guess = 0
+                    partial = said.toString()
                 }
             }
             try {
-                val rest = r.record(onLevel = { db -> level = ((db - 30f) / 50f).coerceIn(0f, 1f) }, onPhrase = { phrases.trySend(it) })
+                // On mobile data, half as often.
+                val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+                val rest = r.record(
+                    onLevel = { db -> level = ((db - 30f) / 50f).coerceIn(0f, 1f) },
+                    onPhrase = { cut.incrementAndGet(); phrases.trySend(it) },
+                    every = if (metered) 70 else 35,
+                    onGrowing = if (live) ({ growing.trySend(cut.get() to it) }) else null,
+                )
                 listening = false
                 rest?.let { phrases.trySend(it) }
                 phrases.close()
                 transcribing = true
                 writer.join()
                 partial = ""
+                guess = 0
                 if (said.isNotBlank()) onText(said.toString())
+                // Tapped stop and nothing comes: say so, unless the server's own error does.
+                else if (r.stopped && error == null) error = "Didn't hear anything"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -133,6 +215,7 @@ class Voice(private val context: Context) {
                 listening = false
                 transcribing = false
                 level = 0f
+                guess = 0
                 if (recorder === r) recorder = null
             }
         }

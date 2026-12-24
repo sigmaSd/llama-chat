@@ -60,7 +60,7 @@ class ToolCall(id: String, name: String, arguments: String = "") {
     var install by mutableStateOf<Install?>(null)
     /** The gallery's skill it would use: all of it is on the card, for the user to read before they say yes. */
     var skill by mutableStateOf<ShownSkill?>(null)
-    /** A termux command the user may answer with "run all in this chat": what that yes is kept in. */
+    /** A termux command the user may answer with "run all in this chat" (or "for this agent"): what that yes is kept in. */
     var session by mutableStateOf<Termux.Session?>(null)
     /** A `wait` the user ended: they saw that what it's for is done, or don't want to wait. */
     var skipped by mutableStateOf(false)
@@ -113,9 +113,9 @@ object Tools {
      * left out, and those for local models only unless [local]. The same every time while the settings are, so
      * llama-server's prompt cache keeps it.
      */
-    fun definitions(agent: Boolean, newChat: Boolean = false, local: Boolean): JSONArray {
-        val all = if (newChat) withNewChat else if (agent) withAgent else definitions
-        val without = withheld(Prefs.current, local)
+    fun definitions(agent: Boolean, newChat: Boolean = false, local: Boolean, settings: Settings = Prefs.current): JSONArray {
+        val all = if (newChat) withNewChat else if (agent) withAgent else forAgent
+        val without = withheld(settings, local)
         if (without.isEmpty()) return all
         return JSONArray().apply { for (i in 0 until all.length()) if (nameAt(all, i) !in without) put(all.get(i)) }
     }
@@ -175,6 +175,14 @@ object Tools {
         }
     }
 
+    /** An agent's own: no agents of its own, but Termux, its commands waiting for the user's tap on the agent's card. */
+    private val forAgent: JSONArray by lazy {
+        JSONArray().apply {
+            for (i in 0 until definitions.length()) put(definitions.get(i))
+            put(handing(background = false).last())
+        }
+    }
+
     /** The model and effort a call may name. */
     private fun choosing(o: JSONObject, model: String) = o.put("model", p("string", "$model. A name is enough (\"opus\", \"qwen\"); list_models gives them"))
         .put("effort", p("string", "Optional: how hard it thinks, when the user asks: low, medium, high, max, off… (list_models says what each takes)"))
@@ -182,18 +190,17 @@ object Tools {
     /** What to do with a call left to work beside the chat, said on both tools that can be. */
     private const val LATER = "true: don't wait for it. You get a job number at once and go on, or end your answer; what came of it is given to you in this chat when it's done, even after your answer ended. "
 
-    /** The tools a user's chat has and an agent doesn't. */
+    /** The tools beside [definitions]: `agent`, for a user's chats, then `termux`, for their agents too. */
     private fun handing(background: Boolean): List<JSONObject> = listOf(
         fn(
             "agent",
-            "Hand a task to an agent with the same tools and a context of its own; it reports back when done. For research and other work that takes many pages or steps.",
-            JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation."))
+            "Hand a task to an agent with the same tools (termux too, when you have it) and a context of its own; it reports back when done. For research and other work that takes many pages, files or steps.",
+            JSONObject().put("task", p("string", "The whole task: what to find or do, and what to report back. The agent sees nothing of this conversation: give it the addresses and the full paths of the files it needs."))
                 .let { choosing(it, "Optional: the model that does it, when the user asks for one. Default: the model you are") }
                 .put("local", p("boolean", "true: only a model running on the user's own computer does it, when they ask for that (it fails when there is none)"))
                 .apply { if (background) put("background", p("boolean", LATER + "For long work, so the user can go on talking to you. It shares the browser with you, so leave browse to it meanwhile. Default false")) },
             listOf("task"),
         ),
-        // (not for agents: the user reads each command in the chat it's for)
         fn(
             "termux",
             "Run a command in Termux, a Linux terminal on the user's phone (bash, no root), and get its output once it ends. For what no other tool does: network checks, scripts, git, ssh, converting files. " +
@@ -450,6 +457,9 @@ object Tools {
                     "the web's Notification doesn't exist here, and an artifact is paused, its sound too, when the user leaves it or the screen turns off (unless they tick Keep running in the background in its menu on the Artifacts screen), so for later use the remind tool. " +
                     "await llamachat.ping(host, {timeout}) pings a name or an IP address once: the time in ms, or null when nothing answered in time (timeout in seconds, default 2); " +
                     "it fails when the name has no address or there's no network. For a live graph, call it again about a second after the last one ended. " +
+                    "await llamachat.fetch(url, {method, headers, body, timeout}) is the web's fetch, made by the app and answered with a Response (status, ok, text(), json(), blob()): for what a page's own fetch can't reach, " +
+                    "a device on the user's network or any http:// address (a TV, a lamp, a router), and sites that refuse other pages (CORS). The user is asked about each device, in the saved artifact: " +
+                    "while you check the page here a device can't be reached, so say so instead of looking for a way around (pages can't use termux). It fails when nothing answers (timeout in seconds, default 15). " +
                     "The camera and the microphone (navigator.mediaDevices.getUserMedia) and <input type=file> work only once the page is saved as an artifact, where the user is asked. " +
                     "For a page's lock, await llamachat.unlock(reason) shows the phone's fingerprint (or screen lock) prompt: true once passed, false if cancelled (the web's passkeys don't work here). " +
                     "A saved artifact can also run by itself, hidden, to plan reminders whose times change (prayer times, a medicine course): " +
@@ -479,8 +489,10 @@ object Tools {
         put(
             fn(
                 "read_file",
-                "Read a file, in parts of 12000 characters. With no path (or a folder): the list of files. With find: only its lines that contain it (a date, a word), numbered.",
-                JSONObject().put("path", p("string", "The file, or a folder")).put("find", p("string", "Optional: text the lines must contain")).put("offset", p("integer", "Where to start reading (default 0)")),
+                "Read a file, in parts of 12000 characters. With no path (or a folder): the list of files. With find: only its lines that contain it (a date, a word), numbered, with those around them. In a long file, find first, then read there with line.",
+                JSONObject().put("path", p("string", "The file, or a folder")).put("find", p("string", "Optional: text the lines must contain"))
+                    .put("line", p("integer", "The line to start from (default 1)")).put("lines", p("integer", "Optional: how many lines"))
+                    .put("offset", p("integer", "Only inside a line too long for one part: the character to start from")),
                 emptyList(),
             ),
         )
@@ -608,16 +620,19 @@ object Tools {
     }
 
 
+    /** Whether a read_file call asks for less than the file from its start: some lines, or from further on. */
+    fun partOf(a: JSONObject) = a.optString("find").isNotBlank() || a.optInt("offset") > 0 || a.optInt("line") > 1 || a.optInt("lines") > 0
+
     /**
      * read_file of a whole file the chat already shows as it is now (read, or written, and not changed since):
      * a short answer saying so, instead of the same text again.
      */
     private fun unchanged(a: JSONObject, history: List<Msg>): String? {
-        if (history.isEmpty() || a.optString("find").isNotBlank() || a.optInt("offset") != 0) return null
+        if (history.isEmpty() || partOf(a)) return null
         val key = { p: String -> runCatching { Files.clean(p) }.getOrNull() }
         val path = key(a.optString("path")) ?: return null
         val text = Files.text(path) ?: return null
-        val reading = runCatching { Files.read(path, "", 0) }.getOrNull() ?: return null
+        val reading = runCatching { Files.read(path) }.getOrNull() ?: return null
         return when (Rereads.seen(history, path, text, reading, key)) {
             "wrote" -> "Unchanged since you wrote it: the content of your write_file above is $path as it is now."
             "read" -> "Unchanged since you read it: your read_file of it above is $path as it is now."
@@ -723,7 +738,7 @@ object Tools {
             "list_models" -> "List the models" + a.optString("search").trim().let { if (it.isEmpty()) "" else ": $it" }
             "write_file" -> "Write ${a.optString("path")}" + (a.optString("content").length.takeIf { it > 0 }?.let { " · ${Files.size(it.toLong())}" } ?: "")
             "edit_file" -> "Edit ${a.optString("path")}"
-            "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") } ?: "List files"
+            "read_file" -> a.optString("path").takeIf { it.isNotBlank() }?.let { p -> "Read $p" + (a.optString("find").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") + (a.optInt("line").takeIf { it > 1 }?.let { " from line $it" } ?: "") } ?: "List files"
             "delete_file" -> "Delete ${a.optString("path")}"
             "install_skill" -> "Add the skill " + a.optString("path").trimEnd('/').substringAfterLast('/').removeSuffix(".zip").removeSuffix(".md")
             "open_page" -> target(a).let { u -> "Open " + (Files.pathOf(u) ?: short(u)) }
@@ -810,7 +825,7 @@ object Tools {
     suspend fun fromPage(name: String, arguments: String, limited: Boolean, ask: (suspend (ToolCall) -> Context?)?): ToolCall {
         val call = ToolCall("page", name, arguments)
         fun not(state: ToolCall.State, why: String) = call.also { it.state = state; it.result = why }
-        if (name in chatOnly || name !in names) return not(ToolCall.State.Failed, "Pages can't use “$name”.")
+        if (name in chatOnly || name !in names) return not(ToolCall.State.Failed, "Pages can't use “$name”." + if (name == "termux") " For a device on the network or an http:// address, use llamachat.fetch(url, {method, headers, body})." else "")
         if (limited && name !in Outside.TOOLS) return not(ToolCall.State.Failed, "“$name” isn't for an artifact from someone else. Its files are in llamachat.read, write, list and remove.")
         val asks = needsConfirm(call) || (limited && name !in Outside.FREE)
         // While the model checks the page it reads what the page shows; an artifact the user opened shows it to them
@@ -836,7 +851,7 @@ object Tools {
      * said yes (in an artifact), with this context to run it with. [mail]: the chat read email, so what
      * reaches the web asks first too ([outward]). [local]: what it gives stays with local models ([refusal]);
      * [on]: the server and model that called it, which an agent goes to as well. [termux]: what the chat's
-     * commands share; null where there are none (agents). [chat]: the one that called it.
+     * commands share; null where there are none (a page). [chat]: the one that called it.
      */
     suspend fun run(
         call: ToolCall,
@@ -855,7 +870,7 @@ object Tools {
         }
         if (call.name == "termux" && termux == null) {
             call.state = ToolCall.State.Declined
-            return "Not done: only the user's own chat runs commands in Termux. Say in your answer which ones you'd need."
+            return "Not done: only the user's chats and their agents run commands in Termux. Say in your answer which ones you'd need."
         }
         val context: Context
         if (call.name == "save_artifact") {
@@ -889,7 +904,7 @@ object Tools {
         // What the chat holds goes with the task or the brief: from a local model to the cloud, the user says so.
         val abroad = call.name != "schedule_task" && call.chosen?.local == false
         call.leaving = abroad && (on?.let(Local::of) == true || chat?.lastLocal == true)
-        // The user's yes to all of a chat's commands ends once it read email; a scheduled run never has one.
+        // The user's yes to all of a chat's (or an agent's) commands ends once it read email; a scheduled run never has one.
         val free = call.name == "termux" && termux?.free == true && !mail && !unattended && Termux.granted(app)
         call.session = termux.takeIf { call.name == "termux" && !mail && !unattended }
         call.guarded = mail && (call.name == "termux" || abroad && call.chosen?.to != on || (call.name in outward && !needsConfirm(call)))
@@ -1277,7 +1292,7 @@ object Tools {
                 val now = Files.text(f.path)?.takeIf { at >= 0 }?.let { "\n" + Rereads.around(it, at, at + a.optString("replace").length) } ?: ""
                 "Changed ${f.path} (${Files.size(f.size)})." + (if (f.page) " Open it again with open_page to see the change." else "") + now
             }
-            "read_file" -> withContext(Dispatchers.IO) { unchanged(a, history) ?: Files.read(a.optString("path"), a.optString("find"), a.optInt("offset")) } +
+            "read_file" -> withContext(Dispatchers.IO) { unchanged(a, history) ?: Files.read(a.optString("path"), a.optString("find"), a.optInt("offset"), a.optInt("line", 1), a.optInt("lines")) } +
                 // Listing everything: point at the rest of what the user set up.
                 if (a.optString("path").replace(Regex("[./\\s]"), "").isEmpty()) withContext(Dispatchers.Main) { setUp() } else ""
             "delete_file" -> withContext(Dispatchers.IO) { if (Files.delete(a.optString("path"))) "Deleted." else "There was no file “${a.optString("path")}”." }

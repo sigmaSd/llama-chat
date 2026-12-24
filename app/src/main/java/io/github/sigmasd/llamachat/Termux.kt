@@ -32,8 +32,11 @@ object Termux {
     /** The most of a command's output the model gets, its start and its end; Termux's own limit is 100 KB. */
     private const val MOST = 16_000
 
-    /** What a chat's commands share, while it's open: the folder the last one ended in, and the user's yes to all of them. */
-    class Session {
+    /**
+     * What a chat's commands share, while it's open: the folder the last one ended in, and the user's yes to all of
+     * them. An [agent] has its own: a yes to the chat's isn't one to it, nor to the next agent.
+     */
+    class Session(val agent: Boolean = false) {
         @Volatile
         var folder = ""
 

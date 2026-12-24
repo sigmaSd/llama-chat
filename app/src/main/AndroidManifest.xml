@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Whether Tailscale is connected, to offer it when a server behind it does not answer. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 17 and later: a model server, or a device a page talks to (a TV), on the user's own Wi-Fi. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- WebView opens the microphone for a page (getUserMedia) only with this. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

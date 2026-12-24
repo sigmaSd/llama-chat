@@ -93,7 +93,7 @@ fun TermuxSetup() {
             }
         }
         Text(
-            "You see each command before it runs, unless you tap “Run all in this chat”. Commands can't reach Llama Chat's chats and files, but can change or send anything Termux has.",
+            "You see each command before it runs, unless you tap “Run all in this chat”, or “Run all for this agent” on an agent's. Commands can't reach Llama Chat's chats and files, but can change or send anything Termux has.",
             style = small, color = MaterialTheme.colorScheme.outline,
         )
     }

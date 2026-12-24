@@ -93,6 +93,10 @@ class ArtifactActivity : ComponentActivity() {
     /** Addresses it asked to ping since it was opened, and those the user said yes to. */
     private val pingsAsked = HashSet<String>()
     private val pings = HashSet<String>()
+
+    /** The same for the devices and addresses it asked to reach (`llamachat.fetch`). */
+    private val reachAsked = HashSet<String>()
+    private val reached = HashSet<String>()
     private var linkOpen = false
 
     private suspend fun want(title: String, text: String, always: Boolean = false): Boolean? {
@@ -189,6 +193,25 @@ class ArtifactActivity : ComponentActivity() {
             pings += host
             if (always) Artifacts.allow(a, Outside.ping(host))
             true
+        }
+
+        override suspend fun reach(place: String, home: Boolean): Boolean = oneAtATime.withLock {
+            val a = Artifacts.get(id) ?: return false
+            if (place !in reached && Outside.reach(place) !in a.allowed) {
+                // (a no holds until it's opened again: a remote's buttons all ask)
+                if (place in reachAsked || reachAsked.size >= MAX_SITES) return false
+                reachAsked += place
+                val who = if (a.limited) "“${a.name}” is from someone else, and wants" else "“${a.name}” wants"
+                val always = want(
+                    "Reach $place?",
+                    if (home) "$who to talk to this device of yours, as often as it likes while it's open: read what it says, and send it commands."
+                    else "$who to reach this address. It could send there anything it knows or you type in it.",
+                    always = true,
+                ) ?: return false
+                reached += place
+                if (always) Artifacts.allow(a, Outside.reach(place))
+            }
+            !home || !LocalNetwork.missing(this@ArtifactActivity, android.net.Uri.parse("http://$place").host.orEmpty()) || granted(LocalNetwork.PERMISSION, "local network")
         }
 
         override fun blocked(site: String) {

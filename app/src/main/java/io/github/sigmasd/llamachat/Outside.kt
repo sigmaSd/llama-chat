@@ -184,4 +184,7 @@ object Outside {
 
     /** What it keeps for one that may ping [host] (`llamachat.ping`): each address on its own, as its name can carry something out. */
     fun ping(host: String) = "ping $host"
+
+    /** What it keeps for one that may reach [place] with `llamachat.fetch` ([PageFetch.place]). */
+    fun reach(place: String) = "reach $place"
 }

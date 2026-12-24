@@ -145,6 +145,8 @@ class Msg(
     val toolCallId: String? = null,
     /** Sent by the app, not typed (a page's screenshot for the model): not shown. */
     val auto: Boolean = false,
+    /** The summary that stands for the messages before it ([Compact]). */
+    val compact: Boolean = false,
 ) {
     /** The tools an answer called. */
     val toolCalls = mutableStateListOf<ToolCall>()
@@ -197,7 +199,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
      */
     var fromLocal = false
     /** What its termux commands share: the folder, and the user's yes to all of them. Gone when the chat is closed. */
-    private val termux = Termux.Session()
+    private val termux = Termux.Session(agent = task == Task.Agent)
     /** Its answers all come from this server and model (an agent's: those of the chat that started it). */
     var pinned: Pair<Server, String>? = null
     /**
@@ -281,6 +283,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
 
     fun send(message: Msg) {
         stop()
+        compacted = null
+        compactError = null
         addWork()
         messages += stamped(message)
         save()
@@ -326,6 +330,142 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         paused = false
         save()
         answer()
+    }
+
+    /** The older messages are being summarised ([compact]), and why that couldn't be done (until the next try). */
+    val compacting: Boolean get() = compactingAs != null
+
+    /** While they are: the answer being written, for what it's doing now, and since when. */
+    var compactingAs by mutableStateOf<Msg?>(null)
+        private set
+    var compactError by mutableStateOf<String?>(null)
+
+    /** What it took before it was compacted, and after, in tokens: said until the next message. */
+    var compacted by mutableStateOf<Pair<Int, Int>?>(null)
+
+    /** What the model is sent of the chat: from its last summary on. */
+    private fun sent(): List<Msg> = Compact.sent(messages)
+
+    /** About what every request takes before the chat itself: the system prompt and the tools' descriptions. */
+    private fun fixed(local: Boolean): Int = estimateTokens(system(local)) + if (task.tools) estimateTokens(tools(local).toString()) else 0
+
+    /** The recent messages kept whole take a quarter at most of the context the chat has to itself. */
+    private fun keptRoom(): Int = contextSize()?.let { ((it - fixed((target ?: Local.picked(settings()))?.let(Local::of) == true)) / 4).coerceIn(500, 20_000) } ?: 6000
+
+    /**
+     * Summarises the older messages, for the model to go on from the summary: when the user asks, with what to keep
+     * above all in [focus]. Nothing is deleted ([undoCompact]).
+     */
+    fun compact(focus: String = "") {
+        compactError = when {
+            busy -> "Wait until the answer is written, then compact the chat."
+            Compact.cut(messages, keptRoom()) == null -> "There's little to compact in this chat yet."
+            else -> null
+        }
+        if (compactError != null) return
+        compacted = null
+        busy = true
+        target = null
+        if (this !in Live.answering) Live.answering += this
+        job = scope.launch {
+            val me = coroutineContext[Job]
+            var stopped = false
+            Answering.started()
+            try {
+                val to = pinned ?: if (localOnly) Local.pick() else Gateway.target(settings())
+                if (leavesHome(to)) throw GatewayError("it ran on a local model, and ${shortModel(to.second)} is in the cloud. Pick a local model first")
+                answeredBy(to)
+                summarise(to, focus)
+            } catch (e: CancellationException) {
+                stopped = true
+                throw e
+            } catch (e: Exception) {
+                compactError = "The chat couldn't be compacted: ${e.message ?: e}"
+            } finally {
+                Answering.ended()
+                if (job === me || job == null) busy = false
+                if (!busy) Live.answering.remove(this@Conversation)
+                save()
+                if (job === me && !stopped) takeQueued()?.let { m -> scope.launch { send(m) } }
+            }
+        }
+    }
+
+    /** Takes the summary [m] out: the model is sent what it stood for again. */
+    fun undoCompact(m: Msg) {
+        val at = messages.indexOf(m)
+        if (busy || at < 0) return
+        // An answer given since was counted without what comes back.
+        val more = messages.subList(Compact.start(messages.subList(0, at)), at).sumOf(Compact::weight) - Compact.weight(m)
+        counted()?.takeIf { it !== m }?.let { it.stats = it.stats!!.copy(prompt = it.stats!!.prompt + more) }
+        messages.remove(m)
+        compacted = null
+        save()
+    }
+
+    /**
+     * Puts a summary in place of the older messages, asked from [to]. False when there are none to gain from. [full]:
+     * the chat doesn't fit anymore, so the model gets those messages as shortened text instead of the chat itself.
+     */
+    private suspend fun summarise(to: Pair<Server, String>, focus: String = "", full: Boolean = false): Boolean {
+        val at = Compact.cut(messages, keptRoom()) ?: return false
+        val old = messages.subList(Compact.start(messages), at).toList()
+        val local = Local.of(to)
+        val size = contextSize()
+        val whole = !full && messages.last().role == Role.Assistant && (size == null || tokens + 3000 < size)
+        compactingAs = Msg(Role.Assistant).also { it.at = System.currentTimeMillis() }
+        try {
+            var text = if (whole) summary(Gateway.stream(system(local), sent() + Msg(Role.User, Compact.request(focus)), tools = if (task.tools) tools(local) else null, conversation = id, to = to, effort = effort, same = true)) else ""
+            // (a model may answer with a call to a tool instead)
+            if (text.isBlank()) {
+                val room = size?.let { ((it - 2500) * 2).coerceIn(4000, 200_000) } ?: 40_000
+                text = summary(Gateway.stream(Compact.SYSTEM, listOf(Msg(Role.User, Compact.request(Compact.transcript(old, room), focus))), quick = true, oneShot = true, to = to))
+            }
+            if (text.isBlank()) throw GatewayError("the model gave no summary")
+            val before = usage()?.first ?: tokens
+            val fixed = fixed(local)
+            messages.add(at, Compact.message(text).also {
+                it.at = System.currentTimeMillis()
+                it.stats = Event.Stats(0.0, 0, fixed + Compact.weight(it), 0)
+            })
+            compacted = before to tokens
+            save()
+            return true
+        } finally {
+            compactingAs = null
+        }
+    }
+
+    /** The summary being written, with what the model is doing said in [compactingAs] as it goes. */
+    private suspend fun summary(answer: kotlinx.coroutines.flow.Flow<Event>): String = coroutineScope {
+        val r = compactingAs ?: Msg(Role.Assistant)
+        r.content = ""
+        r.reasoning = ""
+        r.status = null
+        val watch = launch { watchStart(r, 0) }
+        try {
+            answer.collect { e ->
+                watch.cancel()
+                when (e) {
+                    is Event.Text -> {
+                        e.reasoning?.let { r.reasoning += it }
+                        e.content?.let { r.content += it }
+                        r.status = null
+                    }
+                    is Event.Progress -> r.status = reading(0) + " ${e.done * 100 / e.total}%"
+                    is Event.Lost -> {
+                        r.content = ""
+                        r.reasoning = ""
+                        r.status = "Connection lost. Trying again…"
+                    }
+                    is Event.Back -> r.status = reading(0)
+                    else -> {}
+                }
+            }
+        } finally {
+            watch.cancel()
+        }
+        Thinking.without(r.content)
     }
 
     /** Messages the user sent while an answer was being written: the model gets them at its next step. */
@@ -482,10 +622,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     oneShot = true,
                     to = to,
                 ).collect { if (it is Event.Text) it.content?.let(b::append) else if (it is Event.Lost) b.clear() }
-                // Markdown first, so "**Title:** Fajr times" loses its label too.
-                b.toString().replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
-                    .trim('"', '“', '”', '.', ' ').lineSequence().firstOrNull()?.take(60)
-                    ?.takeIf { it.firstOrNull()?.isLetterOrDigit() == true && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.let {
+                Titles.of(b.toString())?.let {
                     // renamed by the user meanwhile: theirs stays
                     if (named) return@let
                     name = it
@@ -638,13 +775,26 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         if (onScreen) Handoff.conversation = c else c.leave()
     }
 
+    /** The model's context, in tokens; null: not known. */
+    private fun contextSize(): Int? = (target?.let(Local::listed) ?: Models.picked(settings()))?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 }
+
+    /** What was last counted: an answer, or the chat's summary, whose count goes before those of the answers it was kept with. */
+    private fun counted(): Msg? {
+        val summary = messages.lastOrNull { it.compact }
+        return messages.lastOrNull { it.stats != null && (summary == null || it === summary || it.at > summary.at) }
+    }
+
     /** About how many tokens the chat takes, and the model's context: the last answer's count plus what came since, at ~3 characters a token. */
     private fun usage(): Pair<Int, Int>? {
-        val size = (target?.let(Local::listed) ?: Models.picked(settings()))?.context?.takeIf { it > 0 } ?: learnedContext.takeIf { it > 0 } ?: return null
-        val last = messages.lastOrNull { it.stats != null } ?: return null
-        val used = last.stats!!.total + messages.takeLastWhile { it !== last }.sumOf { it.content.length + it.images.size * 3000 } / 3
+        val size = contextSize() ?: return null
+        val last = counted() ?: return null
+        val after = messages.takeLastWhile { it !== last }
+        val used = last.stats!!.total + if (last.compact) after.sumOf(Compact::weight) else after.sumOf { it.content.length + it.images.size * 3000 } / 3
         return used to size
     }
+
+    /** The next answer wouldn't fit: a server would refuse the chat, or drop its start without a word. */
+    private fun full(): Boolean = usage()?.let { (used, size) -> used + minOf(1500, size / 10) > size } == true
 
     /**
      * Once the chat takes half the context, clears all but the last few tool results to their start, with
@@ -654,24 +804,27 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     private fun clearOld() {
         val (used, size) = usage() ?: return
         if (used * 2 < size) return
-        val calls = messages.flatMap { it.toolCalls }.associateBy { it.id }
-        messages.filter { it.role == Role.Tool }.dropLast(KEEP_RESULTS).filter { it.content.length > 1200 }.forEach { m ->
+        // (what a summary stands for isn't sent: left as it is)
+        val live = messages.drop(Compact.start(messages))
+        val calls = live.flatMap { it.toolCalls }.associateBy { it.id }
+        live.filter { it.role == Role.Tool }.dropLast(KEEP_RESULTS).filter { it.content.length > 1200 }.forEach { m ->
             val call = calls[m.toolCallId]?.let { "${it.name} ${Tools.sent(it)}".take(300) } ?: "the tool"
             m.content = m.content.take(300).trimEnd() + "\n[…cleared to make room in the context: call $call again if you need the rest]"
         }
-        val shots = messages.filter { it.auto && it.images.isNotEmpty() }
+        val shots = live.filter { it.auto && it.images.isNotEmpty() }
         messages.removeAll(shots.dropLast(1).toSet())
         // a file's older versions: only its newest stays whole
-        val writes = messages.flatMap { it.toolCalls }.filter { it.name == "write_file" }
+        val writes = live.flatMap { it.toolCalls }.filter { it.name == "write_file" }
         val newest = writes.associateBy { w -> w.args.optString("path").let { runCatching { Files.clean(it) }.getOrDefault(it) } }.values.toSet()
         writes.filter { it !in newest }.forEach { it.cut = true }
     }
 
     /** Cuts every tool result to its start, and drops screenshots: what's left of a full context. */
     private fun cutResults() {
-        messages.removeAll { it.auto && it.images.isNotEmpty() }
-        messages.flatMap { it.toolCalls }.filter { it.name == "write_file" }.forEach { it.cut = true }
-        messages.filter { it.role == Role.Tool && it.content.length > 800 }.forEach {
+        val live = messages.drop(Compact.start(messages))
+        messages.removeAll(live.filter { it.auto && it.images.isNotEmpty() }.toSet())
+        live.flatMap { it.toolCalls }.filter { it.name == "write_file" }.forEach { it.cut = true }
+        live.filter { it.role == Role.Tool && it.content.length > 800 }.forEach {
             it.content = it.content.take(600).trimEnd() + "\n[…cut: the context was full]"
         }
     }
@@ -685,7 +838,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         val (used, size) = usage() ?: return null
         val percent = used * 100 / size
         // Room for two more results the size of the biggest so far, and the answer.
-        val biggest = messages.filter { it.role == Role.Tool }.maxOfOrNull { it.content.length / 3 } ?: 0
+        val biggest = sent().filter { it.role == Role.Tool }.maxOfOrNull { it.content.length / 3 } ?: 0
         val room = size - used
         return when {
             room < 2 * biggest + 2000 -> "[Context: about $used of $size tokens used ($percent%); your results take up to $biggest each, so there's no room for more. Use no more tools: answer now with what you found.]"
@@ -717,8 +870,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         }
     }
 
-    /** Tokens the conversation takes in the model's context, as of the last answer (0 before one). */
-    val tokens: Int get() = messages.lastOrNull { it.stats != null }?.stats?.total ?: 0
+    /** Tokens the conversation takes in the model's context, as of the last answer or summary (0 before one). */
+    val tokens: Int get() = counted()?.let { m -> m.stats!!.total + if (m.compact) messages.takeLastWhile { it !== m }.sumOf(Compact::weight) else 0 } ?: 0
 
     val lastAnswer: Msg? get() = messages.lastOrNull()?.takeIf { it.role == Role.Assistant }
 
@@ -762,12 +915,25 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     to?.let(::answeredBy)
                 }
                 paused = false
+                // It no longer fits: older messages give way to a summary, once. When that fails, the answer is tried as before.
+                var compacted = false
+                suspend fun compactFull(): Boolean {
+                    val to = target
+                    if (compacted || to == null) return false
+                    compacted = true
+                    return try {
+                        summarise(to, full = true)
+                    } catch (e: java.io.IOException) {
+                        false
+                    }
+                }
+                if (full()) compactFull()
                 while (true) {
                     if (!cut) clearOld()
                     // With nobody to ask, the last step has no tools, so a long search still ends in an answer.
                     val last = cut || alone && steps == Steps.ALONE - 1
                     if (last && !cut) messages += Msg(Role.User, Steps.LAST, auto = true)
-                    val history = messages.toList()
+                    val history = sent()
                     val r = Msg(Role.Assistant)
                     reply = r
                     messages += r
@@ -778,6 +944,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                         if (cut || !contextFull(e) || r.content.isNotEmpty() || r.toolCalls.isNotEmpty()) throw e
                         // The server says it's full: keep the start of each result and ask for the answer.
                         messages.remove(r)
+                        if (compactFull()) continue
                         cutResults()
                         messages += Msg(Role.User, "[Your context filled up, so earlier results were cut to their start. Use no more tools: answer now with what you found, and say what you couldn't check.]", auto = true)
                         cut = true
@@ -801,7 +968,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
                     }
                     r.toolCalls.forEach { it.state = ToolCall.State.Waiting } // they run one after another
                     for (call in r.toolCalls) {
-                        call.result = Tools.run(call, unattended, mail = readMail, history = messages.toList(), local = localTools(r.local == true), on = target, termux = termux.takeIf { task != Task.Agent }, chat = this@Conversation)
+                        call.result = Tools.run(call, unattended, mail = readMail, history = sent(), local = localTools(r.local == true), on = target, termux = termux, chat = this@Conversation)
                         // An agent's report may carry what the mail it read said.
                         if (call.agent?.readMail == true) mailed = true
                         messages += Msg(Role.Tool, listOfNotNull(call.result, repeats.note(call)).joinToString("\n\n"), toolCallId = call.id)

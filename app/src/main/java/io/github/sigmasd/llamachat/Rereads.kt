@@ -22,7 +22,7 @@ object Rereads {
                     "write_file" -> "wrote".takeIf { !c.cut && a.optString("content") == text }
                     "read_file" -> {
                         // a part further on, or only some lines: not what's asked now
-                        if (a.optString("find").isNotBlank() || a.optInt("offset") != 0) continue
+                        if (Tools.partOf(a)) continue
                         // a note may follow the text (the budget's, a repeated call's)
                         val r = results[c.id]?.content
                         "read".takeIf { r == reading || r?.startsWith("$reading\n\n[Context:") == true || r?.startsWith("$reading\n\n${Repeats.NOTE}") == true }

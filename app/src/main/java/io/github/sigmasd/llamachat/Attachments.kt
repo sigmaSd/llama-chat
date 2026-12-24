@@ -149,6 +149,6 @@ fun contextWarning(c: Conversation, text: String, images: Int): String? {
     if (size <= 0) return null
     val next = c.tokens + (text.length / 3.5).toInt() + images * 800
     if (next < size * 0.9) return null
-    return if (next >= size) "This won't fit in the model's context (about %,d of %,d tokens): start a new chat.".format(next, size)
-    else "The context is nearly full (about %,d of %,d tokens): a new chat starts fresh.".format(next, size)
+    return if (next >= size) (if (c.messages.isEmpty()) "This won't fit in the model's context (about %,d of %,d tokens)." else "The context is full (about %,d of %,d tokens): older messages will be summarised when you send.").format(next, size)
+    else "The context is nearly full (about %,d of %,d tokens).".format(next, size)
 }

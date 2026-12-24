@@ -79,7 +79,8 @@ object Attach {
             null
         } ?: uri.lastPathSegment ?: "document"
 
-    suspend fun pdf(context: Context, uri: Uri): Doc = withContext(Dispatchers.IO) {
+    /** A PDF's text, at most [max] characters of it, or its first pages as images when it has none. */
+    suspend fun pdf(context: Context, uri: Uri, max: Int = MAX_DOC): Doc = withContext(Dispatchers.IO) {
         val name = name(context, uri)
         val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IllegalStateException("can't open $name")
         PdfRenderer(fd).use { pdf ->
@@ -87,7 +88,7 @@ object Attach {
             val text = StringBuilder()
             if (Build.VERSION.SDK_INT >= 35) {
                 for (i in 0 until count) {
-                    if (text.length > MAX_DOC) break
+                    if (text.length > max) break
                     pdf.openPage(i).use { page ->
                         val t = page.textContents.joinToString("\n") { it.text }
                         if (t.isNotBlank()) text.append("[page ${i + 1}]\n").append(t.trim()).append("\n\n")
@@ -106,11 +107,11 @@ object Attach {
                     }
                     out.toByteArray()
                 }
-                bytes?.let { PdfText.pages(it, MAX_DOC) }?.forEachIndexed { i, t ->
-                    if (t.isNotBlank() && text.length < MAX_DOC) text.append("[page ${i + 1}]\n").append(t).append("\n\n")
+                bytes?.let { PdfText.pages(it, max) }?.forEachIndexed { i, t ->
+                    if (t.isNotBlank() && text.length < max) text.append("[page ${i + 1}]\n").append(t).append("\n\n")
                 }
             }
-            if (text.isNotBlank()) return@withContext Doc(name, text.toString().take(MAX_DOC), emptyList(), count)
+            if (text.isNotBlank()) return@withContext Doc(name, text.toString().take(max), emptyList(), count)
             // No text layer (a scan, or one we can't read): let the model read the first pages.
             val pages = (0 until minOf(count, MAX_PDF_IMAGES)).map { i ->
                 pdf.openPage(i).use { page ->

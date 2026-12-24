@@ -1,0 +1,5 @@
+Compact a long chat with /compact: the model goes on from a summary, and you can still read the older messages. Long files are read a part at a time.
+
+Agents can use Termux, with your OK. Pages can reach devices on your network, like a TV. Code has a copy button. Your words show as you say them.
+
+Android 17: servers on your own network work again, once you allow it.

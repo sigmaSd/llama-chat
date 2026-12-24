@@ -12,7 +12,7 @@ object Steps {
     const val WAKES = 10
 
     /** The times background work made the model go on since the user's last message. */
-    fun wakes(messages: List<Msg>): Int = messages.takeLastWhile { it.role != Role.User || it.auto }.count { it.auto && it.shown != null }
+    fun wakes(messages: List<Msg>): Int = messages.takeLastWhile { it.role != Role.User || it.auto }.count { it.auto && it.shown != null && !it.compact }
 
     const val LAST = "[The steps for this answer are used up, so it has no more tools: answer now with what you have, and say what is left undone.]"
 

@@ -173,10 +173,12 @@ object Files {
     /** The most one shared file may be. */
     const val MAX_SHARED = 20_000_000
 
+    /** Where a file shared into chat [chat] is kept. */
+    fun sharedPath(chat: String, name: String) = clean("$CHATS/$chat/" + name.replace('/', '-').replace(Regex("[#?\\\\]"), "-").trim().ifEmpty { "file" }.take(100))
+
     /** Saves a file shared into chat [chat], and unpacks it next to it if it's a zip. Returns what the model is told. */
     fun saveShared(chat: String, name: String, bytes: ByteArray): String {
-        val safe = name.replace('/', '-').replace(Regex("[#?\\\\]"), "-").trim().ifEmpty { "file" }.take(100)
-        val path = clean("$CHATS/$chat/$safe")
+        val path = sharedPath(chat, name)
         val f = file(path)
         f.parentFile?.mkdirs()
         f.writeBytes(bytes)
@@ -247,8 +249,8 @@ object Files {
         }
     }
 
-    /** What read_file returns: the list of files, a part of one, or its lines that contain [find]. */
-    fun read(asked: String, find: String, offset: Int): String {
+    /** What read_file returns: the list of files, a part of one ([Reading.part]), or its lines that contain [find]. */
+    fun read(asked: String, find: String = "", offset: Int = 0, line: Int = 1, lines: Int = 0): String {
         // ".", "/" or "./": the whole storage.
         val path = if (asked.replace(Regex("[./\\s]"), "").isEmpty()) "" else asked
         if (path.isBlank() || path.trim().trimEnd('/').let { p -> runCatching { file(p).isDirectory }.getOrDefault(false) }) {
@@ -261,19 +263,9 @@ object Files {
             return "“${clean(path)}” isn't text (${size(it.length())}): it can't be read here."
         }
         val text = text(path) ?: throw IllegalStateException("there is no file “${clean(path)}”" + others())
-        if (find.isNotBlank()) {
-            val lines = text.lines().withIndex().filter { it.value.contains(find.trim(), ignoreCase = true) }
-            return if (lines.isEmpty()) "No line of ${clean(path)} contains “$find”." else lines.take(200).joinToString("\n") { "${it.index + 1}: ${it.value}" }
-        }
-        val from = offset.coerceIn(0, text.length)
-        val to = minOf(from + PART, text.length)
-        return text.substring(from, to) + when {
-            to < text.length -> "\n[Characters $from-$to of ${text.length}. To read on: read_file with offset $to, or find the lines you need.]"
-            else -> ""
-        }
+        if (find.isNotBlank()) return Reading.find(text, find, line) ?: ("No line of ${clean(path)}" + (if (line > 1) ", from line $line on," else "") + " contains “$find”.")
+        return Reading.part(text, line, lines, offset)
     }
-
-    private const val PART = 12_000
 
     fun size(n: Long) = when {
         n >= 1_000_000 -> "%.1f MB".format(n / 1e6)
@@ -391,6 +383,16 @@ models:function(o){return call(function(id){n.models(id,!!(o&&o.local))}).then(f
 tool:function(name,args){return new Promise(function(ok,fail){var id='a'+(next++);waiting[id]=[ok,fail];n.tool(id,String(name),JSON.stringify(args||{}))})},
 notify:function(title,text){return n.notify(String(title==null?'':title),String(text==null?'':text))},
 ping:function(host,o){return call(function(id){n.ping(id,String(host),Math.ceil(+(o&&o.timeout)||2))}).then(function(x){return json(x,null)})},
+fetch:function(u,o){o=o||{};var url,h={},b=o.body,type='',late=Math.ceil(+o.timeout)||15;try{url=new URL(String(u&&u.url||u)).href}
+catch(_){return Promise.reject(new TypeError('llamachat.fetch: give the whole address, like http://192.168.1.20:8060/keypress/Home'))}
+try{new Headers(o.headers||{}).forEach(function(v,k){h[k]=v})}catch(e){return Promise.reject(e)}
+if(b!=null&&Object.prototype.toString.call(b)==='[object Object]'){b=JSON.stringify(b);type='application/json'}
+var r=b==null?null:new Response(b);if(r&&!h['content-type']&&(type=type||r.headers.get('content-type')))h['content-type']=type;
+return (r?r.blob().then(blob):Promise.resolve('')).then(function(d){return call(function(id){n.fetch(id,url,String(o.method||'GET'),JSON.stringify(h),d.split(',')[1]||'',!!r,late)})})
+.then(function(x){x=JSON.parse(x);var s=atob(x.body),a=new Uint8Array(s.length),hs=new Headers();for(var i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
+x.headers.forEach(function(p){try{hs.append(p[0],p[1])}catch(_){}});
+var out=new Response([204,205,304].indexOf(x.status)>=0?null:a,{status:x.status,headers:hs});
+Object.defineProperty(out,'url',{value:x.url});return out})},
 unlock:function(reason){return call(function(id){n.unlock(id,String(reason==null?'':reason))}).then(function(x){return x==='true'})},
 hidden:n.hidden(),onWake:function(f){wakeFn=f},
 onShare:function(f){shareFn=f;pull()},
@@ -458,6 +460,9 @@ $SHIM_AWAY
 
             /** The user's OK for a page from someone else to ping [host]. */
             suspend fun ping(host: String): Boolean
+
+            /** The user's OK for a page to reach [place] with `llamachat.fetch`: a device of theirs ([home]), or an address it isn't allowed to contact. */
+            suspend fun reach(place: String, home: Boolean): Boolean
 
             /** A page from someone else was refused [site]: the user may allow it, and the page loads again. */
             fun blocked(site: String)
@@ -657,6 +662,49 @@ $SHIM_AWAY
                     answer(id, null, "llamachat.ping: ${e.message ?: e}")
                 }
             }
+        }
+
+        /**
+         * A request the app makes for the page ([PageFetch]): the answer goes to its Promise as JSON, the body in Base64.
+         * The internet is the page's already when it's the user's own; a device of theirs is asked about, whoever made
+         * the page, and so is any address one from someone else isn't allowed to contact.
+         */
+        @JavascriptInterface
+        fun fetch(id: String, url: String, method: String, headers: String, body: String, hasBody: Boolean, seconds: Int) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            scope.launch {
+                try {
+                    val with = JSONObject(headers.ifBlank { "{}" }).let { h -> h.keys().asSequence().associateWith(h::getString) }
+                    val a = PageFetch.run(url, method, with, if (hasBody) android.util.Base64.decode(body, android.util.Base64.DEFAULT) else null, seconds, ::mayReach)
+                    if (a.status !in 200..599) throw PageFetch.Refused("it answered ${a.status}")
+                    val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        JSONObject().put("status", a.status).put("url", a.url).put("body", android.util.Base64.encodeToString(a.body, android.util.Base64.NO_WRAP))
+                            .put("headers", JSONArray(a.headers.map { JSONArray(listOf(it.first, it.second)) })).toString()
+                    }
+                    answer(id, text, null)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: java.io.InterruptedIOException) {
+                    answer(id, null, "llamachat.fetch: no answer from ${url.take(200)} in time: it's off, out of reach, or not at that address")
+                } catch (e: Exception) {
+                    answer(id, null, "llamachat.fetch: ${e.message ?: e}")
+                }
+            }
+        }
+
+        private suspend fun mayReach(place: String, home: Boolean, url: String) {
+            val limits = limits()
+            val others = limits != null && !limits.trusted
+            if (!home && (!others || limits!!.lets(url))) return
+            if (home && limits?.demo == true) throw PageFetch.Refused("not in the clean copy, which reaches none of the user's devices. Make up what the page would show.")
+            val h = host
+            if (h == null) {
+                // By itself, on its schedule: only what the user said yes to for good.
+                if (hidden && page?.let(Artifacts::get)?.allowed?.contains(Outside.reach(place)) == true) return
+                if (!hidden) Browser.note("llamachat.fetch($url): the user is asked, once the page is saved as an artifact and they open it")
+                throw PageFetch.Refused(if (hidden) "the user hasn't allowed $place for good, and nobody is there to ask" else "not while the page is checked in the chat: the user is asked about $place in the artifact")
+            }
+            if (!h.reach(place, home)) throw PageFetch.Refused("the user said no to $place")
         }
 
         /**

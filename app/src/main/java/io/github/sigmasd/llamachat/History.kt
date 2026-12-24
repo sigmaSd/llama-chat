@@ -67,6 +67,7 @@ object History {
         .put("images", JSONArray(m.images))
         .put("toolCallId", m.toolCallId)
         .put("auto", m.auto)
+        .apply { if (m.compact) put("compact", true) }
         .put("toolCalls", JSONArray().apply {
             m.toolCalls.forEach {
                 put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser).put("page", it.page).put("cut", it.cut))
@@ -97,7 +98,7 @@ object History {
         val task = runCatching { Task.valueOf(j.getString("task")) }.getOrDefault(Task.Chat)
         return Conversation(task, id).apply {
             persist = true
-            name = j.optString("name").takeIf { j.has("name") && !j.isNull("name") && it.isNotBlank() }
+            name = j.optString("name").takeIf { j.has("name") && !j.isNull("name") && it.isNotBlank() }?.let(Titles::kept)
             named = j.optBoolean("named") && name != null
             mailed = j.optBoolean("mailed")
             fromLocal = j.optBoolean("fromLocal")
@@ -113,6 +114,7 @@ object History {
                     m.optString("shown").takeIf { m.has("shown") && !m.isNull("shown") },
                     m.optString("toolCallId").takeIf { m.has("toolCallId") && !m.isNull("toolCallId") },
                     m.optBoolean("auto"),
+                    m.optBoolean("compact"),
                 ).apply {
                     m.optJSONArray("toolCalls")?.let { calls ->
                         for (k in 0 until calls.length()) {
@@ -228,7 +230,7 @@ object ChatOrder {
     fun indexFrom(text: String): List<ChatInfo> {
         val a = JSONArray(text)
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.opt("id") is String }
-            .map { ChatInfo(it.getString("id"), it.optString("title"), it.optLong("updated"), it.optBoolean("pinned")) }
+            .map { ChatInfo(it.getString("id"), Titles.kept(it.optString("title")), it.optLong("updated"), it.optBoolean("pinned")) }
             .sortedBy { !it.pinned }
     }
 
@@ -257,4 +259,17 @@ object ChatOrder {
         rest.add(at, chat.copy(pinned = pinned))
         return rest
     }
+}
+
+/** The names models give chats. */
+object Titles {
+    /** The title in a model's [answer]; null when there's none in it. */
+    fun of(answer: String): String? =
+        // Markdown first, so "**Title:** Fajr times" loses its label too.
+        Thinking.without(answer).replace(Regex("[*`]|^#+\\s*"), "").trim().replace(Regex("^title\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+            .trim('"', '“', '”', '.', ' ').lineSequence().firstOrNull()?.take(60)
+            ?.takeIf { it.firstOrNull()?.isLetterOrDigit() == true && !Regex("^(the )?(assistant|user|ai)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+
+    /** A [title] saved before the thinking was left out of them: what comes before the tag, as its end was cut. */
+    fun kept(title: String): String = if ("</think>" !in title) title else title.substringBefore("</think>").removePrefix("<think>").trim(' ', '.').ifEmpty { Thinking.without(title) }
 }

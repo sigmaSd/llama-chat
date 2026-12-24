@@ -81,8 +81,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -180,6 +185,7 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
                 big?.let { Pictures(msg.images, it) { big = null } }
             }
             val text = msg.shown ?: msg.content
+            var more by remember(text) { mutableStateOf(false) }
             if (text.isNotEmpty()) {
                 Box(
                     Modifier
@@ -190,10 +196,11 @@ fun MessageView(msg: Msg, busy: Boolean, markdown: Boolean = true, onRetry: (() 
                 ) {
                     SelectionContainer {
                         val style = inlineStyle()
-                        Text(remember(text, style) { plainWithLinks(text, style) }, color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyLarge, maxLines = 14, overflow = TextOverflow.Ellipsis)
+                        Text(remember(text, style) { plainWithLinks(text, style) }, color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyLarge, maxLines = 14, overflow = TextOverflow.Ellipsis, onTextLayout = { more = it.hasVisualOverflow })
                     }
                 }
             }
+            if (more) Box(Modifier.padding(top = 6.dp)) { ShowAll("Your message") { listOf(Part("Your message", text)) } }
             if (onEdit != null) {
                 Row {
                     if (text.isNotEmpty()) CopyButton(text)
@@ -308,6 +315,8 @@ fun Composer(
     attachments: @Composable () -> Unit = {},
     /** A warning over the tools (the context is nearly full). */
     notice: String? = null,
+    /** What the warning offers to do about it: to compact the chat. */
+    onCompact: (() -> Unit)? = null,
     /** The server of the chat's model: whether it can't be reached. */
     server: String = Prefs.current.server,
     tools: @Composable RowScope.() -> Unit = {},
@@ -358,7 +367,8 @@ fun Composer(
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
     ) {
         attachments()
-        val shown = if ((voice.listening || voice.transcribing) && voice.partial.isNotEmpty()) (if (text.isBlank()) voice.partial else "$text ${voice.partial}") else text
+        val speaking = (voice.listening || voice.transcribing) && voice.partial.isNotEmpty()
+        val shown = if (speaking) (if (text.isBlank()) voice.partial else "$text ${voice.partial}") else text
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
             if (shown.isEmpty()) {
                 Text(
@@ -377,16 +387,29 @@ fun Composer(
             BasicTextField(
                 value = field,
                 onValueChange = {
-                    field = it
-                    if (it.text != shown) onText(it.text)
+                    // Not while words are coming in: what's typed over them would be said twice.
+                    if (!speaking || it.text == shown) {
+                        field = it
+                        if (it.text != shown) onText(it.text)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                // The words that may still change, paler.
+                visualTransformation = if (speaking && voice.guess > 0) VisualTransformation { t ->
+                    val from = (t.length - voice.guess).coerceAtLeast(0)
+                    TransformedText(buildAnnotatedString { append(t); addStyle(SpanStyle(color = colors.outline), from, t.length) }, OffsetMapping.Identity)
+                } else VisualTransformation.None,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                 cursorBrush = SolidColor(colors.primary),
             )
         }
         voice.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
-        notice?.let { Text(it, color = Color(0xFFE0A030), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
+        notice?.let {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(it, Modifier.weight(1f), color = Color(0xFFE0A030), style = MaterialTheme.typography.labelSmall)
+                if (onCompact != null) Pill("Compact", onClick = onCompact)
+            }
+        }
         if (Models.statusOf(server) == Models.Status.Unreachable) {
             Text(
                 "${Models.error} · Tap to try again",
@@ -529,7 +552,7 @@ fun BackgroundWork(c: Conversation, modifier: Modifier = Modifier) {
 
 /** Copies [text], with a tick for a moment so the tap shows (Android's own notice doesn't show everywhere). */
 @Composable
-fun CopyButton(text: String) {
+fun CopyButton(text: String, label: String = "Copy") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -541,7 +564,7 @@ fun CopyButton(text: String) {
     IconButton(onClick = { clipboard.setText(AnnotatedString(text)); copied = true }, Modifier.size(36.dp)) {
         Ic(
             if (copied) R.drawable.ic_check else R.drawable.ic_copy,
-            if (copied) "Copied" else "Copy",
+            if (copied) "Copied" else label,
             Modifier.size(18.dp),
             if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         )
@@ -708,7 +731,7 @@ fun ToolCard(call: ToolCall) {
             }
             androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill(Tools.verb(call), filled = true) { go(false) }
-                if (call.session != null) Pill("Run all in this chat") { go(true) }
+                call.session?.let { Pill(if (it.agent) "Run all for this agent" else "Run all in this chat") { go(true) } }
                 Pill("Cancel") { call.decline() }
             }
         }
@@ -776,10 +799,18 @@ fun ToolCard(call: ToolCall) {
         if (call.state == ToolCall.State.Waiting) Text("Waiting", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (call.state == ToolCall.State.Declined) Text("Not done", style = MaterialTheme.typography.labelSmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         if (open && call.result.isNotEmpty()) {
-            // A preview: a page's whole text is the model's, not something to read here.
+            // A preview: the whole of it, often long, opens over the screen.
             val lines = call.result.lines()
             val short = lines.take(6).joinToString("\n").let { if (it.length > 500) it.take(500) else it }
             Text(short + if (short.length < call.result.length) "\n…" else "", style = MaterialTheme.typography.bodySmall, color = colors.outline, modifier = Modifier.padding(start = 28.dp, top = 6.dp))
+            Row(Modifier.padding(start = 28.dp, top = 8.dp)) {
+                ShowAll(Tools.describe(call).lineSequence().first()) {
+                    listOfNotNull(
+                        given(call.arguments).takeIf { it.isNotBlank() }?.let { Part("What it was given", it, mono = true) },
+                        Part("What came back", call.result, mono = true),
+                    )
+                }
+            }
         } else if (call.state == ToolCall.State.Failed) {
             Text(call.result, style = MaterialTheme.typography.bodySmall, color = colors.error, modifier = Modifier.padding(start = 28.dp, top = 4.dp))
         }
@@ -847,11 +878,12 @@ fun ContextRing(c: Conversation) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    if (share >= 0.7f) "Getting full: start a new chat soon, or the model will fail to answer."
+                    if (share >= 0.7f) "Getting full. Compacting puts a summary in place of the older messages, for the model. You can still read them."
                     else "Everything in this chat (messages, pages read, images) the model reads each time.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.outline,
                 )
+                if (!c.busy) Box(Modifier.padding(vertical = 4.dp)) { Pill("Compact this chat", filled = share >= 0.7f) { open = false; c.compact() } }
             }
         }
     }
@@ -995,6 +1027,62 @@ fun CloudNotice(c: Conversation, modifier: Modifier = Modifier) {
                 if (c.held) Pill(if (leaving) "Send to the cloud" else "Answer", filled = !leaving) { if (leaving) c.sendToCloud() else c.answerNow() }
             }
         }
+    }
+}
+
+/** The chat is being compacted ([Conversation.compact]), or couldn't be. */
+@Composable
+fun CompactNotice(c: Conversation, modifier: Modifier = Modifier) {
+    val error = c.compactError
+    val done = c.compacted?.takeIf { !c.busy }
+    if (!c.compacting && error == null && done == null) return
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp)).padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (c.compacting) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
+            var now by remember { mutableStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    now = System.currentTimeMillis()
+                    delay(1000)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Compacting the older messages", style = MaterialTheme.typography.bodyMedium)
+                c.compactingAs?.let { Text(Compact.doing(it, now), style = MaterialTheme.typography.bodySmall, color = colors.outline) }
+            }
+        } else {
+            Text(
+                error ?: done?.let { (before, after) -> "Compacted, from about %,d tokens to %,d. The summary is above your last messages.".format(before, after) }.orEmpty(),
+                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            )
+            Pill("OK") { c.compactError = null; c.compacted = null }
+        }
+    }
+}
+
+/** Where the chat was compacted: the messages above it are the user's to read, and the model has [m], their summary. */
+@Composable
+fun CompactedHere(c: Conversation, m: Msg) {
+    val colors = MaterialTheme.colorScheme
+    var read by remember { mutableStateOf(false) }
+    if (read) FullText("Summary", listOf(Part("Summary", m.shown.orEmpty()))) { read = false }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        Text(
+            "Compacted: the model has a summary of what's above.",
+            style = MaterialTheme.typography.labelMedium, color = colors.outline, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Read the summary") { read = true }
+            // (an older summary is itself in the newer one)
+            if (!c.busy && c.messages.none { it.compact && it.at > m.at }) Pill("Undo") { c.undoCompact(m) }
+        }
+        HorizontalDivider()
     }
 }
 

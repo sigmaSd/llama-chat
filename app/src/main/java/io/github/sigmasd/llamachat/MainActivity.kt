@@ -198,7 +198,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         takeHandoff()
         openChat()
-        setContent { AppTheme { Main(vm); BrowserView(); PublishView(); InstallView(); SkillPublishView(); SkillInstallView(vm::use) } }
+        setContent { AppTheme { Main(vm); AskLocalNetwork(); BrowserView(); PublishView(); InstallView(); SkillPublishView(); SkillInstallView(vm::use) } }
     }
 
     override fun onResume() {
@@ -232,6 +232,17 @@ class MainActivity : ComponentActivity() {
             it.save()
             vm.take(it)
         }
+    }
+}
+
+/** Asks for Android 17's local network permission when one of the servers is on the user's network, which needs it. */
+@Composable
+private fun AskLocalNetwork() {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) Models.load() }
+    val servers = Prefs.current.servers.map { it.baseUrl }
+    LaunchedEffect(servers) {
+        if (servers.any { LocalNetwork.missing(context, android.net.Uri.parse(it.trim()).host.orEmpty()) }) ask.launch(LocalNetwork.PERMISSION)
     }
 }
 
@@ -300,6 +311,13 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
     fun send() {
         if (text.isBlank() && attach.images.isEmpty()) return
         val old = editing
+        // "/compact" is the app's own: nothing is sent (while an answer is written, it stays in the box).
+        val compact = Compact.command(text)
+        if (compact != null && old == null) {
+            if (!c.busy) text = ""
+            c.compact(compact)
+            return
+        }
         val changing = vm.changing
         if (old != null && c.rewind(old) != null) c.send(c.replacing(old, text.trim(), attach.take()))
         else c.queue(
@@ -396,7 +414,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
             } else {
                 val list = c.messages.filter { it.role != Role.Tool && (!it.auto || it.shown != null) }
                 val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-                FollowsYou(listState, list.size, list.count { it.role == Role.User }, c)
+                FollowsYou(listState, list.size, list.count { it.role == Role.User && !it.compact }, c)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     Modifier.fillMaxSize().dropsKeyboard(),
@@ -406,7 +424,8 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 ) {
                     items(list) { m ->
                         val last = m === list.last()
-                        MessageView(
+                        if (m.compact) CompactedHere(c, m)
+                        else MessageView(
                             m, c.busy && last,
                             onRetry = if (last && m.role == Role.Assistant) c::retry else null,
                             onEdit = if (m.role == Role.User && !c.busy && editing == null) {
@@ -463,7 +482,14 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
             if (text.startsWith("/") && text.none { it.isWhitespace() }) {
                 val matching = skills.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    if (matching.isEmpty()) {
+                    val compacts = c.messages.isNotEmpty() && "compact".startsWith(text.drop(1), ignoreCase = true)
+                    if (compacts) {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { text = "/compact " }.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            Text("/compact", style = MaterialTheme.typography.titleSmall, color = colors.primary)
+                            Text("Summarise the older messages to make room. You can add what to keep.", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = colors.outline)
+                        }
+                    }
+                    if (matching.isEmpty() && !compacts) {
                         Text(
                             if (skills.isEmpty()) "No skills yet: ask Llama Chat to make one." else "No skill starts with “${text.drop(1)}”.",
                             Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -482,6 +508,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
             TailscaleNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             CloudNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             PausedNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
+            CompactNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             BackgroundWork(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             Composer(
@@ -496,6 +523,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 placeholder = if (c.messages.isEmpty()) "Chat with Llama Chat" else "Reply to Llama Chat",
                 canSendEmpty = attach.images.isNotEmpty(),
                 notice = contextWarning(c, text, attach.images.size),
+                onCompact = if (c.busy || c.messages.isEmpty()) null else ({ c.compact() }),
                 server = c.settings().server,
                 attachments = { AttachmentRow(attach) },
                 tools = {

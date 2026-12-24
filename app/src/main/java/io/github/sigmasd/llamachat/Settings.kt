@@ -119,6 +119,7 @@ class App : Application() {
         Answering.init(this)
         Background.init(this)
         Tailscale.init(this)
+        LocalNetwork.app = applicationContext
         Files.init(this)
         Shares.init(this)
         Artifacts.init(this)

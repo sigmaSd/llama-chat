@@ -7,9 +7,12 @@ It talks to models on your own PC over [Tailscale](https://tailscale.com): local
 [llamatop](https://github.com/sigmaSd/llamatop), or Claude Code, Codex and opencode on your own subscription
 through the Llama Chat desktop app.
 
-**New in 0.4.18: a [gallery of skills](https://sigmasd.github.io/llama-chat-artifacts/skills/).** Install a skill
-someone wrote for their model, use it once, or publish yours. The first one,
-[install-shizuku](https://sigmasd.github.io/llama-chat-artifacts/s/install-shizuku/), gives your model Android's own
+**New in 0.4.19: long chats and big files.** Type `/compact` and your model goes on from a summary, with the older
+messages still there to read. It reads long files a part at a time, agents can use Termux, and pages it makes can reach
+a TV or a lamp on your Wi-Fi.
+
+**The [skills gallery](https://sigmasd.github.io/llama-chat-artifacts/skills/)** has skills people wrote for their
+models. [install-shizuku](https://sigmasd.github.io/llama-chat-artifacts/s/install-shizuku/) gives yours Android's own
 shell through Shizuku and Termux: what adb can do, with no computer and no root.
 
 **The [artifacts gallery](https://sigmasd.github.io/llama-chat-artifacts/)** has small apps people made with their
@@ -65,7 +68,7 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 - **Phone tools**: alarms, reminders, calendar, contacts, messages, maps, music, Do Not Disturb, notifications and your
   location. Actions that change something wait for you to tap.
 - **Terminal**: the model runs commands in the Termux app, a Linux terminal kept apart from your chats. Off until you
-  turn it on in Settings → Tools. You OK each command, or all of a chat's. Long ones can go on in the background.
+  turn it on in Settings → Tools. You OK each command, or all of a chat's or an agent's. Long ones can go on in the background.
 - **Local and cloud**: each model says where it runs. Turn any tool off, or keep it for local models only. A chat
   that ran on a local model asks you before it goes to a cloud one.
 - **Files and pages**: the model keeps notes between chats and writes web pages (a chart, a checklist, a
@@ -105,4 +108,6 @@ To make a release, see [RELEASING.md](RELEASING.md). Planned work is in [TODO.md
 
 ## License
 
-GPL-3.0-or-later.
+GPL-3.0-or-later. Llama Chat is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation, either [version 3](LICENSE) of the License, or (at
+your option) any later version.

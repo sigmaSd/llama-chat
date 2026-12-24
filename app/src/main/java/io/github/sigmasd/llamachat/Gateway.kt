@@ -191,16 +191,25 @@ object Gateway {
     }
 
     /** Says what to check when the gateway can't be reached at all (and the status shows it). */
-    private inline fun <T> friendly(s: Server, f: () -> T): T =
+    private suspend inline fun <T> friendly(s: Server, f: () -> T): T =
         try {
             f().also { Models.reached(s.baseUrl) }
         } catch (e: java.net.UnknownHostException) {
+            held(s)
             throw GatewayError("Can't find ${host(s)}: check the address (and Tailscale, for an address on your tailnet)").also { Models.unreachable(s.baseUrl, it.message!!) }
         } catch (e: java.net.ConnectException) {
+            held(s)
             throw GatewayError("Can't reach ${host(s)}: is the server running, and reachable from this phone?").also { Models.unreachable(s.baseUrl, it.message!!) }
         } catch (e: java.net.SocketTimeoutException) {
+            held(s)
             throw GatewayError("${host(s)} didn't answer in time")
         }
+
+    /** Fails with what to allow when it's Android 17 that keeps the app from the local network: it only looks like a server that's off. */
+    private suspend fun held(s: Server) {
+        val app = LocalNetwork.app ?: return
+        if (LocalNetwork.missing(app, android.net.Uri.parse(s.baseUrl.trim()).host.orEmpty())) throw GatewayError(LocalNetwork.held(host(s))).also { Models.unreachable(s.baseUrl, it.message!!) }
+    }
 
     private fun host(s: Server) = s.baseUrl.substringAfter("://").substringBefore('/')
 
@@ -252,6 +261,8 @@ object Gateway {
         oneShot: Boolean = false,
         to: Pair<Server, String>? = null,
         effort: String? = null,
+        /** Asked at the end of a chat, with its thinking ([Thinking.same]), so what the server read of it still serves. */
+        same: Boolean = false,
     ): Flow<Event> = flow {
         val (s, model) = to ?: target()
         val beat = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl }?.heartbeat ?: 0.0
@@ -261,7 +272,7 @@ object Gateway {
         while (true) {
             val attempt = if (beat > 0) Attempt(id, tries > 0, maxOf(SILENCE, (beat * 4000).toLong())) else null
             try {
-                emitAll(once(system, messages, quick, tools, conversation, oneShot, s to model, effort, attempt))
+                emitAll(once(system, messages, quick, tools, conversation, oneShot, s to model, effort, attempt, same))
                 return@flow
             } catch (e: GatewayError) {
                 throw e // the server's own words
@@ -306,6 +317,7 @@ object Gateway {
         to: Pair<Server, String>,
         effort: String?,
         attempt: Attempt?,
+        same: Boolean,
     ): Flow<Event> = flow {
         val (s, model) = to
         val body = JSONObject()
@@ -316,12 +328,12 @@ object Gateway {
                 messages.forEach { put(it.toJson()) }
             })
         val listed = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl } ?: Model(model, server = s.baseUrl)
-        thinkingFields(body, if (effort != null) Thinking.request(listed, effort) else if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
+        thinkingFields(body, if (same) Thinking.same(listed, effort ?: Prefs.thinking(listed)) else if (effort != null) Thinking.request(listed, effort) else if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
         if (tools != null) body.put("tools", tools)
         // llama-server says how far it has read the prompt (others ignore it, or refuse it once: see below)
         if (s.baseUrl !in noProgress) body.put("return_progress", true)
         stoppable {
-            fun send() = call(
+            suspend fun send() = call(
                 request(s, "/chat/completions")
                     .apply { if (conversation != null) header("x-conversation", conversation) }
                     .apply { if (oneShot) header("x-one-shot", "1") }
