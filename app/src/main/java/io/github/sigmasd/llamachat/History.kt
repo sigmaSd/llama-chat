@@ -68,6 +68,7 @@ object History {
         .put("toolCallId", m.toolCallId)
         .put("auto", m.auto)
         .apply { if (m.compact) put("compact", true) }
+        .apply { if (m.forgot) put("forgot", true) }
         .put("toolCalls", JSONArray().apply {
             m.toolCalls.forEach {
                 put(JSONObject().put("id", it.id).put("name", it.name).put("arguments", it.arguments).put("state", it.state.name).put("result", it.result).put("browser", it.browser).put("page", it.page).put("cut", it.cut))
@@ -132,6 +133,7 @@ object History {
                         }
                     }
                     reasoning = m.optString("reasoning")
+                    forgot = m.optBoolean("forgot")
                     error = m.optString("error").takeIf { m.has("error") && !m.isNull("error") }
                     stats = m.optJSONArray("stats")?.let { a -> Event.Stats(a.optDouble(0), a.optInt(1), a.optInt(2), a.optInt(3)) }
                     model = m.opt("model") as? String

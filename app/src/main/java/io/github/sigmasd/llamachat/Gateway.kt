@@ -320,13 +320,14 @@ object Gateway {
         same: Boolean,
     ): Flow<Event> = flow {
         val (s, model) = to
+        fun chat(thinker: String?) = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", system))
+            messages.forEach { put(it.toJson(thinker)) }
+        }
         val body = JSONObject()
             .put("model", model)
             .put("stream", true)
-            .put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", system))
-                messages.forEach { put(it.toJson()) }
-            })
+            .put("messages", chat(model.takeIf { s.baseUrl !in noReasoning }))
         val listed = Models.list.firstOrNull { it.id == model && it.server == s.baseUrl } ?: Model(model, server = s.baseUrl)
         thinkingFields(body, if (same) Thinking.same(listed, effort ?: Prefs.thinking(listed)) else if (effort != null) Thinking.request(listed, effort) else if (quick) Thinking.quick(listed) else Thinking.request(listed, Prefs.thinking(listed)), s.baseUrl)
         if (tools != null) body.put("tools", tools)
@@ -344,8 +345,8 @@ object Gateway {
             ).let { c -> if (attempt != null) c.execute().also { Models.reached(s.baseUrl) } else friendly(s) { c.execute() } }
             var r = send()
             // a field the server refuses: asked again without it (each once)
-            repeat(3) {
-                if (r.code !in 400..422 || !(body.has("reasoning_effort") || body.has("chat_template_kwargs") || body.has("return_progress"))) return@repeat
+            repeat(4) {
+                if (r.code !in 400..422) return@repeat
                 val text = r.body?.string().orEmpty()
                 r.close()
                 when {
@@ -360,6 +361,10 @@ object Gateway {
                     body.has("return_progress") && text.contains("return_progress") -> {
                         noProgress += s.baseUrl
                         body.remove("return_progress")
+                    }
+                    s.baseUrl !in noReasoning && text.contains("reasoning_content") -> {
+                        noReasoning += s.baseUrl
+                        body.put("messages", chat(null))
                     }
                     else -> throw failure(r.code, text)
                 }
@@ -428,6 +433,9 @@ object Gateway {
 
     /** Servers that refused `chat_template_kwargs`, by address. */
     private val noTemplateKwargs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** Servers that refused `reasoning_content` in the messages, by address. */
+    private val noReasoning = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /** Servers that refused `return_progress`, by address. */
     private val noProgress = java.util.Collections.synchronizedSet(mutableSetOf<String>())

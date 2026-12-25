@@ -1,0 +1,1 @@
+Your model keeps its own thinking from one step to the next: when it searches, reads pages or uses other tools, it goes on from what it already worked out. Once a chat has filled half of the context, the older thinking is left out to make room.

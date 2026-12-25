@@ -33,7 +33,14 @@ object Compact {
     fun message(summary: String) = Msg(Role.User, HEAD + summary, shown = summary, auto = true, compact = true)
 
     /** About how many tokens a message takes: 3 characters a token, 2 in other scripts (Arabic), 1000 an image. */
-    fun weight(m: Msg): Int = weight(m.content) + m.images.size * 1000 + m.toolCalls.sumOf { weight(Tools.sent(it)) }
+    fun weight(m: Msg): Int = weight(m.content) + m.images.size * 1000 + m.toolCalls.sumOf { weight(Tools.sent(it)) } +
+        if (m.toolCalls.isEmpty() || m.forgot) 0 else weight(m.reasoning)
+
+    /** What was thought before each step isn't sent any more, except those the last [keep] results came from. */
+    fun forget(messages: List<Msg>, keep: Int) {
+        val kept = messages.filter { it.role == Role.Tool }.takeLast(keep).map { it.toolCallId }.toSet()
+        messages.filter { m -> m.toolCalls.isNotEmpty() && m.reasoning.isNotEmpty() && m.toolCalls.none { it.id in kept } }.forEach { it.forgot = true }
+    }
 
     fun weight(text: String): Int {
         val ascii = text.count { it.code < 128 }

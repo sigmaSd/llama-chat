@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.20
+
+- The model keeps its own thinking from one step to the next: when it uses tools, it goes on from what it worked out
+  before each step, where it used to see only the calls and their results. Once the chat fills half of the context, the
+  thinking of older steps is left out to make room. A server that refuses it is asked again without it.
+
 ## 0.4.19
 
 - Compact a long chat: type `/compact`, or tap the ring at the top. The model goes on from a summary of the older

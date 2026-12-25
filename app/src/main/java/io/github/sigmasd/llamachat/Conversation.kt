@@ -152,6 +152,8 @@ class Msg(
     val toolCalls = mutableStateListOf<ToolCall>()
     var content by mutableStateOf(content)
     var reasoning by mutableStateOf("")
+    /** A step's thinking is no longer sent back to the model: the context needed the room. */
+    var forgot = false
     var error by mutableStateOf<String?>(null)
     var stats by mutableStateOf<Event.Stats?>(null)
     /** An answer's model and its server's name, and whether that ran on the user's own computer ([Local]); null: kept before this was. */
@@ -164,10 +166,15 @@ class Msg(
     /** What an answer waits for before its first word (the model starting, the chat being read): not kept. */
     var status by mutableStateOf<String?>(null)
 
-    fun toJson(): JSONObject {
+    /**
+     * As the server takes it. A step [thinker] took goes with what it thought before it (null: without), in later
+     * answers too: taken out then, the server would read again all that follows it.
+     */
+    fun toJson(thinker: String? = null): JSONObject {
         val j = JSONObject().put("role", role.name.lowercase())
         if (role == Role.Tool) return j.put("tool_call_id", toolCallId).put("content", content)
         if (toolCalls.isNotEmpty()) {
+            if (reasoning.isNotEmpty() && !forgot && thinker != null && model == thinker) j.put("reasoning_content", reasoning)
             j.put("tool_calls", JSONArray().apply {
                 toolCalls.forEach {
                     put(JSONObject().put("id", it.id).put("type", "function").put("function", JSONObject().put("name", it.name).put("arguments", Tools.sent(it))))
@@ -799,7 +806,8 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
     /**
      * Once the chat takes half the context, clears all but the last few tool results to their start, with
      * what to call again for the rest, and drops all but the last screenshot: results are what fills a long
-     * chat. Each result is cleared once, so the server's prompt cache is read again only then.
+     * chat. Each result is cleared once, so the server's prompt cache is read again only then. What was thought before
+     * the steps they came from stays in the chat, but isn't sent any more.
      */
     private fun clearOld() {
         val (used, size) = usage() ?: return
@@ -807,6 +815,7 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         // (what a summary stands for isn't sent: left as it is)
         val live = messages.drop(Compact.start(messages))
         val calls = live.flatMap { it.toolCalls }.associateBy { it.id }
+        Compact.forget(live, KEEP_RESULTS)
         live.filter { it.role == Role.Tool }.dropLast(KEEP_RESULTS).filter { it.content.length > 1200 }.forEach { m ->
             val call = calls[m.toolCallId]?.let { "${it.name} ${Tools.sent(it)}".take(300) } ?: "the tool"
             m.content = m.content.take(300).trimEnd() + "\n[…cleared to make room in the context: call $call again if you need the rest]"
@@ -819,9 +828,10 @@ class Conversation(val task: Task, val id: String = java.util.UUID.randomUUID().
         writes.filter { it !in newest }.forEach { it.cut = true }
     }
 
-    /** Cuts every tool result to its start, and drops screenshots: what's left of a full context. */
+    /** Cuts every tool result to its start, and drops screenshots and thinking: what's left of a full context. */
     private fun cutResults() {
         val live = messages.drop(Compact.start(messages))
+        Compact.forget(live, 0)
         messages.removeAll(live.filter { it.auto && it.images.isNotEmpty() }.toSet())
         live.flatMap { it.toolCalls }.filter { it.name == "write_file" }.forEach { it.cut = true }
         live.filter { it.role == Role.Tool && it.content.length > 800 }.forEach {
