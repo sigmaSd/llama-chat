@@ -52,6 +52,8 @@ export type Event =
 export interface ApiMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
+  /** What the model thought before calling the tools: without it, it works out again why it called them. */
+  reasoning_content?: string;
   tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
 }
@@ -147,6 +149,8 @@ export class Gateway {
   #noTools = new Set<string>();
   /** Servers that refused `reasoning_effort`, by address. */
   #noEffort = new Set<string>();
+  /** Servers that refused `reasoning_content` in the messages, by address. */
+  #noReasoning = new Set<string>();
 
   /** Speech written down by the server's speech-to-text model (OpenAI's /audio/transcriptions), as Android's. */
   async transcribe(
@@ -249,7 +253,13 @@ export class Gateway {
     },
     signal?: AbortSignal,
   ): AsyncGenerator<Event> {
-    const body: Record<string, unknown> = { model: request.model, stream: true, messages: request.messages };
+    const plain = () => request.messages.map((m) => ({ ...m, reasoning_content: undefined }));
+    const thoughts = request.messages.some((m) => m.reasoning_content) && !this.#noReasoning.has(e.baseUrl);
+    const body: Record<string, unknown> = {
+      model: request.model,
+      stream: true,
+      messages: thoughts ? request.messages : plain(),
+    };
     const kwargs = {
       ...(request.thinking !== undefined ? { enable_thinking: request.thinking } : {}),
       ...(request.effort ? { reasoning_effort: request.effort } : {}),
@@ -278,7 +288,7 @@ export class Gateway {
     let r = await send();
     // a field the server refuses: asked again without it (each once)
     // (llama-server refuses tools without --jinja with a 500)
-    for (let i = 0; i < 3 && r.status >= 400 && r.status <= 500; i++) {
+    for (let i = 0; i < 4 && r.status >= 400 && r.status <= 500; i++) {
       const text = await r.text();
       if ("reasoning_effort" in body && text.includes("reasoning_effort")) {
         this.#noEffort.add(e.baseUrl);
@@ -286,6 +296,9 @@ export class Gateway {
       } else if ("chat_template_kwargs" in body && text.includes("chat_template_kwargs")) {
         this.#noTemplateKwargs.add(e.baseUrl);
         delete body.chat_template_kwargs;
+      } else if (thoughts && !this.#noReasoning.has(e.baseUrl) && text.includes("reasoning_content")) {
+        this.#noReasoning.add(e.baseUrl);
+        body.messages = plain();
       } else if ("tools" in body && /tool/i.test(text)) {
         this.#noTools.add(e.baseUrl);
         delete body.tools;

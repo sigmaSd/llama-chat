@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { AgentsHost, AgentsStatus } from "../src/agents.ts";
 import { apiMessages, cleanTitle, Core, mend } from "../src/core.ts";
-import { History, message } from "../src/history.ts";
+import type { ApiMessage } from "../src/gateway.ts";
+import { History, type Message, message } from "../src/history.ts";
 import { readSettings } from "../src/settings.ts";
 import { ALONE, LAST_NOTE, NOT_RUN, PAUSE, Repeats, taken } from "../src/steps.ts";
 import { type Fake, fakeServer } from "./_server.ts";
@@ -344,6 +345,50 @@ test("messages: the system prompt first, failed empty answers left out, images a
       ],
     },
   ]);
+});
+
+test("messages: a step goes back with the model's own thinking; an answer, another model's or a forgotten one doesn't", () => {
+  const step = (more: Partial<Message>) =>
+    message("Assistant", "", {
+      reasoning: "why",
+      model: "muse",
+      toolCalls: [
+        {
+          id: "t",
+          name: "calculate",
+          arguments: "{}",
+          state: "Done",
+          result: "",
+          browser: false,
+          page: null,
+        },
+      ],
+      ...more,
+    });
+  const thought = (m: Message, model?: string) => apiMessages("sys", [m], model)[1].reasoning_content;
+  expect(thought(step({}), "muse")).toBe("why");
+  expect(thought(step({}), "qwen")).toBeUndefined();
+  expect(thought(step({ model: undefined }))).toBeUndefined();
+  expect(thought(step({ forgot: true }), "muse")).toBeUndefined();
+  expect(thought(step({ toolCalls: [], content: "done" }), "muse")).toBeUndefined();
+});
+
+test("core: the thinking before a tool call goes back with its result, and stays there for the next message", async () => {
+  const c = await coreWith("thoughts", {
+    thought: "I need a sum.",
+    reasoning: "Now I know.",
+    toolCalls: [{ name: "calculate", arguments: JSON.stringify({ code: "1+1" }) }],
+  });
+  const { id } = c.send(null, "1+1?");
+  await until(() => !c.chat(id).running);
+  c.send(id, "And again?");
+  await until(() => !c.chat(id).running);
+  const asked = fake!.requests.filter((r) => r.path === "/v1/chat/completions" && !r.oneShot);
+  const sent = asked.map((r) => r.body.messages as ApiMessage[]);
+  expect(sent[1][2]).toMatchObject({ role: "assistant", reasoning_content: "I need a sum." });
+  // the next message only adds to the chat, so the server reads nothing of the last step again
+  expect(sent[2].slice(0, 4)).toEqual(sent[1].slice(0, 4));
+  expect(sent[2][4]).not.toHaveProperty("reasoning_content");
 });
 
 test("titles: labels, markdown and quotes go; a judgement of the answer is no title", () => {
