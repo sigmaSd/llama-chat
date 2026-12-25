@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { budget, clearOld, contextFull } from "../src/context.ts";
+import { budget, clearOld, contextFull, cutResults } from "../src/context.ts";
 import { type Message, message } from "../src/history.ts";
 
 /** A chat whose last answer counted [tokens], then tool results of these lengths. */
@@ -46,6 +46,26 @@ test("context: past half, all but the last three results are cut to their start,
   const small = chat(1000, [3000, 3000, 3000, 3000]);
   clearOld(small, 32768);
   expect(small.filter((x) => x.role === "Tool").every((x) => x.content.length === 3000)).toBe(true);
+});
+
+test("context: the thinking of the steps whose results are cut isn't sent any more, but stays in the chat", () => {
+  const steps = () => {
+    const m = [message("User", "q")];
+    for (let i = 0; i < 5; i++) {
+      const [, answer, result] = chat(20000, [3000]);
+      answer.toolCalls[0].id = `s${i}`;
+      m.push({ ...answer, reasoning: "why" }, { ...result, toolCallId: `s${i}` });
+    }
+    return m;
+  };
+  const forgotten = (m: Message[]) => m.filter((x) => x.role === "Assistant").map((x) => !!x.forgot);
+  const m = steps();
+  clearOld(m, 32768);
+  expect(forgotten(m)).toEqual([true, true, false, false, false]);
+  expect(m[1].reasoning).toBe("why");
+  const full = steps();
+  cutResults(full);
+  expect(forgotten(full)).toEqual([true, true, true, true, true]);
 });
 
 test("context: a server's refusal for length is recognised, with the size it says", () => {

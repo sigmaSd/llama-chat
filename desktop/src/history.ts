@@ -40,6 +40,8 @@ export interface Message {
   /** An answer: the model that wrote it, and whether it ran in someone's cloud (src/cloud.ts); unknown in older chats. */
   model?: string;
   cloud?: boolean;
+  /** A step's thinking, no longer sent back to the model: the context needed the room (src/context.ts). */
+  forgot?: boolean;
 }
 
 /**

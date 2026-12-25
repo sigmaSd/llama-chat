@@ -23,6 +23,10 @@ export interface FakeOptions {
   reasoning?: string;
   /** Refuse chat_template_kwargs as OpenAI's API does (400 naming it). */
   strict?: boolean;
+  /** Refuse reasoning_content in a message (400 naming it). */
+  noReasoning?: boolean;
+  /** Think this before calling the tools. */
+  thought?: string;
   key?: string;
   /** Wait this long between words (ms). */
   delay?: number;
@@ -116,6 +120,14 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
           JSON.stringify({ error: { message: "Unrecognized request argument: chat_template_kwargs" } }),
         );
       }
+      if (o.noReasoning && text.includes('"reasoning_content"')) {
+        res.writeHead(400, { "content-type": "application/json" });
+        return res.end(
+          JSON.stringify({
+            error: { message: "messages.2.reasoning_content: Extra inputs are not permitted" },
+          }),
+        );
+      }
       if (o.noTools && "tools" in body) {
         res.writeHead(500, { "content-type": "application/json" });
         return res.end(JSON.stringify({ error: { message: "tools param requires --jinja flag" } }));
@@ -124,6 +136,7 @@ export async function fakeServer(o: FakeOptions = {}): Promise<Fake> {
       const send = (x: unknown) => res.write(`data: ${JSON.stringify(x)}\n\n`);
       const messages = (body.messages ?? []) as { role: string }[];
       if (o.toolCalls && (o.stubborn || ("tools" in body && messages.at(-1)?.role === "user"))) {
+        if (o.thought) send({ choices: [{ delta: { reasoning_content: o.thought } }] });
         for (const [index, c] of o.toolCalls.entries()) {
           const half = Math.floor(c.arguments.length / 2);
           send({

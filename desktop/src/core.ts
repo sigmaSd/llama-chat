@@ -139,8 +139,12 @@ function sentArguments(call: ToolCallRecord): string {
   }
 }
 
-/** The chat as the server takes it: answers that failed before writing anything are left out. */
-export function apiMessages(system: string, messages: Message[]): ApiMessage[] {
+/**
+ * The chat as the server takes it: answers that failed before writing anything are left out. The steps [model] took
+ * go with what it thought before them, in later answers too: taken out then, the server would read again all that
+ * follows them.
+ */
+export function apiMessages(system: string, messages: Message[], model?: string): ApiMessage[] {
   const out: ApiMessage[] = [{ role: "system", content: system }];
   for (const m of messages) {
     if (m.role === "Tool") out.push({ role: "tool", tool_call_id: m.toolCallId ?? "", content: m.content });
@@ -151,6 +155,9 @@ export function apiMessages(system: string, messages: Message[]): ApiMessage[] {
           ? {
               role: "assistant",
               content: m.content,
+              ...(m.reasoning && !m.forgot && model && m.model === model
+                ? { reasoning_content: m.reasoning }
+                : {}),
               tool_calls: m.toolCalls.map((c) => ({
                 id: c.id,
                 type: "function" as const,
@@ -1042,7 +1049,7 @@ export class Core {
           own ? (skillsPrompt(this.files) ?? "") : null,
           ask && allow ? askNote(ask.from, allow) : undefined,
         );
-        const messages = apiMessages(system, chat.messages.slice(0, -1));
+        const messages = apiMessages(system, chat.messages.slice(0, -1), model);
         const stream = this.#gateway.stream(
           server,
           {

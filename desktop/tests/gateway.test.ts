@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vite-plus/test";
-import { type Event, Gateway, parse } from "../src/gateway.ts";
+import { type ApiMessage, type Event, Gateway, parse } from "../src/gateway.ts";
 import { type Fake, fakeServer } from "./_server.ts";
 
 let fake: Fake | undefined;
@@ -154,6 +154,21 @@ test("gateway: a server refusing chat_template_kwargs is asked again without it,
   expect((await ask()).length).toBeGreaterThan(0);
   await ask();
   const asked = fake.requests.map((r) => "chat_template_kwargs" in r.body);
+  expect(asked).toEqual([true, false, false]);
+});
+
+test("gateway: a server refusing reasoning_content is asked again without it, and remembered", async () => {
+  fake = await fakeServer({ noReasoning: true });
+  const g = new Gateway();
+  const e = { baseUrl: fake.url, apiKey: "" };
+  const messages: ApiMessage[] = [
+    { role: "user", content: "x" },
+    { role: "assistant", content: "", reasoning_content: "why", tool_calls: [] },
+  ];
+  const ask = () => collect(g.stream(e, { model: "m", messages }));
+  expect((await ask()).length).toBeGreaterThan(0);
+  await ask();
+  const asked = fake.requests.map((r) => JSON.stringify(r.body).includes("reasoning_content"));
   expect(asked).toEqual([true, false, false]);
 });
 
