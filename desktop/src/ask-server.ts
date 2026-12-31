@@ -11,6 +11,7 @@ import { AskError, type AskRequest, type AskRun, stepsOf, toolsList } from "./as
 import { cloudOf } from "./cloud.ts";
 import type { Core } from "./core.ts";
 import { choices } from "./thinking.ts";
+import { isChat } from "./gateway.ts";
 
 /** A line of GET /watch. */
 export type AskEvent =
@@ -127,19 +128,17 @@ export async function serveAsks(core: Core, path: string): Promise<AskServer> {
       case "GET /models": {
         const models = await core.listedModels();
         const usual = core.askModel();
-        if (!models.some((m) => m.kind !== "transcribe") && core.missing())
+        if (!models.some(isChat) && core.missing())
           throw new AskError("no-model", `No server lists a model right now. ${core.missing()}`);
-        return models
-          .filter((m) => m.kind !== "transcribe")
-          .map((m) => ({
-            id: m.id,
-            title: m.title,
-            server: m.where,
-            cloud: cloudOf(m) || null,
-            ready: m.ready,
-            efforts: choices(m).filter(Boolean),
-            default: m === usual,
-          }));
+        return models.filter(isChat).map((m) => ({
+          id: m.id,
+          title: m.title,
+          server: m.where,
+          cloud: cloudOf(m) || null,
+          ready: m.ready,
+          efforts: choices(m).filter(Boolean),
+          default: m === usual,
+        }));
       }
       case "GET /tools":
         return toolsList(core.settings.askFiles);

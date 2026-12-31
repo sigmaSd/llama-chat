@@ -31,8 +31,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A model a server lists: a chat model, or (llamatop's tags) a speech-to-text model ("transcribe") or a voice, which
- * reads text aloud ("speak"; a lone llama-server's says that its model gives sound only). [server] is its
- * server's address, [where] the server's name, shown after it ("Qwen4-35B-A3B · pc").
+ * reads text aloud ("speak"; a lone llama-server's says that its model gives sound only), or one that does something
+ * else, such as pictures ("other"). Lemonade says it with labels ([Gateway.kindOf]). [server] is its server's address, [where] the server's name, shown after it ("Qwen4-35B-A3B · pc").
  */
 data class Model(
     val id: String,
@@ -68,7 +68,7 @@ data class Model(
     /** The languages it speaks ("en"), when its server says. */
     val languages: List<String> = emptyList(),
 ) {
-    val isChat get() = kind != "transcribe" && kind != "speak"
+    val isChat get() = kind != "transcribe" && kind != "speak" && kind != "other"
 }
 
 sealed interface Event {
@@ -149,6 +149,20 @@ object Gateway {
         "" // not llama-server, or too slow: nothing known of its thinking
     }
 
+    /**
+     * What a Lemonade model does, by its labels, as Lemonade itself decides it: "chat" wins, and one that names no
+     * job chats (versions before August 2026 didn't label chat models).
+     */
+    private fun kindOf(labels: List<String>) = when {
+        "chat" in labels -> "chat"
+        "transcription" in labels -> "transcribe"
+        "tts" in labels -> "speak"
+        labels.any { it in OTHER_JOBS } -> "other"
+        else -> "chat"
+    }
+
+    private val OTHER_JOBS = setOf("image", "video", "3d", "audio-generation", "embeddings", "embedding", "reranking", "classification", "classifier")
+
     /** The models in a server's /models answer, each marked with the server [s]. */
     fun modelsFrom(j: JSONObject, s: Server): List<Model> {
         val data = j.getJSONArray("data")
@@ -159,7 +173,10 @@ object Gateway {
             fun list(a: JSONArray?) = a?.let { (0 until it.length()).mapNotNull { k -> it.opt(k) as? String } }.orEmpty()
             val efforts = list(meta.optJSONArray("efforts"))
             val gives = list(m.optJSONObject("architecture")?.optJSONArray("output_modalities"))
-            val kind = text("kind").ifBlank { if (gives == listOf("audio")) "speak" else "chat" }
+            val owner = m.opt("owned_by") as? String ?: ""
+            val kind = text("kind").ifBlank {
+                if (owner == "lemonade") kindOf(list(m.optJSONArray("labels"))) else if (gives == listOf("audio")) "speak" else "chat"
+            }
             Model(
                 m.getString("id"),
                 meta.optBoolean("ready", true),
@@ -169,7 +186,7 @@ object Gateway {
                 s.name,
                 efforts = Thinking.sorted(efforts),
                 thinkingSwitch = meta.opt("enable_thinking") == true,
-                owner = m.opt("owned_by") as? String ?: "",
+                owner = owner,
                 title = text("title"),
                 description = text("description"),
                 agent = text("agent"),
@@ -605,14 +622,16 @@ object Gateway {
         null
     }
 
-    /** Speech to text on the server (`/audio/transcriptions`; llamatop runs Cohere Transcribe): a WAV recording in, its text out. */
+    /** Speech to text on the server (`/audio/transcriptions`; llamatop runs Cohere Transcribe, Lemonade Whisper): a WAV recording in, its text out. */
     suspend fun transcribe(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
         // the server listing a speech model, else the chat model's
-        val s = Models.transcriber?.let { m -> Prefs.current.servers.firstOrNull { it.baseUrl == m.server } } ?: serverOf()
+        val listed = Models.transcriber
+        val s = listed?.let { m -> Prefs.current.servers.firstOrNull { it.baseUrl == m.server } } ?: serverOf()
             ?: throw GatewayError("No server yet: add one in Settings")
         if (Providers.idOf(s.baseUrl) != null) throw GatewayError("${s.name} doesn't do speech to text here: in Settings → Voice, choose the phone's own, or add a server that does (llamatop)")
         val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
             .addFormDataPart("file", "speech.wav", wav.toRequestBody("audio/wav".toMediaType()))
+        if (listed?.server == s.baseUrl) form.addFormDataPart("model", listed.id) // Lemonade wants it, llamatop has one
         if (!language.isNullOrBlank()) form.addFormDataPart("language", language)
         friendly(s) { http.newCall(request(s, "/audio/transcriptions").post(form.build()).build()).execute() }.use { r ->
             if (!r.isSuccessful) throw failure(r)
@@ -708,7 +727,7 @@ object Models {
         private set
     /** The models to chat with. */
     val chat get() = list.filter { it.isChat }
-    /** A server's speech-to-text model, when one lists one (llamatop tags it). */
+    /** A server's speech-to-text model, when one lists one (llamatop and Lemonade tag it). */
     val transcriber get() = list.firstOrNull { it.kind == "transcribe" }
     /** What reads answers aloud on the user's own computer: a voice first, else a chat model that speaks. Never a cloud server's. */
     val speaker get() = list.filter { it.speaks && Local.of(it) }.let { all -> all.firstOrNull { it.kind == "speak" } ?: all.firstOrNull() }

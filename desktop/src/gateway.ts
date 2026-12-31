@@ -5,7 +5,10 @@
 // (`x-conversation`) or that it stands alone (`x-one-shot`: a title): acp-chat's gateway keeps an agent's
 // session per chat by them, other servers ignore them.
 
-/** A model the server lists: a chat model, or ("transcribe", llamatop's tag) a speech-to-text model. */
+/**
+ * A model the server lists: a chat model, or by its kind a speech-to-text model ("transcribe"), a voice ("speak")
+ * or one that does something else, such as pictures ("other"). llamatop tags them, Lemonade labels them.
+ */
 export interface Model {
   id: string;
   ready: boolean;
@@ -32,6 +35,30 @@ export interface Model {
   agent: string;
   /** An agent's own entry ("claude"): the model a session opens with ("sonnet"), when the gateway knows. */
   opens: string;
+}
+
+/** It can be chatted with. */
+export const isChat = (m: { kind: string }): boolean => !["transcribe", "speak", "other"].includes(m.kind);
+
+const OTHER_JOBS =
+  "image video 3d audio-generation embeddings embedding reranking classification classifier".split(" ");
+
+/**
+ * What a Lemonade model does, by its labels, as Lemonade itself decides it: "chat" wins, and one that names no job
+ * chats (versions before August 2026 didn't label chat models).
+ */
+function kindOf(labels: unknown): string {
+  const has = (l: string) => Array.isArray(labels) && labels.includes(l);
+  if (has("chat")) return "chat";
+  if (has("transcription")) return "transcribe";
+  if (has("tts")) return "speak";
+  return OTHER_JOBS.some(has) ? "other" : "chat";
+}
+
+/** A lone llama-server's voice says that its model gives sound only. */
+function soundOnly(m: { architecture?: { output_modalities?: unknown } }): boolean {
+  const gives = m.architecture?.output_modalities;
+  return Array.isArray(gives) && gives.length === 1 && gives[0] === "audio";
 }
 
 /** llama-server's timings: how fast it wrote, and how much of the prompt came from its cache. */
@@ -190,6 +217,8 @@ export class Gateway {
       const m = x as {
         id: string;
         owned_by?: unknown;
+        labels?: unknown;
+        architecture?: { output_modalities?: unknown };
         meta?: {
           ready?: boolean;
           n_ctx?: number;
@@ -208,7 +237,8 @@ export class Gateway {
         id: String(m.id),
         ready: m.meta?.ready ?? true,
         context: m.meta?.n_ctx ?? 0,
-        kind: m.meta?.kind || "chat",
+        kind:
+          m.meta?.kind || (m.owned_by === "lemonade" ? kindOf(m.labels) : soundOnly(m) ? "speak" : "chat"),
         efforts: efforts
           .filter((e): e is string => typeof e === "string" && e !== "")
           .sort((a, b) => rank(a) - rank(b)),

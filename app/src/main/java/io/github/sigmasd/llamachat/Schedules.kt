@@ -327,10 +327,10 @@ object Schedules {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    /** Exact when Android lets us (Settings → Alarms & reminders), else within a few minutes. */
+    /** Exact when Android lets us (always, but on Android 12 where the user can turn it off), else within a few minutes. */
     private fun at(time: Long, p: PendingIntent) {
         val am = alarms()
-        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, p)
+        if (canAlarmExactly()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, p)
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, p)
     }
 
@@ -344,8 +344,9 @@ object Schedules {
         val p = pending(Alarms.ACTION_REMIND, r.id)
         val am = alarms()
         // One that rings is a clock alarm to Android: on time even when the phone (Xiaomi's above all) has
-        // frozen the app in the background, which holds back its other alarms until it's opened.
-        if (r.alarm && (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())) {
+        // frozen the app in the background, which holds back its other alarms until it's opened. So is a quiet one
+        // where that can happen, though the status bar may then show an alarm.
+        if ((r.alarm || freezes()) && canAlarmExactly()) {
             val show = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             am.setAlarmClock(AlarmManager.AlarmClockInfo(r.at, show), p)
         } else {
@@ -393,13 +394,13 @@ object Schedules {
 
     /**
      * Whether what's set here needs the app let run in the background. Reminders that ring don't: they're clock
-     * alarms. Nor do pages' wakes, which plan days ahead and catch up ([wakePages]). Quiet reminders do where exact
-     * alarms are off or the phone's maker freezes apps; scheduled prompts do, for the network.
+     * alarms. Nor do pages' wakes, which plan days ahead and catch up ([wakePages]). Quiet reminders do only where exact
+     * alarms are off; scheduled prompts do, for the network.
      */
-    fun needsBackground() = list.any { it.enabled && !it.isPage } || reminders.any { !it.alarm } && quietHeld()
+    fun needsBackground() = list.any { it.enabled && !it.isPage } || reminders.any { !it.alarm } && !canAlarmExactly()
 
-    /** Whether quiet reminders may be held back while the app is out of sight. */
-    private fun quietHeld() = !canAlarmExactly() || Build.MANUFACTURER.lowercase() in FREEZERS
+    /** Whether this phone may freeze the app while it's out of sight, holding back all alarms but clock ones. */
+    private fun freezes() = Build.MANUFACTURER.lowercase() in FREEZERS && !runsFreely()
 
     /** Makers whose phones freeze apps in the background, beyond what Android does (dontkillmyapp.com). */
     private val FREEZERS = setOf("xiaomi", "redmi", "poco", "oppo", "realme", "oneplus", "vivo", "huawei", "honor", "samsung")
@@ -420,8 +421,8 @@ object Schedules {
 
     /**
      * What Android still needs for these to come on time: reminders that ring need exact alarms (then nothing
-     * holds them back) and may show full screen; scheduled [tasks] need to run in the background, and on some phones
-     * quiet ones too ([needsBackground]).
+     * holds them back) and may show full screen; scheduled [tasks] need to run in the background, and
+     * quiet ones too where exact alarms are off ([needsBackground]).
      */
     fun holds(ringing: Boolean, quiet: Boolean, tasks: Boolean = false): List<Hold> = buildList {
         if (ringing && !canAlarmExactly()) add(
@@ -438,7 +439,7 @@ object Schedules {
                 android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             ),
         )
-        if ((tasks || quiet && quietHeld()) && !runsFreely()) add(
+        if ((tasks || quiet && !canAlarmExactly()) && !runsFreely()) add(
             Hold(
                 "Android may hold these back while Llama Chat is in the background, until you open it." +
                     if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) " On this phone, also turn on Autostart in the app's settings." else "",

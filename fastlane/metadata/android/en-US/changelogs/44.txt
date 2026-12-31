@@ -1,0 +1,2 @@
+Reminders come on time without a setting to turn on, also on phones that freeze apps in the background (Xiaomi, Samsung, Oppo…).
+Lemonade servers: only models that can chat are listed. Its speech-to-text models work for the mic, and its voices can read answers aloud.

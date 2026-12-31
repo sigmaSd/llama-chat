@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.31
+
+- Reminders come on time without a setting to turn on: Android 13 and later give the app exact alarms at install. On
+  phones that freeze apps in the background (Xiaomi, Samsung, Oppo…), quiet reminders are set as clock alarms too, like
+  those that ring; the status bar may show an alarm icon while one waits.
+- Lemonade servers: only the models that can chat are listed, no longer those for pictures, video or search. Its
+  speech-to-text models work for the mic, and its voices for reading aloud once the server is said to be yours.
+
 ## 0.4.30
 
 - Answers read aloud: tap the speaker button under an answer, or turn on Settings → Reading aloud to hear them as

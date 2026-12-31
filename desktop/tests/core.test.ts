@@ -87,6 +87,26 @@ test("core: the transcribe model is not offered for chat", async () => {
   expect(c.state().models.map((m) => m.id)).toEqual(["qwen", "gemma"]);
 });
 
+test("core: voices and Lemonade's picture models are not offered for chat, its Whisper writes down speech", async () => {
+  const lemonade = (id: string, ...labels: string[]) => ({ id, owned_by: "lemonade", labels });
+  const c = await coreWith("kinds", {
+    models: [
+      { id: "gemma" },
+      { id: "Kokoro", owned_by: "llamatop", meta: { kind: "speak" } },
+      { id: "lone voice", owned_by: "llamacpp", architecture: { output_modalities: ["audio"] } },
+      lemonade("Qwen3.5-4B-GGUF", "chat", "vision"),
+      lemonade("older"),
+      lemonade("SD-Turbo", "image"),
+      lemonade("nomic-embed", "embeddings"),
+      lemonade("Whisper-Tiny", "transcription"),
+      lemonade("kokoro-v1", "tts"),
+    ],
+  });
+  expect(c.state().models.map((m) => m.id)).toEqual(["gemma", "Qwen3.5-4B-GGUF", "older"]);
+  expect(c.state().voice).toBe(true);
+  c.stopAll();
+});
+
 test("core: stopping keeps what was written, without an error", async () => {
   const c = await core(
     "stop",

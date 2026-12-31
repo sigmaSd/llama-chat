@@ -111,4 +111,31 @@ class NamedTest {
         assertEquals(listOf("llamatop's", "llama-server's", "both"), list.filter { it.speaks }.map { it.id })
         assertEquals(listOf("en"), list[2].languages)
     }
+
+    @Test
+    fun lemonadesLabelsSayWhatAModelDoes() {
+        fun kinds(owner: String) = Gateway.modelsFrom(
+            JSONObject(
+                """{"data":[
+                {"id":"Qwen3.5-4B-GGUF","labels":["chat","vision","tool-calling"]},
+                {"id":"older version's","labels":[]},
+                {"id":"older version's 2","labels":["reasoning"]},
+                {"id":"omni","labels":["transcription","chat"]},
+                {"id":"SD-Turbo","labels":["image"]},
+                {"id":"Wan2.2","labels":["image-to-video","video"]},
+                {"id":"nomic-embed","labels":["embeddings"]},
+                {"id":"Whisper-Tiny","labels":["realtime-transcription","transcription"]},
+                {"id":"kokoro-v1","labels":["tts"]},
+                {"id":"none said"}]}""".replace("\"labels\"", "\"owned_by\":\"$owner\",\"labels\""),
+            ),
+            Server("pc", "http://192.168.1.2:13305/v1"),
+        ).associate { it.id to it.kind }
+        val lemonade = kinds("lemonade")
+        assertEquals(listOf("Qwen3.5-4B-GGUF", "older version's", "older version's 2", "omni", "none said"), lemonade.filterValues { it == "chat" }.keys.toList())
+        assertEquals(listOf("SD-Turbo", "Wan2.2", "nomic-embed"), lemonade.filterValues { it == "other" }.keys.toList())
+        assertEquals("transcribe", lemonade["Whisper-Tiny"])
+        assertEquals("speak", lemonade["kokoro-v1"])
+        // another server's labels may mean something else
+        assertEquals(setOf("chat"), kinds("someone").values.toSet())
+    }
 }

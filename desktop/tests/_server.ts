@@ -41,6 +41,8 @@ export interface FakeOptions {
     id: string;
     owned_by?: string;
     meta?: Record<string, unknown>;
+    labels?: string[];
+    architecture?: Record<string, unknown>;
   }[];
   /** Refuse this chat request (counting from 1) as longer than the context, as llama-server does. */
   fullAt?: number;

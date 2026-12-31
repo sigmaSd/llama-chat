@@ -6,7 +6,14 @@
 import { join } from "node:path";
 import { AGENTS_SERVER, type AgentsHost, agentsUrl } from "./agents.ts";
 import { type Attached, isEmpty, nothing, request as withAttached } from "./attach.ts";
-import { type ApiMessage, type Event as GatewayEvent, Gateway, GatewayError, type Model } from "./gateway.ts";
+import {
+  type ApiMessage,
+  type Event as GatewayEvent,
+  Gateway,
+  GatewayError,
+  isChat,
+  type Model,
+} from "./gateway.ts";
 import { cloudOf } from "./cloud.ts";
 import { budget, clearOld, contextFull, CUT_NOTE, cutResults } from "./context.ts";
 import { ALONE, LAST_NOTE, NOT_RUN, PAUSE, Repeats } from "./steps.ts";
@@ -369,7 +376,7 @@ export class Core {
     const { askModel, askServer, model, server } = this.settings;
     const at = (id: string, address: string) =>
       id ? this.models.find((m) => m.id === id && m.server === address) : undefined;
-    const chat = this.models.filter((m) => m.kind !== "transcribe");
+    const chat = this.models.filter(isChat);
     return at(askModel, askServer) ?? at(model, server) ?? chat.find((m) => m.ready) ?? chat[0] ?? null;
   }
 
@@ -696,7 +703,7 @@ export class Core {
       update: this.update,
       settings: { ...this.settings, servers },
       // each with whose cloud it runs in ("" on the user's own computers)
-      models: this.models.filter((m) => m.kind !== "transcribe").map((m) => ({ ...m, cloud: cloudOf(m) })),
+      models: this.models.filter(isChat).map((m) => ({ ...m, cloud: cloudOf(m) })),
       modelsError: this.modelsError,
       chats: this.history.chats satisfies ChatInfo[],
       running: [...this.#running.keys()],
@@ -841,7 +848,7 @@ export class Core {
     const { model, server } = this.settings;
     if (model) return { model, server: this.#serverOf(model, server) };
     if (!this.models.length) await this.refreshModels();
-    const chat = this.models.filter((m) => m.kind !== "transcribe");
+    const chat = this.models.filter(isChat);
     const m = chat.find((x) => x.ready) ?? chat[0];
     if (!m) throw new GatewayError(this.modelsError ?? "The servers list no models");
     void this.setSettings({ model: m.id, server: m.server });

@@ -14,6 +14,7 @@ import type { Listed } from "./core.ts";
 import type { Ask, Chat, ChatInfo } from "./history.ts";
 import { label } from "./tool-labels.ts";
 import { PRIVATE } from "./tools.ts";
+import { isChat } from "./gateway.ts";
 
 /** What went wrong, by a name a program can read; the command's exit code comes from it (src/cli.ts). */
 export type AskCode =
@@ -131,7 +132,7 @@ const full = (m: Listed, all: Listed[]) =>
  * server didn't list its models, and what it said: the model may be there.
  */
 export function pickModel(name: string, all: Listed[], why = ""): Listed {
-  const models = all.filter((m) => m.kind !== "transcribe");
+  const models = all.filter(isChat);
   const [, base, where] = /^(.*?)(?:@([^@/]+))?$/.exec(name.trim().toLowerCase()) ?? [];
   const named = base ? models : []; // no name fits none, not those without a title
   const among = where ? named.filter((m) => m.where.toLowerCase() === where) : named;
