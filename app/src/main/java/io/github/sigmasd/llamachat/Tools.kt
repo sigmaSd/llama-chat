@@ -503,6 +503,8 @@ object Tools {
                     "(needed: it's what the phone offers it for; any of text, link, and file types such as image/*, audio/*, video/*, application/pdf, or */* for all files), and call llamachat.onShare?.(async ({title, text, url, files}) => {…}) as the page loads: " +
                     "files are File objects, and text, url and title are '' when there are none. It's then in the phone's share menu, and in the sheet Llama Chat opens for a share. " +
                     "To check it, llamachat.testShare({text, url, files}) calls it as a share would. " +
+                    "Going out, in an artifact: await navigator.share({files, text, url}) opens the phone's share menu (WhatsApp…), and a link with download (<a download>, its href a Blob's address or a file) asks where to save; both only right after a tap. " +
+                    "To pass data to another phone, share a file and read it back there with an <input type=file> button. " +
                     "While you check a page, its notifications and the tools that ask the user don't run: the page's reading says what it did, so don't check with read_notifications.",
                 JSONObject().put("path", p("string", "Like notes/shopping.md or fajr/index.html")).put("content", p("string", "The whole file")),
                 listOf("path", "content"),

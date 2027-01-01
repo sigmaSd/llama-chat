@@ -215,6 +215,7 @@ object SkillGallery {
             try {
                 withContext(Dispatchers.IO) { Skills.add(s.files, s.name, s.author to s.version) }
                 o.done = true
+                GalleryUpdates.changed()
             } catch (e: Exception) {
                 o.error = "Couldn't add it: ${e.message ?: e}"
             } finally {

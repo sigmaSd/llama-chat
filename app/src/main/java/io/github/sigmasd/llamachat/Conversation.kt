@@ -1159,4 +1159,7 @@ object Live {
 object Handoff {
     /** A chat for the main screen to take: from the sheet, or one a chat went on in (new_chat). */
     var conversation by mutableStateOf<Conversation?>(null)
+
+    /** A screen for it to show ("artifacts", "skills"): a notification's. */
+    var screen by mutableStateOf<String?>(null)
 }

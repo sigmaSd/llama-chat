@@ -220,6 +220,7 @@ object Gallery {
                 val (a) = Artifacts.save(o.page, o.name, o.icon, o.color, o.have?.id, yes)
                 Artifacts.fromGallery(a, o.slug, o.version)
                 o.done = Artifacts.get(a.id)
+                GalleryUpdates.changed()
                 Files.deleteChat(chat(o.slug))
             } catch (e: Exception) {
                 o.error = "Couldn't install it: ${e.message ?: e}"

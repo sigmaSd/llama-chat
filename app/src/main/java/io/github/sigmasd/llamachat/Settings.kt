@@ -101,6 +101,8 @@ data class Settings(
     val compactAt: Int = 0,
     /** A waiting command's notification can also allow all of its chat's ("Allow all", [Answering]); else only the chat can. */
     val allowAllNotified: Boolean = false,
+    /** Tells when something from the gallery has a newer version there ([GalleryUpdates]). */
+    val galleryUpdates: Boolean = true,
     /** Answers are read aloud as they're written ([Aloud]). */
     val speakAnswers: Boolean = false,
     /** What reads them: "phone" (its own voice), or "server" (a voice model on the user's own computer, when one is listed). */
@@ -148,6 +150,7 @@ class App : Application() {
         Files.init(this)
         Shares.init(this)
         Artifacts.init(this)
+        GalleryUpdates.init(this)
         Backup.cleanUp(this)
         Backup.keepDaily(this)
         if (restored != null) {
@@ -202,6 +205,7 @@ fun settingsFrom(j: JSONObject): Settings {
         freeOnly = j.optBoolean("freeOnly"),
         compactAt = j.optInt("compactAt", d.compactAt).takeIf { it in COMPACT_AT } ?: 0,
         allowAllNotified = j.optBoolean("allowAllNotified"),
+        galleryUpdates = j.optBoolean("galleryUpdates", d.galleryUpdates),
         speakAnswers = j.optBoolean("speakAnswers"),
         speakWith = j.optString("speakWith", d.speakWith),
     )
@@ -243,6 +247,7 @@ fun Settings.toJson(): JSONObject = JSONObject()
     .put("freeOnly", freeOnly)
     .put("compactAt", compactAt)
     .put("allowAllNotified", allowAllNotified)
+    .put("galleryUpdates", galleryUpdates)
     .put("speakAnswers", speakAnswers)
     .put("speakWith", speakWith)
 

@@ -189,6 +189,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** A chat to open (a scheduled task's notification). */
         const val EXTRA_CHAT = "chat"
+
+        /** A screen to open ([Handoff.screen]). */
+        const val EXTRA_SCREEN = "screen"
     }
 
     private val vm: ChatModel by viewModels()
@@ -206,6 +209,7 @@ class MainActivity : ComponentActivity() {
         // Checked each time the chat shows: the server or the phone's network may have come or gone meanwhile.
         Models.load()
         Background.resume()
+        GalleryUpdates.look()
         Live.current?.takeWork()
     }
 
@@ -222,6 +226,10 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_CHAT)?.let {
             intent.removeExtra(EXTRA_CHAT)
             vm.open(it)
+        }
+        intent.getStringExtra(EXTRA_SCREEN)?.let {
+            intent.removeExtra(EXTRA_SCREEN)
+            Handoff.screen = it.takeIf { s -> s == "artifacts" || s == "skills" }
         }
     }
 
@@ -259,6 +267,12 @@ private fun Main(vm: ChatModel) {
             c.save()
             vm.take(c)
             screen = "chat"
+        }
+    }
+    Handoff.screen?.let { s ->
+        LaunchedEffect(s) {
+            Handoff.screen = null
+            screen = s
         }
     }
     Surface(color = MaterialTheme.colorScheme.background) {
@@ -1250,6 +1264,20 @@ private fun SettingsScreen(vm: ChatModel, openTools: () -> Unit, close: () -> Un
                 Switch(
                     checked = s.allowAllNotified, onCheckedChange = { v -> Prefs.update { it.copy(allowAllNotified = v) } },
                     modifier = Modifier.semantics { contentDescription = "Allow all on notifications" },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Gallery updates")
+                    Text(
+                        "Looks once a day, and tells you when an artifact or a skill you got from the gallery has a newer version. Nothing updates by itself.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+                Switch(
+                    checked = s.galleryUpdates, onCheckedChange = { v -> Prefs.update { it.copy(galleryUpdates = v) }; GalleryUpdates.changed() },
+                    modifier = Modifier.semantics { contentDescription = "Gallery updates" },
                 )
             }
 

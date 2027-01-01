@@ -343,6 +343,40 @@ quiet.splice(0).forEach(function(m){play.call(m).catch(function(){})})}}
 for(var i=0;i<frames.length;i++)try{frames[i].__llamachatAway(on)}catch(_){}};"""
 
     /**
+     * The part of [SHIM] for what leaves the page: `navigator.share`, and links with `download`. A script often clicks
+     * a link it never put in the page, which no listener of the page's sees, and takes the file's address back right
+     * after: its Blob is kept from when the address was made. What gets past this (`__llamachatSave`) is WebView's
+     * own download, which the artifact's screen hands back here.
+     */
+    private const val SHIM_OUT = """var made=new Map(),mk=URL.createObjectURL,un=URL.revokeObjectURL;
+URL.createObjectURL=function(x){var u=mk.apply(URL,arguments);if(x instanceof Blob)made.set(u,x);return u};
+URL.revokeObjectURL=function(u){made.delete(String(u));return un.call(URL,u)};
+var out=function(files,share){var key=n.outOpen(share);
+if(!key)return Promise.reject(new DOMException((share?'navigator.share':'A download')+' works only right after the user taps the page','NotAllowedError'));
+var ok=function(x){if(!x)throw new DOMException("The file couldn't be handed over: too big, or the phone is full",'DataError')};
+return files.reduce(function(p,f){return p.then(function(){ok(n.outFile(key,String(f.name||''),String(f.type||'')));var at=0;
+return (function more(){if(at>=f.size)return;return blob(f.slice(at,at+=786432)).then(function(u){ok(n.outPart(key,u.slice(u.indexOf(',')+1)));return more()})})()})},Promise.resolve())
+.then(function(){return key})};
+var save=window.__llamachatSave=function(u,name){var b=made.get(u);
+return (b?Promise.resolve(b):fetch(u).then(function(r){if(!r.ok)throw new Error("couldn't read "+u);return r.blob()}))
+.then(function(b){return out([new File([b],name||b.name||'',{type:b.type})],false)}).then(function(key){return call(function(id){n.save(id,key)})})
+.catch(function(e){console.error('Download: '+(e&&e.message||e))})};
+var take=function(a,e){var u=a.href,at;if(typeof u!=='string')return;try{at=new URL(u)}catch(_){return}
+var web=/^https?:$/.test(at.protocol);if(web?at.origin!==location.origin:!/^(blob|data):$/.test(at.protocol))return;
+e.preventDefault();save(u,a.download||(web?decodeURIComponent(at.pathname.split('/').pop()):''))};
+window.addEventListener('click',function(e){if(e.defaultPrevented)return;var t=e.composedPath()[0],a=t&&t.closest&&t.closest('a[download]');if(a)take(a,e)});
+var AP=HTMLAnchorElement.prototype,lone=function(a){if(!a.isConnected&&a.hasAttribute('download'))a.addEventListener('click',function(e){if(!e.defaultPrevented)take(a,e)},{once:true})};
+AP.click=function(){lone(this);return HTMLElement.prototype.click.call(this)};
+AP.dispatchEvent=function(e){if(e&&e.type==='click')lone(this);return EventTarget.prototype.dispatchEvent.call(this,e)};
+if(!navigator.share){var what=function(d){d=d||{};var f=[].slice.call(d.files||[]),s=function(x){return x==null?'':String(x)},u='';
+if(d.url!=null)try{u=new URL(s(d.url),location.href);u=u.origin===location.origin?'':u.href}catch(_){return null}
+if(!f.every(function(x){return Object.prototype.toString.call(x)==='[object File]'}))return null;
+return f.length||s(d.title)||s(d.text)||u?{files:f,title:s(d.title),text:s(d.text),url:u}:null};
+navigator.canShare=function(d){return !!what(d)};
+navigator.share=function(d){var w=what(d);if(!w)return Promise.reject(new TypeError('navigator.share: give files (File objects), text or a url'));
+return out(w.files,true).then(function(key){return call(function(id){n.share(id,key,w.title,w.text,w.url)})}).then(function(){})}}"""
+
+    /**
      * Before [SHIM] in a page from someone else: tells the app which website was refused, so the user can allow
      * it. WebRTC goes, for a WebView too old for [Limits.headers] to stop it.
      */
@@ -352,7 +386,8 @@ document.addEventListener('securitypolicyviolation',function(e){var n=window.lla
     /**
      * `window.llamachat` for the model's pages, over the app's [Bridge] (`llamachatNative`): the files, `ask`
      * and `tool`, which answer with a Promise (a bridge call can't wait), and `notify`. The web's
-     * Notification, which WebView doesn't have, shows through `notify`.
+     * Notification, which WebView doesn't have, shows through `notify`; its `navigator.share` and downloads, missing
+     * too, go out through [Outbox].
      *
      * The app answers the page itself, which hands what isn't its own to the pages it frames (a test of an app does): so
      * each one's ids are its own.
@@ -429,6 +464,7 @@ var tries=0,load=function(){var v=[];try{v=JSON.parse(n.voices())}catch(_){}
 if(!v.length){if(++tries<40)setTimeout(load,250);return}
 voices=v.map(function(x,i){return{name:x.name,lang:x.lang,voiceURI:x.name,localService:true,'default':i===0}});fire(S,sl,'voiceschanged')};load();
 window.speechSynthesis=S;window.SpeechSynthesisUtterance=U}
+$SHIM_OUT
 $SHIM_AWAY
 })();"""
 
@@ -475,6 +511,15 @@ $SHIM_AWAY
 
             /** A page from someone else was refused [site]: the user may allow it, and the page loads again. */
             fun blocked(site: String)
+
+            /** The user just touched the page: it may open the share menu (once for a tap, [share]), or Save as. */
+            fun tapped(share: Boolean): Boolean
+
+            /** Opens Android's share menu. */
+            fun share(items: List<Outbox.Item>, title: String, text: String)
+
+            /** Asks the user where to save [item], and does. */
+            suspend fun save(item: Outbox.Item)
         }
 
         companion object {
@@ -770,6 +815,47 @@ $SHIM_AWAY
                     throw e
                 } catch (e: Exception) {
                     answer(id, null, e.message ?: e.toString())
+                }
+            }
+        }
+
+        private val outbox by lazy { Outbox.of(app) }
+
+        /** What a page shares or downloads starts here ([SHIM_OUT]): its key for the next calls, or "" when it may not. */
+        @JavascriptInterface
+        fun outOpen(share: Boolean): String = guard { if (hidden || host?.tapped(share) == false) "" else outbox.open() } ?: ""
+
+        @JavascriptInterface
+        fun outFile(key: String, name: String, type: String): Boolean = guard { outbox.file(key, name, type) } ?: false
+
+        @JavascriptInterface
+        fun outPart(key: String, base64: String): Boolean = guard { outbox.part(key, base64) } ?: false
+
+        /** `navigator.share`: done once the menu is open, as Android doesn't say what became of it. */
+        @JavascriptInterface
+        fun share(id: String, key: String, title: String, text: String, url: String) = give(id, key, "navigator.share", "opens the phone's share menu") { h, items ->
+            h.share(items, title, listOf(text, url).filter { it.isNotBlank() }.joinToString("\n"))
+        }
+
+        /** A download: the user says where it goes. */
+        @JavascriptInterface
+        fun save(id: String, key: String) = give(id, key, "A download", "asks the user where to save it") { h, items -> items.forEach { h.save(it) } }
+
+        private fun give(id: String, key: String, what: String, does: String, then: suspend (Host, List<Outbox.Item>) -> Unit) {
+            if (!allowed()) return answer(id, null, "not allowed here")
+            val items = outbox.take(key) ?: return answer(id, null, "the files couldn't be handed over")
+            scope.launch {
+                try {
+                    if (host != null) then(host, items) else {
+                        note("$what${items.joinToString(prefix = " (", postfix = ")") { "${it.name}, ${size(it.file.length())}" }.takeIf { items.isNotEmpty() }.orEmpty()}: $does, once the page is saved as an artifact and the user opens it")
+                        if (seen) android.widget.Toast.makeText(app, "This works once the page is saved as an artifact", android.widget.Toast.LENGTH_LONG).show()
+                        items.forEach { it.file.delete() }
+                    }
+                    answer(id, "", null)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    answer(id, null, "$what: ${e.message ?: e}")
                 }
             }
         }

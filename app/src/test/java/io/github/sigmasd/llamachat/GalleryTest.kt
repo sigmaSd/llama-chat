@@ -77,4 +77,11 @@ class GalleryTest {
         val names = generateSequence { zip.nextEntry }.map { it.name }.toList()
         assertEquals(listOf("Water/${Publish.SAMPLE}", "Water/${Artifacts.SHARED_INFO}"), names)
     }
+
+    @Test
+    fun knowsWhatIsOlderThanTheGallerys() {
+        val have = mapOf("pop-games" to ("Pop Games" to 2), "card-vault" to ("Card Vault" to 1), "gone" to ("Gone" to 1), "skills/pop-games" to ("pop-games" to 1))
+        val newest = mapOf("pop-games" to 3, "card-vault" to 1, "skills/pop-games" to 1)
+        assertEquals(listOf(Outdated("pop-games", "Pop Games", 2, 3)), outdated(have, newest))
+    }
 }

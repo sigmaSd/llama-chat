@@ -108,6 +108,11 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <service
+            android:name=".GalleryLook"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver android:name=".TermuxAnswer" android:exported="false" />
         <receiver android:name=".TapButton" android:exported="false" />
 

@@ -69,6 +69,7 @@ Everything planned for 0.2.0 is in. What's left came up while building it:
   Z-Image Turbo, 8 steps, square, portrait or landscape. The model writes the prompt, progress comes over
   ComfyUI's `/ws`, the picture from `/view`, and a photo can be edited (Flux 2 Klein). Only worth it with
   ComfyUI running; on the 7600 XT it would be slow. Noted 2026-12-16.
+- Not tried on a phone yet (2027-01-01): a download from an artifact (Save as), and the notification for a gallery update.
 - Try 0.4.31's reminders on the phone (2026-12-31, only tested on the PC): a quiet one 20 minutes ahead, with battery
   optimization on and the phone locked. A version for Google Play needs the other alarm permission (AndroidManifest.xml).
 - Try 0.4.14 on the phone (2026-12-22, only tested on the PC): install from the gallery by asking the model and from

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.32
+
+- Artifacts can share: their Share or Export button opens the phone's share menu with text, a link or files
+  (`navigator.share`, as on any web page), so a game's data goes to WhatsApp in two taps. Only right after a tap.
+- Downloads in artifacts work: a download link asks where to save the file. Nothing happened before.
+- Artifacts and skills from the gallery say when there's a newer version: a quiet notification, and an Update button on
+  the Artifacts screen. Looked for once a day, only when you have something from it. Nothing updates by itself, and
+  Settings → Advanced → Gallery updates turns it off.
+
 ## 0.4.31
 
 - Reminders come on time without a setting to turn on: Android 13 and later give the app exact alarms at install. On

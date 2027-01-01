@@ -99,7 +99,7 @@ fun SkillsScreen(close: () -> Unit, publish: (Skill) -> Unit = {}, run: (Skill) 
                                 Toast.makeText(context, "Couldn't export it: ${e.message ?: e}", Toast.LENGTH_LONG).show()
                             }
                         }
-                        if (s.author == null) Pill("Publish") { publishing = s } else Pill("Update") { SkillGallery.open(s.name) }
+                        if (s.author == null) Pill("Publish") { publishing = s } else Pill("Update", filled = GalleryUpdates.newer(s)) { SkillGallery.open(s.name) }
                         Pill("Delete") { deleting = s }
                     }
                 }

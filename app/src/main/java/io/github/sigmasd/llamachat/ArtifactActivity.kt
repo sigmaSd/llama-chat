@@ -228,10 +228,69 @@ class ArtifactActivity : ComponentActivity() {
             }
         }
 
+        override fun tapped(share: Boolean): Boolean {
+            val yes = android.os.SystemClock.elapsedRealtime() - touched < TAP
+            if (share) touched = -TAP // one menu for a tap
+            return yes
+        }
+
+        override fun share(items: List<Outbox.Item>, title: String, text: String) =
+            startActivity(Outbox.chooser(this@ArtifactActivity, items, title, text))
+
+        override suspend fun save(item: Outbox.Item) = oneAtATime.withLock {
+            val d = CompletableDeferred<Unit>().also { saved = it }
+            saving = item.file
+            try {
+                saveAs.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(Outbox.typeOf(item.name)).putExtra(Intent.EXTRA_TITLE, item.name))
+            } catch (_: ActivityNotFoundException) {
+                saving = null
+                throw IllegalStateException("this phone has no Save as screen")
+            }
+            d.await()
+        }
+
         override fun notify(title: String, text: String) {
             val a = Artifacts.get(id) ?: return
             if (Schedules.canNotify() || Build.VERSION.SDK_INT < 33) return Artifacts.notify(a, title, text)
             scope.launch { if (oneAtATime.withLock { permitted(android.Manifest.permission.POST_NOTIFICATIONS) }) Artifacts.notify(a, title, text) }
+        }
+    }
+
+    /** When the user last touched the page: only then may it open the share menu or Save as. */
+    @Volatile
+    private var touched = -TAP
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        touched = android.os.SystemClock.elapsedRealtime()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        touched = android.os.SystemClock.elapsedRealtime()
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** The page's file Save as is open for (kept if Android ends the app meanwhile), and who waits for it. */
+    private var saving: java.io.File? = null
+    private var saved: CompletableDeferred<Unit>? = null
+    private val saveAs = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val from = saving
+        val to = r.data?.data?.takeIf { r.resultCode == RESULT_OK }
+        saving = null
+        saved?.complete(Unit)
+        if (to == null || from == null) return@registerForActivityResult
+        val app = applicationContext
+        // (on its own: it goes on when the page is closed meanwhile)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val text = try {
+                (app.contentResolver.openOutputStream(to, "wt") ?: throw java.io.IOException("the file can't be written")).use { o -> from.inputStream().use { it.copyTo(o) } }
+                from.delete()
+                "Saved ${from.name}"
+            } catch (e: Exception) {
+                runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, to) }
+                "Couldn't save ${from.name}: ${e.message ?: e}"
+            }
+            launch(kotlinx.coroutines.Dispatchers.Main) { Toast.makeText(app, text, Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -339,6 +398,7 @@ class ArtifactActivity : ComponentActivity() {
         }
         describe(a)
         id = a.id
+        saving = savedInstanceState?.getString(SAVING)?.let { java.io.File(it) }
         loaded = a
         val frame = FrameLayout(this)
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -386,6 +446,11 @@ class ArtifactActivity : ComponentActivity() {
                 if (Artifacts.get(a.id)?.limited == true) openLink(request.url) else open(request.url)
                 return true
             }
+        }
+        // A download its scripts didn't catch (the page opened a file of its own, say): back to them.
+        w.setDownloadListener { url, _, disposition, mime, _ ->
+            val name = if (url.startsWith("http")) android.webkit.URLUtil.guessFileName(url, disposition, mime) else ""
+            w.evaluateJavascript("window.__llamachatSave&&__llamachatSave(${org.json.JSONObject.quote(url)},${org.json.JSONObject.quote(name)})", null)
         }
         // The user is looking: alerts, confirms and prompts show as usual. The microphone and the camera ask them
         // first, for the artifact's own page only (not a site in a frame); the rest stays off.
@@ -597,6 +662,7 @@ class ArtifactActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web?.saveState(outState)
+        saving?.let { outState.putString(SAVING, it.path) }
     }
 
     override fun onDestroy() {
@@ -627,6 +693,11 @@ fun wakeText(days: Set<Int>, hour: Int, minute: Int): String {
         else -> "on " + days.sorted().joinToString(" ") { names[it - 1].getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) } + " $at"
     }
 }
+
+/** How long after a tap a page may open the share menu or Save as, in ms: it may have a file to make first. */
+private const val TAP = 15_000L
+
+private const val SAVING = "saving"
 
 /** The most websites one page asks about each time it's opened. */
 private const val MAX_SITES = 6

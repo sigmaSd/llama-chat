@@ -104,6 +104,7 @@ fun ArtifactsScreen(close: () -> Unit, change: (Artifact) -> Unit, publish: (Art
                             color = MaterialTheme.colorScheme.outline,
                         )
                     }
+                    if (GalleryUpdates.newer(a)) Pill("Update", filled = true) { Gallery.open(a.gallery) }
                     Box {
                         IconButton(onClick = { menu = true }) { Ic(R.drawable.ic_more, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

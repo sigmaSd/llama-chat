@@ -4,4 +4,6 @@
     <cache-path name="photos" path="photos/" />
     <!-- A skill being exported (Skills.export). -->
     <cache-path name="exports" path="exports/" />
+    <!-- What an artifact shares (Outbox). -->
+    <cache-path name="pages" path="pages/" />
 </paths>
