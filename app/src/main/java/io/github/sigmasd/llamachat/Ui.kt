@@ -317,6 +317,8 @@ fun Composer(
     placeholder: String = "Message",
     /** Send is allowed with no text (an image says enough). */
     canSendEmpty: Boolean = false,
+    /** Not yet: something that goes with the message is still being read. */
+    waits: Boolean = false,
     attachments: @Composable () -> Unit = {},
     /** A warning over the tools (the context is nearly full). */
     notice: String? = null,
@@ -470,9 +472,9 @@ fun Composer(
                 }
                 if (langSheet) LanguageSheet { langSheet = false }
             }
-            val enabled = busy || text.isNotBlank() || canSendEmpty
             // While an answer is written, something typed is sent to wait for the model's next step; an empty box stops it.
             val stops = busy && text.isBlank() && !canSendEmpty
+            val enabled = stops || !waits && (text.isNotBlank() || canSendEmpty)
             Box(
                 Modifier
                     .size(40.dp)

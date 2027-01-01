@@ -115,6 +115,81 @@ class ChatModel : ViewModel() {
     /** The artifact the next message asks to change (from Artifacts' "Change with Llama Chat"). */
     var changing by mutableStateOf<Artifact?>(null)
 
+    /** What another app shared, for the next message; the user picks its chat first ([choosing]). */
+    var incoming by mutableStateOf<Incoming?>(null)
+        private set
+    var choosing by mutableStateOf(false)
+        private set
+
+    fun receive(context: android.content.Context, intent: Intent) {
+        dropIncoming()
+        changing = null
+        incoming = Incoming.of(context, intent, viewModelScope)
+        choosing = true
+    }
+
+    fun dropIncoming() {
+        incoming?.drop()
+        incoming = null
+        choosing = false
+    }
+
+    /** It's for chat [id] (null: a new one), which opens with it. False when that chat can't be read. */
+    fun shareInto(id: String?): Boolean {
+        if (id == null) startNew() else open(id)
+        if (id != null && conversation.id != id) return false
+        choosing = false
+        return true
+    }
+
+    /** Sends it to the open chat with what was typed; when it can't be, it stays, and [back] puts that in the box again. */
+    fun sendIncoming(text: String, images: List<String>, back: () -> Unit) {
+        val shared = incoming?.takeIf { !it.reading } ?: return back()
+        val c = conversation
+        incoming = null
+        viewModelScope.launch {
+            val m = try {
+                shared.message(c, text, images)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                shared.error = "Couldn't send it: ${e.message ?: e}"
+                incoming = shared
+                return@launch back()
+            }
+            shared.drop()
+            c.queue(m)
+        }
+    }
+
+    /** Hands it to an artifact that takes it, which opens. */
+    fun give(context: android.content.Context, a: Artifact) {
+        val shared = incoming ?: return
+        viewModelScope.launch {
+            try {
+                Shares.hand(context, a, shared.given ?: return@launch)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                shared.error = "Couldn't share it to ${a.name}: ${e.message ?: e}"
+                return@launch
+            }
+            Artifacts.shared(a)
+            if (incoming === shared) dropIncoming()
+            Artifacts.open(context, a)
+        }
+    }
+
+    /** A chat shared as a file: in the history, and opened. */
+    fun openShared(chat: org.json.JSONObject) {
+        Export.open(chat).onSuccess { c ->
+            dropIncoming()
+            c.persist = true
+            c.save()
+            take(c)
+        }.onFailure { incoming?.error = "Couldn't open it: ${it.message}" }
+    }
+
     fun take(c: Conversation) {
         if (c === conversation) return
         changing = null
@@ -178,6 +253,7 @@ class ChatModel : ViewModel() {
     }
 
     override fun onCleared() {
+        incoming?.drop()
         if (Live.current === conversation) Live.current = null
         if (conversation !in Schedules.live.values) conversation.leave()
     }
@@ -192,6 +268,8 @@ class MainActivity : ComponentActivity() {
 
         /** A screen to open ([Handoff.screen]). */
         const val EXTRA_SCREEN = "screen"
+
+        private const val SHARING = "sharing"
     }
 
     private val vm: ChatModel by viewModels()
@@ -201,6 +279,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         takeHandoff()
         openChat()
+        // (again after Android ended the app, if what was shared wasn't sent yet; not for a turn of the phone)
+        if (savedInstanceState == null || vm.incoming == null && savedInstanceState.getBoolean(SHARING)) takeShare()
         setContent { AppTheme { Main(vm); AskLocalNetwork(); BrowserView(); PublishView(); InstallView(); SkillPublishView(); SkillInstallView(vm::use) } }
     }
 
@@ -218,6 +298,20 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         takeHandoff()
         openChat()
+        takeShare()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SHARING, vm.incoming != null)
+    }
+
+    /** Something another app shared ([QuickActivity] passes it on): the user picks its chat ([ShareScreen]). */
+    private fun takeShare() {
+        // Opened again from the recent apps, it has the intent it started with.
+        if (!Incoming.isShare(intent) || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        Browser.shown = false
+        vm.receive(this, intent)
     }
 
     private fun openChat() {
@@ -275,6 +369,17 @@ private fun Main(vm: ChatModel) {
             screen = s
         }
     }
+    val context = LocalContext.current
+    vm.incoming?.takeIf { vm.choosing }?.let { shared ->
+        ShareScreen(
+            shared, vm.conversation,
+            pick = { if (vm.shareInto(it)) screen = "chat" else shared.error = "That chat can't be opened" },
+            openChat = { vm.openShared(it); if (!vm.choosing) screen = "chat" },
+            give = { vm.give(context, it) },
+            // back to the app it came from
+            cancel = { vm.dropIncoming(); (context as? ComponentActivity)?.moveTaskToBack(true) },
+        )
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         when (screen) {
             "settings" -> SettingsScreen(vm, openTools = { screen = "tools" }) { screen = "chat" }
@@ -323,13 +428,22 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
     // One of the user's messages being changed: sending replaces it and drops what came after it.
     var editing by remember(c) { mutableStateOf<Msg?>(null) }
     fun send() {
-        if (text.isBlank() && attach.images.isEmpty()) return
+        val shared = vm.incoming
+        if (text.isBlank() && attach.images.isEmpty() && shared == null) return
         val old = editing
         // "/compact" is the app's own: nothing is sent (while an answer is written, it stays in the box).
         val compact = Compact.command(text)
         if (compact != null && old == null) {
             if (!c.busy) text = ""
             c.compact(compact)
+            return
+        }
+        if (shared != null) {
+            if (shared.reading) return
+            val typed = text
+            val images = attach.take()
+            text = ""
+            vm.sendIncoming(typed.trim(), images) { text = typed; attach.images += images }
             return
         }
         val changing = vm.changing
@@ -342,6 +456,16 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
         vm.changing = null
         editing = null
         text = ""
+    }
+    // Something shared starts a message of its own: what was being edited stays as it was sent.
+    LaunchedEffect(vm.incoming) {
+        if (vm.incoming == null) return@LaunchedEffect
+        if (editing != null) {
+            editing = null
+            text = ""
+            attach.images.clear()
+        }
+        drawer.close()
     }
     fun closeDrawer() = scope.launch { drawer.close() }
     var exporting by remember { mutableStateOf<Conversation?>(null) }
@@ -442,7 +566,7 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                         else MessageView(
                             m, c.busy && last,
                             onRetry = if (last && m.role == Role.Assistant) c::retry else null,
-                            onEdit = if (m.role == Role.User && !c.busy && editing == null) {
+                            onEdit = if (m.role == Role.User && !c.busy && editing == null && vm.incoming == null) {
                                 {
                                     editing = m
                                     text = m.shown ?: m.content
@@ -525,6 +649,14 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
             CompactNotice(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             BackgroundWork(c, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
             QueuedMessages(c, onEdit = { takeBack(c.unqueue(it)) }, Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp))
+            vm.incoming?.let { shared ->
+                IncomingCard(
+                    shared, quick = text.isBlank(),
+                    ask = { request -> attach.take().let { images -> vm.sendIncoming(request, images) { attach.images += images } } },
+                    remove = vm::dropIncoming,
+                    Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp),
+                )
+            }
             Composer(
                 text = text,
                 onText = { text = it },
@@ -534,9 +666,10 @@ private fun ChatScreen(vm: ChatModel, openSettings: () -> Unit, openReminders: (
                 onStop = { c.stop(); takeBack(c.unqueue()) },
                 voice = voice,
                 modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).navigationBarsPadding(),
-                placeholder = if (c.messages.isEmpty()) "Chat with Llama Chat" else "Reply to Llama Chat",
-                canSendEmpty = attach.images.isNotEmpty(),
-                notice = contextWarning(c, text, attach.images.size),
+                placeholder = if (vm.incoming != null) "Ask about it, or just send" else if (c.messages.isEmpty()) "Chat with Llama Chat" else "Reply to Llama Chat",
+                canSendEmpty = attach.images.isNotEmpty() || vm.incoming?.reading == false,
+                waits = vm.incoming?.reading == true,
+                notice = contextWarning(c, text, attach.images.size + (vm.incoming?.images?.size ?: 0), vm.incoming?.weight(Models.picked(c.settings())?.context ?: 0) ?: 0),
                 onCompact = if (c.busy || c.messages.isEmpty()) null else ({ c.compact() }),
                 server = c.settings().server,
                 attachments = { AttachmentRow(attach) },

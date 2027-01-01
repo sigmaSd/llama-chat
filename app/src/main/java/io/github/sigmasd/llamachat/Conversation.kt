@@ -84,6 +84,7 @@ translation only: no quotes, no notes, no preamble.""",
 reference, abbreviation or context a reader might miss. Be brief: a short paragraph or a few bullet points.
 Answer in the language the text is written in.""",
     ),
+    /** The sheet for shared things, until 0.4.32: for the chats it left. Now they go in any chat ([Incoming]). */
     Share(
         "Shared",
         """The user shares something with you from another app on their phone: text, a web page, an

@@ -158,7 +158,7 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask" />
         </receiver>
 
-        <!-- The sheet: selected text, shared things and the assistant all open here. -->
+        <!-- The sheet: selected text and the assistant open here, and what's shared, which it passes on to the app. -->
         <activity
             android:name=".AlarmActivity"
             android:exported="false"

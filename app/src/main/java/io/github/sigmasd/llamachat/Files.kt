@@ -176,6 +176,16 @@ object Files {
     /** Where a file shared into chat [chat] is kept. */
     fun sharedPath(chat: String, name: String) = clean("$CHATS/$chat/" + name.replace('/', '-').replace(Regex("[#?\\\\]"), "-").trim().ifEmpty { "file" }.take(100))
 
+    /** [name], or "name (2)" and so on when chat [chat] was already given a file called that (or has a zip's folder there). */
+    fun freeName(chat: String, name: String): String {
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        fun taken(n: String): Boolean {
+            val f = file(sharedPath(chat, n))
+            return f.exists() || f.nameWithoutExtension.isNotEmpty() && File(f.parentFile, f.nameWithoutExtension).exists()
+        }
+        return generateSequence(1) { it + 1 }.map { if (it == 1) name else name.take(dot).take(80) + " ($it)" + name.drop(dot) }.first { !taken(it) }
+    }
+
     /** Saves a file shared into chat [chat], and unpacks it next to it if it's a zip. Returns what the model is told. */
     fun saveShared(chat: String, name: String, bytes: ByteArray): String {
         val path = sharedPath(chat, name)

@@ -140,14 +140,14 @@ fun AttachmentRow(a: Attachments) {
 
 /**
  * A warning when the next message may not fit in the model's context: what the chat takes, plus a rough
- * count for the new text (about 3.5 characters a token) and images.
+ * count for the new text (about 3.5 characters a token), images, and what was shared ([more] characters).
  */
 @Composable
-fun contextWarning(c: Conversation, text: String, images: Int): String? {
+fun contextWarning(c: Conversation, text: String, images: Int, more: Int = 0): String? {
     val prefs by Prefs.state.collectAsState()
     val size = Models.picked(c.settings(prefs))?.context ?: return null
     if (size <= 0) return null
-    val next = c.tokens + (text.length / 3.5).toInt() + images * 800
+    val next = c.tokens + ((text.length + more) / 3.5).toInt() + images * 800
     if (next < size * 0.9) return null
     return if (next >= size) (if (c.messages.isEmpty()) "This won't fit in the model's context (about %,d of %,d tokens)." else "The context is full (about %,d of %,d tokens): older messages will be summarised when you send.").format(next, size)
     else "The context is nearly full (about %,d of %,d tokens).".format(next, size)

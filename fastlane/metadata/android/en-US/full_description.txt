@@ -10,7 +10,7 @@
 
 <ul>
 <li><b>Ask Llama Chat</b> in any app's text-selection menu: explain, translate or rewrite the text, or ask about it.</li>
-<li><b>Share to it</b>: text, links (it reads the page), images and PDFs, or straight to an artifact.</li>
+<li><b>Share to it</b>: text, links (it reads the page), images and PDFs, into the chat you are in, a new one or an older one, or straight to an artifact.</li>
 <li><b>Assistant</b>: as your phone's assistant, a long-press opens it over any app with the screen as context.</li>
 <li><b>Voice</b>: your server writes down what you say, as you speak (llamatop does it on your PC, so your voice doesn't leave it), or the phone's own recognizer does.</li>
 <li><b>Web</b>: the model searches the web (DuckDuckGo, or Bing when it gives nothing, or your own SearXNG) and reads pages. It can also drive a built-in browser that you can watch.</li>

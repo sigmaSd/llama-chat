@@ -7,10 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.util.Patterns
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -71,38 +69,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** What the sheet was opened with. */
-class Shared {
-    var subject: String? = null
-    var text: String? = null
-    var url: String? = null
-    var page: Pair<String, String>? = null
-    val images = mutableListOf<String>()
-    val docs = mutableListOf<Doc>()
-    val files = mutableListOf<Pair<String, String>>()
-    /** Files kept in the chat's own folder (any type): the name, and what the model is told about it. */
-    val stored = mutableListOf<Pair<String, String>>()
-
-    /** A chat exported from Llama Chat ([Export.chatIn]), to open here. */
-    var chat by mutableStateOf<org.json.JSONObject?>(null)
-
-    val label: String
-        get() = buildList {
-            subject?.let { add(it) } ?: page?.first?.takeIf { it.isNotBlank() }?.let { add(it) } ?: url?.let { add(it) }
-            if (url == null || text?.trim() != url) text?.let { add(it.take(200)) }
-            if (images.isNotEmpty()) add(if (images.size == 1) "1 image" else "${images.size} images")
-            docs.forEach { add("${it.name} (${it.pageCount} pages${if (it.text.isEmpty()) ", read as images" else ""})") }
-            files.forEach { add(it.first) }
-            stored.filter { s -> files.none { it.first == s.first } }.forEach { add(it.first) }
-        }.joinToString(" · ")
-}
 
 fun translateRequest(text: String): String {
     val s = Prefs.current
@@ -111,20 +82,15 @@ fun translateRequest(text: String): String {
 }
 
 class QuickModel : ViewModel() {
-    var task by mutableStateOf(Task.Share)
+    var task by mutableStateOf(Task.Chat)
         private set
-    var conversation by mutableStateOf(Conversation(Task.Share))
+    var conversation by mutableStateOf(Conversation(Task.Chat))
         private set
 
     /** The selected text (the text-selection menu). */
     var source by mutableStateOf("")
         private set
     var editable by mutableStateOf(false)
-        private set
-    val shared = Shared()
-    var preparing by mutableStateOf(false)
-        private set
-    var prepareError by mutableStateOf<String?>(null)
         private set
     private var handedOff = false
 
@@ -146,120 +112,40 @@ class QuickModel : ViewModel() {
             }
             // A new chat each time: a long-press while the sheet is up listens instead (AssistKey).
             QuickActivity.ACTION_ASSIST -> use(Task.Assist)
-            // The quick-settings tile and the widget: a quick question, nothing shared.
-            QuickActivity.ACTION_QUICK -> use(Task.Chat)
-            else -> {
-                use(Task.Share)
+            // An artifact picked in Android's share menu (what's shared to Llama Chat itself goes to the app: QuickActivity).
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 val app = context.applicationContext
-                val picked = Artifacts.ofShortcut(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID))
-                if (picked == null) prepareShare(app, intent) else opening = picked
+                val a = Artifacts.ofShortcut(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)) ?: return
+                opening = a
                 viewModelScope.launch {
-                    val g = withContext(Dispatchers.IO) { Shares.of(app, intent).also { g -> takers = Artifacts.list.toList().filter { g.goesTo(Artifacts.accepts(it)) } } }
-                    given = g
-                    if (picked == null) return@launch
-                    // (its new version may take less than what Android's menu remembers)
-                    if (picked !in takers) shareError = "${picked.name} doesn't take this" else openIn(app, picked)
-                    if (openWith == null) {
-                        opening = null
-                        prepareShare(app, intent)
+                    try {
+                        val given = withContext(Dispatchers.IO) { Shares.of(app, intent) }
+                        // (its new version may take less than what Android's menu remembers)
+                        if (!withContext(Dispatchers.IO) { given.goesTo(Artifacts.accepts(a)) }) throw java.io.IOException("it doesn't take this")
+                        Shares.hand(app, a, given)
+                        Artifacts.shared(a)
+                        openWith = a
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        shareError = "Couldn't share it to ${a.name}: ${e.message ?: e}"
                     }
                 }
             }
+            // The quick-settings tile and the widget: a quick question, nothing shared.
+            else -> use(Task.Chat)
         }
     }
 
-    /** What was shared, as an artifact gets it, and the artifacts that take it. */
-    private var given: Given? = null
-    var takers by mutableStateOf<List<Artifact>>(emptyList())
-        private set
-
-    /** It's being copied for this one. */
+    /** What was shared is being copied for this one. */
     var opening by mutableStateOf<Artifact?>(null)
         private set
 
-    /** It's ready: the sheet closes, and this one opens. */
+    /** It's ready: this one opens. */
     var openWith by mutableStateOf<Artifact?>(null)
         private set
     var shareError by mutableStateOf<String?>(null)
         private set
-
-    fun shareTo(context: Context, a: Artifact) {
-        if (opening != null) return
-        opening = a
-        viewModelScope.launch {
-            openIn(context.applicationContext, a)
-            if (openWith == null) opening = null
-        }
-    }
-
-    private suspend fun openIn(context: Context, a: Artifact) {
-        try {
-            Shares.hand(context, a, given ?: return)
-            Artifacts.shared(a)
-            openWith = a
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            shareError = "Couldn't share it to ${a.name}: ${e.message ?: e}"
-        }
-    }
-
-    private fun prepareShare(context: Context, intent: Intent) {
-        shared.subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() }
-        shared.text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
-        val streams = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
-            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-        } else {
-            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-        }
-        preparing = true
-        viewModelScope.launch {
-            try {
-                // A shared link: read the page, since the model can't.
-                shared.text?.let { t ->
-                    val m = Patterns.WEB_URL.matcher(t)
-                    if (m.find()) {
-                        val url = m.group()
-                        if (url.startsWith("http") && t.length - url.length < 300) {
-                            shared.url = url
-                            shared.page = Gateway.pageText(url)
-                        }
-                    }
-                }
-                for (uri in streams) {
-                    val type = context.contentResolver.getType(uri) ?: intent.type.orEmpty()
-                    when {
-                        type == "application/pdf" -> shared.docs += Attach.pdf(context, uri, MAX_PAGE)
-                        type.startsWith("image/") -> shared.images += Attach.image(context, uri)
-                        // Text is read into the message, and kept in the chat's folder too (a SKILL.md to install);
-                        // any other file is only kept there, and a zip unpacked, for the model's file tools.
-                        else -> withContext(Dispatchers.IO) {
-                            val name = Attach.name(context, uri)
-                            val bytes = context.contentResolver.openInputStream(uri)?.use { s ->
-                                val out = java.io.ByteArrayOutputStream()
-                                val buf = ByteArray(64 * 1024)
-                                while (true) {
-                                    val n = s.read(buf)
-                                    if (n < 0) break
-                                    out.write(buf, 0, n)
-                                    if (out.size() > Files.MAX_SHARED) throw IllegalStateException("$name is over ${Files.size(Files.MAX_SHARED.toLong())}")
-                                }
-                                out.toByteArray()
-                            } ?: return@withContext
-                            // (what comes with it can hide its type: a chat's file says what it is itself)
-                            if (!Files.isZip(bytes)) Export.chatIn(bytes.decodeToString())?.let { shared.chat = it }
-                            if (type.startsWith("text/")) shared.files += name to bytes.decodeToString()
-                            shared.stored += name to Files.saveShared(conversation.id, name, bytes)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                prepareError = e.message ?: e.toString()
-            } finally {
-                preparing = false
-            }
-        }
-    }
 
     private fun use(t: Task) {
         if (t == task && started && conversation.task == t) return
@@ -278,9 +164,7 @@ class QuickModel : ViewModel() {
         conversation.send(Msg(Role.User, if (t == Task.Translate) translateRequest(source) else source, shown = source))
     }
 
-    val onlyImages get() = shared.text == null && shared.docs.isEmpty() && shared.files.isEmpty() && shared.images.isNotEmpty()
-
-    /** Sends a request: the first one carries what was shared (or the screen), later ones are plain. */
+    /** Sends a request: one about the screen carries it, once; the others are plain. */
     fun ask(request: String, images: List<String> = emptyList()) {
         val r = request.trim()
         // A follow-up while the answer is written waits for the model's next step.
@@ -293,57 +177,16 @@ class QuickModel : ViewModel() {
             conversation.send(Msg(Role.User, "<text>\n$source\n</text>\n\n$q", images, shown = q))
             return
         }
-        val withShared = when (task) {
-            Task.Share -> conversation.messages.isEmpty()
-            Task.Assist -> withScreen && !screenSent
-            else -> false
-        }
-        if (!withShared) {
+        if (task != Task.Assist || !withScreen || screenSent) {
             if (r.isNotEmpty() || images.isNotEmpty()) conversation.send(Msg(Role.User, r, images))
             return
         }
-        if (task == Task.Assist) {
-            screenSent = true
-            withScreen = false
-        }
+        screenSent = true
+        withScreen = false
         viewModelScope.launch {
-            val m = if (task == Task.Share) shareMessage(r) else assistMessage(r)
+            val m = assistMessage(r)
             conversation.send(if (images.isEmpty()) m else Msg(m.role, m.content, m.images + images, m.shown))
         }
-    }
-
-    private suspend fun shareMessage(request: String): Msg {
-        val s = shared
-        val p = Prefs.current
-        val reads = "read_file" !in Tools.withheld(p, Local.picked(p)?.let(Local::of) == true)
-        // A long text would stay in the chat for good: its start goes, and the model reads on in the file.
-        fun fits(text: String) = text.length <= if (reads) Reading.inMessage(Models.picked(p)?.context ?: 0) else MAX_DOC
-        fun given(text: String, path: String?) = if (fits(text)) text else if (reads && path != null) Reading.start(text, path) else text.take(MAX_DOC) + "\n[cut here]"
-        val b = StringBuilder()
-        s.subject?.let { b.append("Title: ").append(it).append('\n') }
-        s.url?.let { b.append("Link: ").append(it).append('\n') }
-        s.page?.let { (title, body) ->
-            if (title.isNotBlank() && title != s.subject) b.append("Page title: ").append(title).append('\n')
-            if (body.isNotBlank()) b.append("\n<page>\n").append(body).append("\n</page>\n")
-        }
-        s.text?.takeIf { it.trim() != s.url }?.let { b.append("\n<text>\n").append(it).append("\n</text>\n") }
-        s.files.forEach { (name, text) -> b.append("\n<file name=\"").append(name).append("\">\n").append(given(text, Files.sharedPath(conversation.id, name))).append("\n</file>\n") }
-        if (s.stored.isNotEmpty()) {
-            b.append("\nShared files, kept in this chat's folder (read_file reads them, install_skill adds a skill from one):\n")
-            s.stored.forEach { (name, about) -> b.append("- ").append(name).append(": ").append(about).append('\n') }
-        }
-        s.docs.forEach { d ->
-            b.append("\n<document name=\"").append(d.name).append("\" pages=\"").append(d.pageCount).append("\">\n")
-            // (a PDF itself isn't kept: its text is, when it doesn't go whole)
-            val path = Files.sharedPath(conversation.id, "${d.name}.txt").takeIf { path ->
-                reads && !fits(d.text) && withContext(Dispatchers.IO) { runCatching { Files.write(path, d.text) }.isSuccess }
-            }
-            b.append(given(d.text, path).ifEmpty { "(its first ${d.pages.size} pages are attached as images)" }).append("\n</document>\n")
-        }
-        val asked = request.ifEmpty { if (s.stored.isNotEmpty() && s.files.isEmpty() && s.text == null) "What's in it?" else "Summarize it." }
-        b.append('\n').append(asked)
-        val clips = s.stored.joinToString("") { "\n📎 " + it.first }
-        return Msg(Role.User, b.toString().trim(), s.images + s.docs.flatMap { it.pages }, shown = asked + clips)
     }
 
     private suspend fun assistMessage(request: String): Msg {
@@ -373,7 +216,7 @@ class QuickModel : ViewModel() {
     }
 
     override fun onCleared() {
-        // A sheet that wasn't moved to the chat is gone, and so are the files shared into it.
+        // A sheet that wasn't moved to the chat is gone, and so are its files.
         if (!handedOff) {
             conversation.close()
             Files.deleteChat(conversation.id)
@@ -397,10 +240,17 @@ class QuickActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        if (Incoming.isShare(intent) && Artifacts.ofShortcut(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)) == null) return shareToApp()
         vm.start(this, intent)
         setContent {
             AppTheme {
                 vm.openWith?.let { a -> LaunchedEffect(a) { Artifacts.open(this@QuickActivity, a); finish() } }
+                vm.shareError?.let { e ->
+                    LaunchedEffect(e) {
+                        android.widget.Toast.makeText(this@QuickActivity, e, android.widget.Toast.LENGTH_LONG).show()
+                        shareToApp()
+                    }
+                }
                 val picked = vm.opening
                 if (picked != null) Opening(picked) else Sheet(vm, this)
                 BrowserView(); PublishView(); InstallView(); SkillPublishView(); SkillInstallView()
@@ -428,13 +278,16 @@ class QuickActivity : ComponentActivity() {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Llama Chat", text))
     }
 
-    /** A chat shared as a file, put in the history and opened. */
-    fun openShared(chat: org.json.JSONObject) {
-        Export.open(chat).onSuccess { c ->
-            Handoff.conversation = c
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            finish()
-        }.onFailure { android.widget.Toast.makeText(this, "Couldn't open it: ${it.message}", android.widget.Toast.LENGTH_LONG).show() }
+    /** What another app shared goes to the app, which asks for the chat ([ShareScreen]): with its files, which the app may read only if they're passed on. */
+    private fun shareToApp() {
+        val on = Intent(intent).setClass(this, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        on.removeExtra(Intent.EXTRA_SHORTCUT_ID)
+        try {
+            startActivity(on)
+        } catch (_: SecurityException) {
+            android.widget.Toast.makeText(this, "The other app didn't let Llama Chat read it", android.widget.Toast.LENGTH_LONG).show()
+        }
+        finish()
     }
 
     /** The full app: with this chat when there is one. */
@@ -459,29 +312,8 @@ private fun Opening(a: Artifact) {
     }
 }
 
-/** The user's artifacts that take what was shared: a tap opens one with it, instead of asking the model. */
-@Composable
-private fun Takers(vm: QuickModel, activity: QuickActivity) {
-    if (vm.task != Task.Share || vm.conversation.messages.isNotEmpty()) return
-    vm.shareError?.let { Text(it, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-    if (vm.takers.isEmpty()) return
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Open in", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.outline)
-        vm.takers.forEach { a ->
-            Row(
-                Modifier.clip(RoundedCornerShape(20.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-                    .clickable { vm.shareTo(activity, a) }.padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ArtifactIcon(a, 24.dp)
-                Text(a.name, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
-}
-
 /**
- * A card floating at the bottom, like the phone's own assistant: the selected or shared text (if any), the
+ * A card floating at the bottom, like the phone's own assistant: the selected text (if any), the
  * answers, one-tap requests, and the message box. A tap outside closes it; the corner button opens the app.
  */
 @Composable
@@ -520,7 +352,6 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Source(vm)
-                Takers(vm, activity)
 
                 val list = c.messages.filter { it.role != Role.Tool && !it.auto }
                 // The selected text is shown above; its message would only repeat it.
@@ -557,7 +388,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (vm.task == Task.Assist) ScreenChips(vm, s.translateTo)
-                        if (c.messages.isEmpty()) Starters(vm, s.translateTo, activity) else Actions(vm, activity)
+                        if (c.messages.isEmpty()) Starters(vm) else Actions(vm, activity)
                     }
                     if (vm.task == Task.Assist && c.messages.isNotEmpty()) {
                         IconButton(onClick = vm::startOver) { Ic(R.drawable.ic_edit, "New chat") }
@@ -606,7 +437,7 @@ private fun Sheet(vm: QuickModel, activity: QuickActivity) {
     }
 }
 
-/** The selected text, or what was shared (the assistant and a quick question have nothing here). */
+/** The selected text (the assistant and a quick question have nothing here). */
 @Composable
 private fun Source(vm: QuickModel) {
     val muted = MaterialTheme.colorScheme.outline
@@ -617,14 +448,6 @@ private fun Source(vm: QuickModel) {
                 vm.source, Modifier.padding(start = 10.dp),
                 maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = muted,
             )
-        }
-        Task.Share -> Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (vm.preparing) CircularProgressIndicator(Modifier.heightIn(max = 16.dp), strokeWidth = 2.dp)
-            Text(
-                if (vm.preparing) "Reading…" else vm.shared.label,
-                maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = muted,
-            )
-            vm.prepareError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
         else -> {}
     }
@@ -686,15 +509,8 @@ private fun ScreenAttachment(vm: QuickModel) {
 
 /** One-tap requests before anything is asked. */
 @Composable
-private fun Starters(vm: QuickModel, lang: String, activity: QuickActivity) {
-    if (vm.task == Task.Share) vm.shared.chat?.let { chat -> Pill("Open this chat", filled = true) { activity.openShared(chat) } }
+private fun Starters(vm: QuickModel) {
     when (vm.task) {
-        Task.Share -> listOf(
-            (if (vm.onlyImages) "Describe" else "Summarize") to "",
-            "Explain" to "Explain it.",
-            "Translate" to "Translate it into $lang.",
-            "Key points" to "List the key points.",
-        ).forEach { (label, request) -> Pill(label, enabled = !vm.preparing) { vm.ask(request) } }
         Task.Ask -> {
             Pill("Explain") { vm.runOnSelection(Task.Explain) }
             Pill("Translate") { vm.runOnSelection(Task.Translate) }

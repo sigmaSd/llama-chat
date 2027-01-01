@@ -104,7 +104,7 @@ fun firstLink(text: String): String? = text.indices.firstNotNullOfOrNull { i ->
 
 /**
  * Things shared from other apps to an artifact: picked in Android's share menu, where the artifacts that say they
- * take something are ([Artifacts.offerShares]), or in the sheet that opens for Llama Chat. A copy waits here until its page asks
+ * take something are ([Artifacts.offerShares]), or on the screen that asks where a share to Llama Chat goes ([ShareScreen]). A copy waits here until its page asks
  * for it (`llamachat.onShare`).
  */
 object Shares {

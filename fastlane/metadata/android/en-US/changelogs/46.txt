@@ -1,0 +1,2 @@
+Share into a chat: when you share something to Llama Chat, it asks where it goes: the chat you're in, a new one or an older one.
+It waits over the message box until you send, so you can ask about it first, or pick Summarize, Explain or Translate.

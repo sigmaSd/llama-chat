@@ -149,6 +149,7 @@ class App : Application() {
         LocalNetwork.app = applicationContext
         Files.init(this)
         Shares.init(this)
+        Incoming.init(this)
         Artifacts.init(this)
         GalleryUpdates.init(this)
         Backup.cleanUp(this)

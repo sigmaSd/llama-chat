@@ -56,8 +56,8 @@ Each server's models show up in the same picker, so one chat can use Claude and 
 ## Features
 
 - **Ask Llama Chat** in any app's text-selection menu: explain, translate or rewrite the text, or ask about it.
-- **Share** text, links, images, PDFs or any file to it, or straight to an artifact that
-  takes it. Share a skill's .zip and ask the model to import it.
+- **Share** text, links, images, PDFs or any file to it, into the chat you're in, a new one or
+  an older one, or straight to an artifact that takes it. Share a skill's .zip and ask the model to import it.
 - **Assistant**: a long-press opens it over any app, with what's on the screen as context. Another
   long-press within 10 minutes goes on with the same chat. Also a
   quick-settings tile and a home-screen widget.

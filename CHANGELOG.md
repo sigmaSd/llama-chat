@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.33
+
+- Share into a chat: what another app shares opens the app, which asks where it goes: the chat that's open, a new one or
+  any other, found by search. It then waits over the message box, to ask about it, pick Summarize, Explain, Translate or
+  Key points, or just send. In the wrong chat, open another: it follows.
+- Artifacts that take it are on the same screen. The small sheet that opened for shared things is gone; the one for
+  selected text and the assistant stays.
+- A file shared twice under the same name no longer replaces the first one in its chat.
+
 ## 0.4.32
 
 - Artifacts can share: their Share or Export button opens the phone's share menu with text, a link or files
